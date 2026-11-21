@@ -127,7 +127,7 @@ impl CombinedAreaSymbol {
             }
         }
 
-        Ok((Self::from_parts(common, parts), public_component_ids))
+        Ok((Self { common, parts }, public_component_ids))
     }
 
     fn parse_private_part<R: std::io::BufRead>(

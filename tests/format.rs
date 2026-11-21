@@ -1,5 +1,7 @@
 //! Choosing a file format by extension, and reading and writing through it.
 
+#![cfg(feature = "xml")]
+
 use omap::format;
 
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");

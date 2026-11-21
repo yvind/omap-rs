@@ -59,13 +59,6 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
         }
     }
 
-    pub(crate) fn from_parts(
-        common: SymbolCommon,
-        parts: Vec<PublicOrPrivateSymbol<Id, Private>>,
-    ) -> Self {
-        Self { common, parts }
-    }
-
     /// Iterate through the symbol component of the symbol
     pub fn components(&self) -> impl Iterator<Item = &PublicOrPrivateSymbol<Id, Private>> {
         self.parts.iter()

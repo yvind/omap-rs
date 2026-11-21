@@ -1,6 +1,6 @@
 use std::num::NonZeroU32;
 
-#[cfg(feature = "geo_ref")]
+#[cfg(all(feature = "geo_ref", feature = "xml"))]
 use crate::geo_referencing::CrsType;
 use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
 
@@ -20,6 +20,7 @@ use crate::{
 
 /// A standard map bundled with the crate: its colors and symbols at its scale,
 /// with one empty part.
+#[cfg(feature = "xml")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Standard {
     /// ISOM 2017-2 at `1:15_000`.
@@ -30,6 +31,7 @@ pub enum Standard {
     Issprom4000,
 }
 
+#[cfg(feature = "xml")]
 impl Standard {
     /// Every bundled standard.
     #[cfg(test)]
@@ -97,6 +99,7 @@ impl Omap {
 
     /// A map with the colors and symbols of `standard`, with local
     /// georeferencing.
+    #[cfg(feature = "xml")]
     #[expect(
         clippy::expect_used,
         reason = "every bundled map is parsed by a test, so a failure is a crate bug"
@@ -111,7 +114,7 @@ impl Omap {
     /// # Errors
     ///
     /// Returns an error if the georeferencing cannot be initialized.
-    #[cfg(feature = "geo_ref")]
+    #[cfg(all(feature = "geo_ref", feature = "xml"))]
     pub fn from_standard_georeferenced(
         standard: Standard,
         projected_ref_point: Coord,
@@ -379,7 +382,7 @@ fn format_for(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "xml"))]
 mod tests {
     use std::num::NonZeroU32;
 
@@ -510,7 +513,11 @@ mod tests {
     }
 }
 
-#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+#[cfg(all(
+    test,
+    feature = "xml",
+    not(all(target_family = "wasm", target_os = "unknown"))
+))]
 mod file_tests {
     use std::{fs, num::NonZeroU32, path::Path};
 

@@ -23,6 +23,7 @@ pub mod templates;
 mod utils;
 /// View settings: zoom, grid, template visibility.
 pub mod view;
+#[cfg(feature = "xml")]
 pub mod xml;
 
 use std::fmt::Debug;
@@ -31,7 +32,9 @@ pub use format::Format;
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
-pub use omap::{Omap, Standard};
+pub use omap::Omap;
+#[cfg(feature = "xml")]
+pub use omap::Standard;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
