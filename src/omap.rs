@@ -384,10 +384,12 @@ mod tests {
     use std::num::NonZeroU32;
 
     use geo_types::{Coord, Point};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     /// [`Omap::from_standard`] is infallible because this holds.
     #[test]
-    fn every_standard_parses_at_its_scale() -> Result<()> {
+    fn every_standard_parses_at_its_scale() -> TestResult {
         for standard in Standard::ALL {
             let map = crate::xml::read(standard.bytes())?;
             assert_eq!(
@@ -402,7 +404,7 @@ mod tests {
     }
 
     use super::{Omap, Standard};
-    use crate::{Error, Result, ValidationError, objects::PointObject};
+    use crate::{Error, ValidationError, objects::PointObject};
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.iter_all_objects()
@@ -414,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn try_transform_is_transactional() -> Result<()> {
+    fn try_transform_is_transactional() -> TestResult {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
@@ -438,7 +440,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_reports_the_dangling_object_location() -> Result<()> {
+    fn validate_reports_the_dangling_object_location() -> TestResult {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let point = map
             .symbol_set
@@ -463,7 +465,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_without_a_symbol_validates() -> Result<()> {
+    fn an_object_without_a_symbol_validates() -> TestResult {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
@@ -516,11 +518,11 @@ mod file_tests {
 
     use super::{Omap, Standard};
     use crate::{Error, objects::PointObject};
-
-    type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
-    fn save_preserves_existing_file_when_serialization_fails() -> Result<()> {
+    fn save_preserves_existing_file_when_serialization_fails() -> TestResult {
         let path = std::env::temp_dir().join(format!(
             "omap-rs-atomic-write-test-{}.omap",
             std::process::id(),
@@ -535,7 +537,9 @@ mod file_tests {
         assert!(
             matches!(
                 result,
-                Err(crate::format::Error::Xml(Error::MapCoordOutOfBounds))
+                Err(crate::format::Error::Xml(
+                    crate::xml::Error::MapCoordOutOfBounds
+                ))
             ),
             "the write error, not a cleanup error: {result:?}"
         );
@@ -547,7 +551,7 @@ mod file_tests {
 
     /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
     /// which is in the temporary directory.
-    fn temporary_beside(path: &Path) -> Result<bool> {
+    fn temporary_beside(path: &Path) -> TestResult<bool> {
         let prefix = format!("{}.omap-rs-", path.to_string_lossy());
         for entry in fs::read_dir(std::env::temp_dir())? {
             if entry?.path().to_string_lossy().starts_with(&prefix) {
@@ -558,7 +562,7 @@ mod file_tests {
     }
 
     #[test]
-    fn save_replaces_the_file_and_leaves_no_temporary() -> Result<()> {
+    fn save_replaces_the_file_and_leaves_no_temporary() -> TestResult {
         let path =
             std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
         fs::write(&path, b"previous map")?;

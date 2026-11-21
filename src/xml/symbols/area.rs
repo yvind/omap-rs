@@ -6,13 +6,14 @@ use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
 use super::SymbolPosition;
+use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
     AreaSymbol, ClippingOption, FillPattern, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::attrs::{parse_attr, try_get_attr_raw};
 use crate::xml::read_text;
-use crate::{Error, NonNegativeF64, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl FromStr for ClippingOption {
     type Err = Error;
@@ -62,7 +63,7 @@ impl FillPattern {
                             break;
                         }
                         Event::Eof => {
-                            return Err(Error::UnexpectedEof(OmapSection::FillPattern));
+                            return Err(Error::UnexpectedEof(Section::FillPattern));
                         }
                         _ => {}
                     }
@@ -107,7 +108,7 @@ impl FillPattern {
                             break;
                         }
                         Event::Eof => {
-                            return Err(Error::UnexpectedEof(OmapSection::FillPatternPoint));
+                            return Err(Error::UnexpectedEof(Section::FillPatternPoint));
                         }
                         _ => {}
                     }
@@ -239,7 +240,7 @@ impl AreaSymbol {
                     break;
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::AreaSymbol));
+                    return Err(Error::UnexpectedEof(Section::AreaSymbol));
                 }
                 _ => {}
             }

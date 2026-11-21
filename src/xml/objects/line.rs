@@ -7,7 +7,7 @@ use super::{COORD_FLAGS_RING_END, bezier_from_file_coords, file_coords_from_bezi
 use crate::objects::{BezierPath, LineObject};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl LineObject {
     pub(crate) fn write<W: std::io::Write>(
@@ -79,7 +79,7 @@ impl LineObject {
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
                 Event::Text(text) => super::parse_file_coords(text.as_ref(), &mut file_coords)?,
-                Event::Eof => return Err(Error::UnexpectedEof(OmapSection::LineObject)),
+                Event::Eof => return Err(Error::UnexpectedEof(Section::LineObject)),
                 _ => (),
             }
         }
@@ -98,10 +98,12 @@ mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::LineObject;
-    use crate::{NonNegativeF64, Result, objects::BezierSegment};
+    use crate::{NonNegativeF64, objects::BezierSegment};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
-    fn parsed_line_owns_exact_beziers_and_dash_points() -> Result<()> {
+    fn parsed_line_owns_exact_beziers_and_dash_points() -> TestResult {
         let mut reader = Reader::from_str(
             r#"<object><coords count="4">0 0 33;0 1000;1000 1000;1000 0 32;</coords></object>"#,
         );
@@ -135,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn parsed_empty_line_is_not_written() -> Result<()> {
+    fn parsed_empty_line_is_not_written() -> TestResult {
         let mut reader = Reader::from_str(r#"<object><coords count="1">0 0;</coords></object>"#);
         assert!(matches!(reader.read_event()?, Event::Start(_)));
         let line = LineObject::parse(&mut reader, None)?;

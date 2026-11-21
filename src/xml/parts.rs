@@ -7,7 +7,7 @@ use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
 use crate::symbols::SymbolSet;
 use crate::xml::attrs::try_get_attr;
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl MapPart {
     pub(crate) fn parse<R: std::io::BufRead>(
@@ -40,7 +40,7 @@ impl MapPart {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::MapPart));
+                    return Err(Error::UnexpectedEof(Section::MapPart));
                 }
                 _ => (),
             }
@@ -118,7 +118,7 @@ impl MapParts {
                 }
                 Event::End(_) => break,
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Parts));
+                    return Err(Error::UnexpectedEof(Section::Parts));
                 }
                 _ => (),
             }
@@ -136,17 +136,18 @@ mod tests {
 
     use super::MapPart;
     use crate::{
-        Result,
         objects::{LineObject, MapObject},
         symbols::SymbolSet,
     };
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn empty_symbol_set() -> SymbolSet {
         SymbolSet::new("Empty")
     }
 
     #[test]
-    fn parsed_objects_without_geometry_are_ignored() -> Result<()> {
+    fn parsed_objects_without_geometry_are_ignored() -> TestResult {
         let mut reader = Reader::from_str(
             r#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#,
         );
@@ -161,7 +162,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> Result<()> {
+    fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> TestResult {
         let symbol = None;
         let mut part = MapPart::new("Map");
         part.add_object(LineObject::new(symbol, LineString::new(Vec::new())));

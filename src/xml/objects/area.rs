@@ -9,7 +9,7 @@ use crate::objects::{AreaObject, BezierPolygon, PatternRotation};
 use crate::symbols::{AreaPathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl AreaObject {
     pub(crate) fn write<W: std::io::Write>(
@@ -113,7 +113,7 @@ impl AreaObject {
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
                 Event::Text(text) => super::parse_file_coords(text.as_ref(), &mut file_coords)?,
-                Event::Eof => return Err(Error::UnexpectedEof(OmapSection::AreaObject)),
+                Event::Eof => return Err(Error::UnexpectedEof(Section::AreaObject)),
                 _ => (),
             }
         }
@@ -156,10 +156,12 @@ mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
     use super::AreaObject;
-    use crate::{NonNegativeF64, Result, objects::BezierSegment};
+    use crate::{NonNegativeF64, objects::BezierSegment};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
-    fn parsed_polygon_owns_closed_bezier_rings_and_dash_points() -> Result<()> {
+    fn parsed_polygon_owns_closed_bezier_rings_and_dash_points() -> TestResult {
         let mut reader = Reader::from_str(
             r#"<object><coords count="7">0 0 32;2000 0;1000 1000 2;500 250 32;1000 250;750 750;500 250 50;</coords><pattern rotation="0"></pattern></object>"#,
         );
@@ -196,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn flatten_in_place_replaces_curves_with_lines() -> Result<()> {
+    fn flatten_in_place_replaces_curves_with_lines() -> TestResult {
         let mut reader = Reader::from_str(
             r#"<object><coords count="5">0 0 1;0 1000;1000 1000;1000 0;0 0 2;</coords><pattern rotation="0"></pattern></object>"#,
         );

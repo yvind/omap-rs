@@ -9,7 +9,7 @@ use quick_xml::{Reader, Writer};
 use crate::geo_referencing::{CrsType, GeoRef};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl GeoRef {
     pub(crate) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -129,7 +129,7 @@ impl GeoRef {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Georeferencing));
+                    return Err(Error::UnexpectedEof(Section::Georeferencing));
                 }
                 _ => (),
             }
@@ -199,7 +199,7 @@ fn parse_projected_crs<R: std::io::BufRead>(
                 }
             }
             Event::Eof => {
-                return Err(Error::UnexpectedEof(OmapSection::Georeferencing));
+                return Err(Error::UnexpectedEof(Section::Georeferencing));
             }
             _ => (),
         }
@@ -229,7 +229,7 @@ fn parse_geographic_crs<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<C
                 }
             }
             Event::Eof => {
-                return Err(Error::UnexpectedEof(OmapSection::Georeferencing));
+                return Err(Error::UnexpectedEof(Section::Georeferencing));
             }
             _ => (),
         }
@@ -248,7 +248,7 @@ fn get_projected_crs_spec<R: std::io::BufRead>(
                 return read_text(reader);
             }
             Event::Eof => {
-                return Err(Error::UnexpectedEof(OmapSection::Georeferencing));
+                return Err(Error::UnexpectedEof(Section::Georeferencing));
             }
             _ => (),
         }

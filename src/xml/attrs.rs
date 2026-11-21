@@ -7,7 +7,7 @@ use quick_xml::{
     events::{BytesStart, attributes::Attribute},
 };
 
-use crate::{Error, Result};
+use crate::xml::{Error, Result};
 
 /// Do not use this for fields with user text as it will not unescape xml-codes
 pub(crate) fn parse_attr_raw<T: FromStr>(value: std::borrow::Cow<'_, str>) -> Result<T> {

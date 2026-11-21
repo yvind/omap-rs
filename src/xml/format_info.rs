@@ -6,7 +6,7 @@ use quick_xml::{
 };
 
 use crate::xml::attrs::try_get_attr_raw;
-use crate::{Error, Result};
+use crate::xml::{Error, Result};
 
 /// The OMAP file format version.
 #[derive(Debug, Clone)]

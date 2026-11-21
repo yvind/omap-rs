@@ -7,6 +7,7 @@
 
 pub(crate) mod attrs;
 pub(crate) mod colors;
+mod error;
 pub(crate) mod format_info;
 pub(crate) mod georef;
 pub(crate) mod objects;
@@ -17,6 +18,7 @@ mod text;
 pub(crate) mod units;
 pub(crate) mod view;
 
+pub use error::{CoordinateComponent, Error, ObjectKind, Result, Section};
 pub(crate) use text::{read_text, write_notes};
 
 use std::io::{BufReader, Read, Write};
@@ -27,8 +29,8 @@ use quick_xml::{
 };
 
 use crate::{
-    Error, Omap, OmapSection, Result, colors::ColorSet, format, geo_referencing::GeoRef,
-    parts::MapParts, symbols::SymbolSet, templates::Templates, view::View,
+    Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
+    templates::Templates, view::View,
 };
 use format_info::{OmapVersion, XmlDeclaration};
 
@@ -93,8 +95,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                         symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
-                            section: OmapSection::Symbols,
-                            required_before: OmapSection::Colors,
+                            section: Section::Symbols,
+                            required_before: Section::Colors,
                         });
                     }
                 }
@@ -103,8 +105,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                         parts = Some(MapParts::parse(&mut reader, symbols)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
-                            section: OmapSection::Parts,
-                            required_before: OmapSection::Symbols,
+                            section: Section::Parts,
+                            required_before: Section::Symbols,
                         });
                     }
                 }
@@ -129,11 +131,10 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 
     Ok(Omap {
         notes,
-        geo_referencing: georef
-            .ok_or(Error::MissingRequiredSection(OmapSection::Georeferencing))?,
-        color_set: colors.ok_or(Error::MissingRequiredSection(OmapSection::Colors))?,
-        symbol_set: symbols.ok_or(Error::MissingRequiredSection(OmapSection::Symbols))?,
-        parts: parts.ok_or(Error::MissingRequiredSection(OmapSection::Parts))?,
+        geo_referencing: georef.ok_or(Error::MissingRequiredSection(Section::Georeferencing))?,
+        color_set: colors.ok_or(Error::MissingRequiredSection(Section::Colors))?,
+        symbol_set: symbols.ok_or(Error::MissingRequiredSection(Section::Symbols))?,
+        parts: parts.ok_or(Error::MissingRequiredSection(Section::Parts))?,
         templates,
         view,
     })

@@ -10,14 +10,14 @@ use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
 use crate::xml::attrs::parse_attr_raw;
-use crate::{Error, Result};
+use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
 fn narrow<'a, T>(symbol: Option<SymbolRef<'a>>) -> Result<Option<T>>
 where
-    T: TryFrom<SymbolRef<'a>, Error = Error>,
+    T: TryFrom<SymbolRef<'a>, Error = crate::Error>,
 {
-    symbol.map(T::try_from).transpose()
+    Ok(symbol.map(T::try_from).transpose()?)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -2,7 +2,8 @@
 
 use geo_types::Coord;
 
-use crate::{Error, NonNegativeF64, Result};
+use crate::NonNegativeF64;
+use crate::xml::{Error, Result};
 
 /// The largest coordinate, in millimetres, the file's integer micrometres hold.
 const FILE_COORD_MAX: f64 = ((i32::MAX / 1000) - 1) as f64;

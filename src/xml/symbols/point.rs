@@ -4,12 +4,13 @@ use quick_xml::events::{BytesEnd, BytesStart, Event};
 use quick_xml::{Reader, Writer};
 
 use super::SymbolPosition;
+use crate::NonNegativeF64;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::objects::{AreaObject, LineObject, PointObject};
 use crate::symbols::{AreaSymbol, Element, LineSymbol, PointSymbol, SymbolCommon, SymbolKind};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
-use crate::{Error, NonNegativeF64, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 /// Temporary enum used during element parsing
 enum ElementSymbolData {
@@ -111,7 +112,7 @@ impl Element {
                     break;
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Element));
+                    return Err(Error::UnexpectedEof(Section::Element));
                 }
                 _ => {}
             }
@@ -193,7 +194,7 @@ impl PointSymbol {
                     break;
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::PointSymbol));
+                    return Err(Error::UnexpectedEof(Section::PointSymbol));
                 }
                 _ => {}
             }
@@ -278,7 +279,9 @@ mod tests {
     use quick_xml::Writer;
 
     use super::{Element, PointSymbol, SymbolPosition};
-    use crate::{Code, Result, colors::ColorSet, objects::LineObject, symbols::LineSymbol};
+    use crate::{Code, colors::ColorSet, objects::LineObject, symbols::LineSymbol};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn empty_line_element() -> Element {
         Element::Line {
@@ -288,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_path_elements_are_rejected_and_skipped_on_write() -> Result<()> {
+    fn empty_path_elements_are_rejected_and_skipped_on_write() -> TestResult {
         let symbol = PointSymbol::new(Code::default(), "").with_element(empty_line_element());
         assert!(symbol.elements.is_empty());
 

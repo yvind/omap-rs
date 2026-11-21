@@ -13,12 +13,12 @@ use linestring2bezier::{BezierSegment, BezierString};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::CoordinateComponent;
 use crate::objects::BezierPath;
+use crate::xml::CoordinateComponent;
 use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 type FileCoord = (Coord<i32>, u8);
 
@@ -179,7 +179,7 @@ fn parse_tags<R: std::io::BufRead>(
                 break;
             }
             Event::Eof => {
-                return Err(Error::UnexpectedEof(OmapSection::Tags));
+                return Err(Error::UnexpectedEof(Section::Tags));
             }
             _ => (),
         }
@@ -241,8 +241,10 @@ mod tests {
         COORD_FLAG_CURVE_START, COORD_FLAG_DASH_POINT, bezier_from_file_coords,
         file_coords_from_bezier,
     };
+    use crate::NonNegativeF64;
     use crate::objects::BezierPath;
-    use crate::{NonNegativeF64, Result};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     fn assert_vertex_flag_count(path: &BezierPath) {
         let expected = if path.is_empty() {
@@ -319,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn flattening_and_serialization_retain_dash_points() -> Result<()> {
+    fn flattening_and_serialization_retain_dash_points() -> TestResult {
         let path = BezierPath::new(
             BezierString::new(vec![BezierSegment::new(
                 Coord { x: 0.0, y: 0.0 },

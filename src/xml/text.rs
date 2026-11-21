@@ -5,7 +5,7 @@ use quick_xml::{
     events::{BytesEnd, BytesStart, BytesText, Event},
 };
 
-use crate::Result;
+use crate::xml::Result;
 
 /// Reads the text up to the end of the element it is in.
 pub(crate) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<String> {

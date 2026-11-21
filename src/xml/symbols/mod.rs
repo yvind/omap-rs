@@ -16,7 +16,7 @@ use crate::symbols::{
     PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
-use crate::{Error, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 /// Where a `<symbol>` element sits in the file, which decides whether its
 /// opening tag carries an index and a code.
@@ -202,7 +202,7 @@ impl SymbolSet {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Symbols));
+                    return Err(Error::UnexpectedEof(Section::Symbols));
                 }
                 _ => (),
             }

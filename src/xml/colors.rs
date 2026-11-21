@@ -3,6 +3,7 @@
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use crate::NonNegativeF64;
 use crate::arena::Arena;
 use crate::colors::{
     Cmyk, Color, ColorComponent, ColorSet, ColorValues, MixedColor, MixedColorValues, Rgb, Source,
@@ -11,7 +12,7 @@ use crate::colors::{
 use crate::utils::UnitF64;
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
-use crate::{Error, NonNegativeF64, OmapSection, Result};
+use crate::xml::{Error, Result, Section};
 
 impl ColorSet {
     pub(crate) fn parse<R: std::io::BufRead>(
@@ -35,7 +36,7 @@ impl ColorSet {
                     }
                 }
                 Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::ColorSet));
+                    return Err(Error::UnexpectedEof(Section::ColorSet));
                 }
                 _ => (),
             }
@@ -248,7 +249,7 @@ impl Color {
                                     break;
                                 }
                                 Event::Eof => {
-                                    return Err(Error::UnexpectedEof(OmapSection::Color));
+                                    return Err(Error::UnexpectedEof(Section::Color));
                                 }
                                 _ => (),
                             }
@@ -259,7 +260,7 @@ impl Color {
                 Event::End(bytes_end) if bytes_end.local_name().as_ref() == "color" => {
                     break;
                 }
-                Event::Eof => return Err(Error::UnexpectedEof(OmapSection::Color)),
+                Event::Eof => return Err(Error::UnexpectedEof(Section::Color)),
                 _ => (),
             }
         }
@@ -454,16 +455,17 @@ mod tests {
 
     use super::{Color, ColorComponent, MixedColor, SpotColor};
     use crate::{
-        Result,
         colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
         utils::UnitF64,
     };
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    fn cmyk() -> Result<Cmyk> {
-        Cmyk::new(0.1, 0.2, 0.3, 0.4)
+    fn cmyk() -> TestResult<Cmyk> {
+        Ok(Cmyk::new(0.1, 0.2, 0.3, 0.4)?)
     }
 
-    fn rgb() -> Result<Rgb> {
+    fn rgb() -> TestResult<Rgb> {
         Ok(Rgb {
             r: 0.5.try_into()?,
             g: 0.25.try_into()?,
@@ -471,14 +473,14 @@ mod tests {
         })
     }
 
-    fn parse_set(colors: &str) -> Result<ColorSet> {
+    fn parse_set(colors: &str) -> TestResult<ColorSet> {
         let xml = format!(r#"<colors count="2">{colors}</colors>"#);
         let mut reader = Reader::from_str(&xml);
         reader.config_mut().expand_empty_elements = true;
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        ColorSet::parse(&mut reader, &start)
+        Ok(ColorSet::parse(&mut reader, &start)?)
     }
 
     fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
@@ -498,7 +500,7 @@ mod tests {
         )
     }
 
-    fn spot_values(cmyk_method: &str, rgb_method: &str) -> Result<SpotColorValues> {
+    fn spot_values(cmyk_method: &str, rgb_method: &str) -> TestResult<SpotColorValues> {
         let set = parse_set(&spot_xml(cmyk_method, rgb_method))?;
         let Some(Color::Spot(color)) = set.values().next() else {
             panic!("expected a spot color");
@@ -510,7 +512,7 @@ mod tests {
         cmyk_method: &str,
         rgb_method: &str,
         component: bool,
-    ) -> Result<MixedColorValues> {
+    ) -> TestResult<MixedColorValues> {
         let colors = format!(
             "{}{}",
             spot_xml("custom", "cmyk"),
@@ -524,7 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn spot_color_methods_parse_to_values() -> Result<()> {
+    fn spot_color_methods_parse_to_values() -> TestResult {
         let (cmyk, rgb) = (cmyk()?, rgb()?);
         for (cmyk_method, rgb_method, expected) in [
             ("custom", "custom", SpotColorValues::Both { cmyk, rgb }),
@@ -550,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_color_methods_parse_to_values() -> Result<()> {
+    fn mixed_color_methods_parse_to_values() -> TestResult {
         let cmyk = Source::Given(cmyk()?);
         for (cmyk_method, rgb_method, component, expected) in [
             (
@@ -603,7 +605,7 @@ mod tests {
     }
 
     #[test]
-    fn values_survive_a_write_and_parse() -> Result<()> {
+    fn values_survive_a_write_and_parse() -> TestResult {
         let (cmyk, rgb) = (cmyk()?, rgb()?);
         let mut colors = ColorSet::new();
         for values in [
