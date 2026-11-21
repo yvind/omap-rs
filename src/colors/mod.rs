@@ -10,10 +10,6 @@ pub use color_ref::ColorRef;
 pub use color_set::ColorSet;
 pub(crate) use ids::ColorKey;
 pub use ids::{ColorId, ColorKind, MixedColorId, SpotColorId};
-use quick_xml::{
-    Writer,
-    events::{BytesStart, Event},
-};
 
 use crate::utils::UnitF64;
 use crate::{Error, Result};
@@ -208,29 +204,6 @@ pub type SpotColorValues = ColorValues<Cmyk, Rgb>;
 /// from its components.
 pub type MixedColorValues = ColorValues<Source<Cmyk>, Source<Rgb>>;
 
-impl<C, R> ColorValues<C, R> {
-    /// The two values as the file stores them. `None` when converted from the
-    /// other.
-    fn sides(self) -> (Option<C>, Option<R>) {
-        match self {
-            Self::Both { cmyk, rgb } => (Some(cmyk), Some(rgb)),
-            Self::RgbFromCmyk { cmyk } => (Some(cmyk), None),
-            Self::CmykFromRgb { rgb } => (None, Some(rgb)),
-        }
-    }
-
-    /// The inverse of [`Self::sides`]. If both are converted from each other,
-    /// `fallback` is used as the CMYK value.
-    fn from_sides(cmyk: Option<C>, rgb: Option<R>, fallback: C) -> Self {
-        match (cmyk, rgb) {
-            (Some(cmyk), Some(rgb)) => Self::Both { cmyk, rgb },
-            (Some(cmyk), None) => Self::RgbFromCmyk { cmyk },
-            (None, Some(rgb)) => Self::CmykFromRgb { rgb },
-            (None, None) => Self::RgbFromCmyk { cmyk: fallback },
-        }
-    }
-}
-
 impl SpotColorValues {
     /// The CMYK value, converted from RGB if it is not given.
     pub fn cmyk(self) -> Cmyk {
@@ -257,38 +230,6 @@ pub enum Source<T> {
     SpotColors,
     /// Given.
     Given(T),
-}
-
-/// Writes the `<cmyk>` and `<rgb>` elements, which say where each value comes
-/// from. A value is `None` when converted from the other.
-fn write_sides<W: std::io::Write>(
-    writer: &mut Writer<W>,
-    cmyk: Option<Source<Cmyk>>,
-    rgb: Option<Source<Rgb>>,
-) -> Result<()> {
-    // A given CMYK value is written on the `<color>` element instead.
-    let cmyk_method = match cmyk {
-        None => "rgb",
-        Some(Source::SpotColors) => "spotcolor",
-        Some(Source::Given(_)) => "custom",
-    };
-    writer.write_event(Event::Empty(
-        BytesStart::new("cmyk").with_attributes([("method", cmyk_method)]),
-    ))?;
-
-    let element = BytesStart::new("rgb");
-    let element = match rgb {
-        None => element.with_attributes([("method", "cmyk")]),
-        Some(Source::SpotColors) => element.with_attributes([("method", "spotcolor")]),
-        Some(Source::Given(rgb)) => element.with_attributes([
-            ("method", "custom"),
-            ("r", format!("{:.3}", rgb.r.get()).as_str()),
-            ("g", format!("{:.3}", rgb.g.get()).as_str()),
-            ("b", format!("{:.3}", rgb.b.get()).as_str()),
-        ]),
-    };
-    writer.write_event(Event::Empty(element))?;
-    Ok(())
 }
 
 /// An RGB color value with each component in the range `[0, 1]`.

@@ -1,21 +1,14 @@
 use std::collections::HashSet;
 
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, Event},
-};
-
 use super::{Symbol, SymbolKey};
 use crate::arena::Arena;
 use crate::{
-    Code, Error, OmapSection, Result,
-    colors::ColorSet,
+    Code, Error, Result,
     symbols::{
         AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
         CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
         PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
     },
-    utils::{try_get_attr, try_get_attr_raw},
 };
 
 /// A collection of symbols.
@@ -37,7 +30,7 @@ use crate::{
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SymbolSet {
-    symbols: Arena<Symbol, SymbolKey>,
+    pub(crate) symbols: Arena<Symbol, SymbolKey>,
     /// The name of the symbol set.
     pub name: String,
 }
@@ -354,173 +347,5 @@ impl SymbolSet {
         components
             .into_iter()
             .any(|next| self.reaches(next, goal, visited))
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "symbol-set parsing also resolves combined-symbol references"
-    )]
-    pub(crate) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        element: &BytesStart<'_>,
-        colors: &ColorSet,
-    ) -> Result<Self> {
-        let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
-        let count = try_get_attr_raw(element, "count")
-            .ok()
-            .flatten()
-            .unwrap_or(1);
-
-        let mut symbols = vec![None; count];
-        let mut components = vec![Vec::new(); count];
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "symbol") {
-                        let (symbol_id, symbol, combined_components) =
-                            Symbol::parse(reader, &bytes_start, colors)?;
-                        if symbol_id >= symbols.len() {
-                            return Err(Error::SymbolIdOutOfRange(symbol_id));
-                        }
-                        if symbols[symbol_id].is_some() {
-                            return Err(Error::DuplicateSymbolId(symbol_id));
-                        }
-                        components[symbol_id] = combined_components;
-                        symbols[symbol_id] = Some(symbol);
-                    }
-                }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "symbols") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Symbols));
-                }
-                _ => (),
-            }
-        }
-        let mut symbols: Vec<Symbol> = symbols
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::SymbolCountMismatch)?;
-
-        // The format has no combined line symbol, so one arrives as a combined area
-        // symbol that references only lines. Only private parts are populated yet.
-        let mut candidate_indices: Vec<usize> = Vec::new();
-        for (i, symbol) in symbols.iter().enumerate() {
-            if let Symbol::CombinedArea(combined) = symbol {
-                let has_private_area = combined.components().any(|p| {
-                    matches!(p, PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(_)))
-                });
-                if has_private_area {
-                    continue;
-                }
-                let has_area_public = components[i].iter().any(|&id| {
-                    matches!(
-                        symbols.get(id),
-                        // Point and text is not allowed in combined symbol, that is treated later on
-                        Some(Symbol::Area(_) | Symbol::Point(_) | Symbol::Text(_))
-                    )
-                });
-                if has_area_public {
-                    continue;
-                }
-                candidate_indices.push(i);
-            }
-        }
-
-        // Referencing a combined area symbol that is not itself a candidate
-        // disqualifies a candidate; referencing a fellow candidate does not.
-        loop {
-            let prev_len = candidate_indices.len();
-            let current_candidates = candidate_indices.clone();
-            candidate_indices.retain(|&idx| {
-                !components[idx].iter().any(|&id| {
-                    matches!(symbols.get(id), Some(Symbol::CombinedArea(_)))
-                        && !current_candidates.contains(&id)
-                })
-            });
-            if candidate_indices.len() == prev_len {
-                break;
-            }
-        }
-
-        for &idx in &candidate_indices {
-            let Symbol::CombinedArea(combined) = &mut symbols[idx] else {
-                continue;
-            };
-            let mut converted = CombinedLineSymbol::new(Code::default(), String::new());
-            converted.common = std::mem::take(&mut combined.common);
-            let part_count = combined.components().count();
-            for _ in 0..part_count {
-                if let Some(PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(line))) =
-                    combined.remove_component(0)
-                {
-                    converted.push_component(PublicOrPrivateSymbol::Private(line));
-                }
-            }
-            symbols[idx] = Symbol::CombinedLine(Box::new(converted));
-        }
-
-        let mut symbol_set = Self {
-            symbols: symbols.into_iter().collect(),
-            name: symbol_set_name,
-        };
-
-        // After conversion, so the handles name the correct types.
-        for (index, component_ids) in components.into_iter().enumerate() {
-            if component_ids.is_empty() {
-                continue;
-            }
-            let Some(target) = symbol_set.find_at(index) else {
-                continue;
-            };
-            let combined_area = target.as_combined_area();
-            let combined_line = target.as_combined_line();
-
-            for id in component_ids {
-                let component = symbol_set
-                    .find_at(id)
-                    .ok_or(Error::SymbolSetIndexOutOfRange(id))?;
-                let kind = component.kind();
-
-                if let Some(target) = combined_area {
-                    let Some(path) = component.as_path() else {
-                        return Err(Error::CombinedSymbolContainsPointOrText(kind));
-                    };
-                    symbol_set.add_area_component(target, PublicOrPrivateSymbol::Public(path))?;
-                } else if let Some(target) = combined_line {
-                    let Some(line) = component.as_line_path() else {
-                        return Err(Error::CombinedLineSymbolContainsNonLine(kind));
-                    };
-                    symbol_set.add_line_component(target, PublicOrPrivateSymbol::Public(line))?;
-                } else {
-                    return Err(Error::ComponentsInNonCombinedSymbol);
-                }
-            }
-        }
-
-        Ok(symbol_set)
-    }
-
-    pub(crate) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        colors: &ColorSet,
-    ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("symbols").with_attributes([
-            ("count", self.len().to_string().as_str()),
-            ("id", self.name.as_str()),
-        ])))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (index, symbol) in self.values().enumerate() {
-            symbol.write(writer, self, colors, index)?;
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbols")))?;
-        Ok(())
     }
 }
