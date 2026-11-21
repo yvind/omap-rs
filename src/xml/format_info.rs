@@ -5,7 +5,7 @@ use quick_xml::{
     events::{BytesDecl, BytesStart, Event},
 };
 
-use crate::utils::try_get_attr_raw;
+use crate::xml::attrs::try_get_attr_raw;
 use crate::{Error, Result};
 
 /// The OMAP file format version.

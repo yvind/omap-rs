@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::utils::parse_attr_raw;
+use crate::xml::attrs::parse_attr_raw;
 use crate::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.

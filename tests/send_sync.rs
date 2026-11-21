@@ -35,7 +35,7 @@ fn handles_are_copy_and_hashable() {
 
 #[test]
 fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
-    let map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+    let map = omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
     let symbols = map.symbol_set.len();
 
     let counted = std::thread::spawn(move || map.symbol_set.len())
@@ -50,7 +50,7 @@ fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
 /// original still resolve against the clone.
 #[test]
 fn handles_survive_a_clone() -> Result<()> {
-    let map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+    let map = omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
     let id = map
         .symbol_set
         .ids()
@@ -76,7 +76,8 @@ fn handles_survive_a_clone() -> Result<()> {
 /// reused the slot.
 #[test]
 fn a_removed_symbol_stops_resolving() -> Result<()> {
-    let mut map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+    let mut map =
+        omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
     let id = map
         .symbol_set
         .ids()
@@ -98,8 +99,8 @@ fn a_removed_symbol_stops_resolving() -> Result<()> {
 /// being true is a deliberate change rather than a silent one.
 #[test]
 fn a_handle_does_not_know_which_map_it_came_from() -> Result<()> {
-    let a = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
-    let b = Omap::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?;
+    let a = omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+    let b = omap::xml::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?;
 
     let id = a.symbol_set.ids().next().ok_or(omap::Error::ObjectError)?;
 

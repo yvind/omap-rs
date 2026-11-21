@@ -5,6 +5,7 @@
 //! laid out as XML, including how handles become the format's integer
 //! indices, lives here.
 
+pub(crate) mod attrs;
 pub(crate) mod colors;
 pub(crate) mod format_info;
 pub(crate) mod georef;
@@ -13,6 +14,171 @@ pub(crate) mod parts;
 pub(crate) mod symbols;
 pub(crate) mod templates;
 mod text;
+pub(crate) mod units;
 pub(crate) mod view;
 
 pub(crate) use text::{read_text, write_notes};
+
+use std::io::{BufReader, Read, Write};
+
+use quick_xml::{
+    Reader, Writer,
+    events::{BytesEnd, Event},
+};
+
+use crate::{
+    Error, Omap, OmapSection, Result, colors::ColorSet, format, geo_referencing::GeoRef,
+    parts::MapParts, symbols::SymbolSet, templates::Templates, view::View,
+};
+use format_info::{OmapVersion, XmlDeclaration};
+
+/// The `OpenOrienteering` Mapper XML format: `.omap` and `.xmap` files.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Xml;
+
+impl format::Format for Xml {
+    fn extensions(&self) -> &'static [&'static str] {
+        &["omap", "xmap"]
+    }
+
+    fn read(&self, reader: &mut dyn Read) -> std::result::Result<Omap, format::Error> {
+        read(reader).map_err(format::Error::Xml)
+    }
+
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> std::result::Result<(), format::Error> {
+        write(map, writer).map_err(format::Error::Xml)
+    }
+}
+
+/// Reads a map in the `OpenOrienteering` Mapper XML format.
+///
+/// Parsing is intentionally permissive for some sections.
+/// This function falls back to sensible defaults
+/// for `notes`, `templates`, or `view`
+/// if those sections cannot be parsed
+///
+/// `barrier`s, `undo` and `redo` sections of the file are ignored
+///
+/// The core sections `georeferencing`, `colors`, `symbols`, and `parts`
+/// must still parse successfully or else loading fails.
+///
+/// # Errors
+///
+/// Returns an error if `georeferencing`, `colors`, `symbols` or `parts`
+/// cannot be parsed.
+pub fn read(reader: impl Read) -> Result<Omap> {
+    let mut reader = Reader::from_reader(BufReader::new(reader));
+    reader.config_mut().expand_empty_elements = true;
+
+    let mut georef = None;
+    let mut colors = None;
+    let mut symbols = None;
+    let mut parts = None;
+
+    let mut notes = String::new();
+    let mut templates = Templates::default();
+    let mut view = View::default();
+
+    let mut xml_buf = Vec::new();
+    loop {
+        match reader.read_event_into(&mut xml_buf)? {
+            Event::Decl(dec) => XmlDeclaration::parse(dec)?,
+            Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
+                "map" => OmapVersion::parse(&bytes_start)?,
+                "notes" => notes = read_text(&mut reader).unwrap_or_default(),
+                "georeferencing" => georef = Some(GeoRef::parse(&mut reader, &bytes_start)?),
+                "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
+                "symbols" => {
+                    if let Some(colors) = &colors {
+                        symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
+                    } else {
+                        return Err(Error::SectionOutOfOrder {
+                            section: OmapSection::Symbols,
+                            required_before: OmapSection::Colors,
+                        });
+                    }
+                }
+                "parts" => {
+                    if let Some(symbols) = &symbols {
+                        parts = Some(MapParts::parse(&mut reader, symbols)?);
+                    } else {
+                        return Err(Error::SectionOutOfOrder {
+                            section: OmapSection::Parts,
+                            required_before: OmapSection::Symbols,
+                        });
+                    }
+                }
+                "templates" => {
+                    templates = Templates::parse(&mut reader, &bytes_start).unwrap_or_default();
+                }
+                "view" => {
+                    view =
+                        View::parse(&mut reader, &bytes_start, &mut templates).unwrap_or_default();
+                }
+                _ => (),
+            },
+            Event::End(bytes_end) => {
+                if bytes_end.local_name().as_ref() == "map" {
+                    break;
+                }
+            }
+            Event::Eof => break,
+            _ => (),
+        }
+    }
+
+    Ok(Omap {
+        notes,
+        geo_referencing: georef
+            .ok_or(Error::MissingRequiredSection(OmapSection::Georeferencing))?,
+        color_set: colors.ok_or(Error::MissingRequiredSection(OmapSection::Colors))?,
+        symbol_set: symbols.ok_or(Error::MissingRequiredSection(OmapSection::Symbols))?,
+        parts: parts.ok_or(Error::MissingRequiredSection(OmapSection::Parts))?,
+        templates,
+        view,
+    })
+}
+
+/// Writes `map` in the `OpenOrienteering` Mapper XML format.
+///
+/// Symbols are written in the order the symbol set holds them. Call
+/// [`crate::symbols::SymbolSet::sort`] first to write them by
+/// [`crate::Code`].
+///
+/// # Errors
+///
+/// Returns an error if any of the map data cannot be serialized.
+pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
+    let mut writer = Writer::new(writer);
+
+    XmlDeclaration::write(&mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    OmapVersion::write(&mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+
+    write_notes(map.notes.as_str(), &mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+
+    map.geo_referencing.write(&mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+
+    // write colors
+    map.color_set.write(&mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    // write symbols
+    map.symbol_set.write(&mut writer, &map.color_set)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    // write objects
+    map.parts.write(&mut writer, &map.symbol_set)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    // write templates
+    let vis = map.templates.write(&mut writer)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    // write view
+    map.view.write(&mut writer, vis)?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
+    // write eof
+    writer.write_event(Event::End(BytesEnd::new("map")))?;
+    writer.get_mut().flush()?;
+    Ok(())
+}

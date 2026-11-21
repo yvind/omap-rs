@@ -8,7 +8,8 @@ use crate::colors::{
     Cmyk, Color, ColorComponent, ColorSet, ColorValues, MixedColor, MixedColorValues, Rgb, Source,
     SpotColor, SpotColorValues,
 };
-use crate::utils::{UnitF64, parse_attr, parse_attr_raw, try_get_attr_raw};
+use crate::utils::UnitF64;
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 

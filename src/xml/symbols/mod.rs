@@ -15,7 +15,7 @@ use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol,
     PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
 };
-use crate::utils::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
+use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::{Error, OmapSection, Result};
 
 /// Where a `<symbol>` element sits in the file, which decides whether its

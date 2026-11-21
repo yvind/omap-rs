@@ -8,8 +8,9 @@ use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
     FramingMode, LineBelow, LineFraming, ShadowFraming, SymbolCommon, TextSymbol,
 };
-use crate::utils::{from_file_value, to_file_coords, to_file_value, try_get_attr_raw};
+use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
+use crate::xml::units::{from_file_value, to_file_coords, to_file_value};
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 
 impl TextSymbol {

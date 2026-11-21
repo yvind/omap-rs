@@ -6,7 +6,7 @@ use quick_xml::{Reader, Writer};
 
 use crate::objects::PointObject;
 use crate::symbols::{PointSymbolId, SymbolSet};
-use crate::utils::{from_file_coords, to_file_coords};
+use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::{CoordinateComponent, ObjectKind};
 use crate::{Error, OmapSection, Result};
 

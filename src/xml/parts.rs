@@ -6,7 +6,7 @@ use quick_xml::{Reader, Writer};
 use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
 use crate::symbols::SymbolSet;
-use crate::utils::try_get_attr;
+use crate::xml::attrs::try_get_attr;
 use crate::{Error, OmapSection, Result};
 
 impl MapPart {

@@ -7,8 +7,9 @@ use quick_xml::{Reader, Writer};
 
 use crate::templates::Templates;
 use crate::utils::UnitF64;
-use crate::utils::{from_file_value, parse_attr_raw, to_file_value, try_get_attr_raw};
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
+use crate::xml::attrs::{parse_attr_raw, try_get_attr_raw};
+use crate::xml::units::{from_file_value, to_file_value};
 use crate::{Error, NonNegativeF64, Result};
 
 impl TemplateVisibility {

@@ -9,8 +9,9 @@ use quick_xml::{Reader, Writer};
 use crate::CoordinateComponent;
 use crate::objects::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 use crate::symbols::{SymbolSet, TextSymbolId};
-use crate::utils::{from_file_coords, to_file_coords, try_get_attr_raw};
+use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
+use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 
 impl FromStr for HorizontalAlign {

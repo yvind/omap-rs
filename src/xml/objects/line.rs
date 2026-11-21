@@ -6,7 +6,7 @@ use quick_xml::{Reader, Writer};
 use super::{COORD_FLAGS_RING_END, bezier_from_file_coords, file_coords_from_bezier};
 use crate::objects::{BezierPath, LineObject};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
-use crate::utils::try_get_attr_raw;
+use crate::xml::attrs::try_get_attr_raw;
 use crate::{Error, OmapSection, Result};
 
 impl LineObject {

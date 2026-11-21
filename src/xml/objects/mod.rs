@@ -15,8 +15,9 @@ use quick_xml::{Reader, Writer};
 
 use crate::CoordinateComponent;
 use crate::objects::BezierPath;
-use crate::utils::{from_file_coords, to_file_coords, try_get_attr};
+use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
+use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::{Error, OmapSection, Result};
 
 type FileCoord = (Coord<i32>, u8);

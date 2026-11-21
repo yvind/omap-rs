@@ -7,7 +7,7 @@ use super::SymbolPosition;
 use crate::colors::{ColorSet, SymbolColor};
 use crate::objects::{AreaObject, LineObject, PointObject};
 use crate::symbols::{AreaSymbol, Element, LineSymbol, PointSymbol, SymbolCommon, SymbolKind};
-use crate::utils::try_get_attr_raw;
+use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 
