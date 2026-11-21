@@ -12,7 +12,7 @@ use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::xml::{Error, Result, Section};
 
 impl AreaObject {
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -23,7 +23,10 @@ impl AreaObject {
     }
 
     /// Write a full object element for use inside a point symbol.
-    pub(crate) fn write_as_element<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+    pub(in crate::xml) fn write_as_element<W: std::io::Write>(
+        &self,
+        writer: &mut Writer<W>,
+    ) -> Result<()> {
         self.write_content(writer, None)
     }
 
@@ -78,7 +81,7 @@ impl AreaObject {
     }
 
     /// Parse an area object through its closing `object` element.
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         symbol: Option<AreaPathSymbolId>,
     ) -> Result<Self> {

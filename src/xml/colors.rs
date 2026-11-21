@@ -15,7 +15,7 @@ use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
 impl ColorSet {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
     ) -> Result<Self> {
@@ -77,7 +77,7 @@ impl ColorSet {
         Ok(color_set)
     }
 
-    pub(crate) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+    pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         writer.write_event(Event::Start(
             BytesStart::new("colors").with_attributes([("count", self.len().to_string().as_str())]),
         ))?;
@@ -95,7 +95,7 @@ impl ColorSet {
 }
 
 /// A mixed color's component as the file stores it: (priority, factor).
-pub(crate) type UnresolvedComponent = (i32, f64);
+pub(in crate::xml) type UnresolvedComponent = (i32, f64);
 
 impl Color {
     /// The color's priority, the color, and its components as (priority,
@@ -105,7 +105,7 @@ impl Color {
         clippy::too_many_lines,
         reason = "color parsing follows the nested OMAP XML structure"
     )]
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
@@ -312,7 +312,7 @@ impl Color {
 }
 
 impl SpotColor {
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         priority: usize,
@@ -354,7 +354,7 @@ impl SpotColor {
 }
 
 impl MixedColor {
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         priority: usize,

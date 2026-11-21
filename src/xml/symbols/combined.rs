@@ -14,7 +14,7 @@ use crate::xml::read_text;
 use crate::xml::{Error, Result, Section};
 
 /// A symbol a combined symbol can have as a private component.
-pub(crate) trait WritePrivate {
+pub(in crate::xml) trait WritePrivate {
     fn write_part<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
@@ -46,7 +46,7 @@ impl WritePrivate for LineSymbol {
 }
 
 impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
-    pub(crate) fn write_body<W: std::io::Write>(
+    pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -84,7 +84,7 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
 }
 
 impl CombinedAreaSymbol {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &ColorSet,
         attributes: SymbolCommon,

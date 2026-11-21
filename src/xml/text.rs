@@ -8,7 +8,7 @@ use quick_xml::{
 use crate::xml::Result;
 
 /// Reads the text up to the end of the element it is in.
-pub(crate) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<String> {
+pub(in crate::xml) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<String> {
     let mut notes = String::new();
 
     let mut buf = Vec::new();
@@ -29,7 +29,10 @@ pub(crate) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<S
     Ok(notes)
 }
 
-pub(crate) fn write_notes<W: std::io::Write>(notes: &str, writer: &mut Writer<W>) -> Result<()> {
+pub(in crate::xml) fn write_notes<W: std::io::Write>(
+    notes: &str,
+    writer: &mut Writer<W>,
+) -> Result<()> {
     writer.write_event(Event::Start(BytesStart::new("notes")))?;
     writer.write_event(Event::Text(BytesText::new(notes)))?;
     writer.write_event(Event::End(BytesEnd::new("notes")))?;

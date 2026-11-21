@@ -21,7 +21,7 @@ use crate::xml::{Error, Result, Section};
 /// Where a `<symbol>` element sits in the file, which decides whether its
 /// opening tag carries an index and a code.
 #[derive(Clone, Copy)]
-pub(crate) enum SymbolPosition {
+pub(in crate::xml) enum SymbolPosition {
     /// A symbol in the set: index and code.
     Indexed(usize),
     /// A private sub-symbol of a combined symbol: code only.
@@ -32,7 +32,7 @@ pub(crate) enum SymbolPosition {
 
 impl SymbolCommon {
     /// Write the `<symbol>` opening tag and the `<description>` that follows it.
-    pub(crate) fn write_open<W: std::io::Write>(
+    pub(in crate::xml) fn write_open<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_type: &str,
@@ -70,7 +70,10 @@ impl SymbolCommon {
     }
 
     /// Write the `<icon>` and close the `<symbol>`.
-    pub(crate) fn write_close<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+    pub(in crate::xml) fn write_close<W: std::io::Write>(
+        &self,
+        writer: &mut Writer<W>,
+    ) -> Result<()> {
         if let Some(icon) = &self.custom_icon {
             writer.write_event(Event::Empty(
                 BytesStart::new("icon").with_attributes([("src", icon.as_str())]),
@@ -82,7 +85,7 @@ impl SymbolCommon {
 }
 
 impl Symbol {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         color_set: &ColorSet,
@@ -135,7 +138,7 @@ impl Symbol {
         Ok((id, symbol, public_component_ids))
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -165,7 +168,7 @@ impl SymbolSet {
         clippy::too_many_lines,
         reason = "symbol-set parsing also resolves combined-symbol references"
     )]
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         colors: &ColorSet,
@@ -311,7 +314,7 @@ impl SymbolSet {
         Ok(symbol_set)
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         colors: &ColorSet,
@@ -333,7 +336,7 @@ impl SymbolSet {
 impl SymbolKind {
     /// The `type` attribute the `.omap` format stores for this kind. The format
     /// has no combined line symbol, so both combined kinds write `16`.
-    pub(crate) fn type_id(self) -> &'static str {
+    pub(in crate::xml) fn type_id(self) -> &'static str {
         match self {
             Self::Point => "1",
             Self::Line => "2",

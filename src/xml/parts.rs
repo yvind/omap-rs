@@ -10,7 +10,7 @@ use crate::xml::attrs::try_get_attr;
 use crate::xml::{Error, Result, Section};
 
 impl MapPart {
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
         symbols: &SymbolSet,
@@ -49,7 +49,7 @@ impl MapPart {
         Ok(Self { name, objects })
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbols: &SymbolSet,
@@ -82,7 +82,7 @@ impl MapPart {
 }
 
 impl MapParts {
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbols: &SymbolSet,
@@ -102,7 +102,7 @@ impl MapParts {
         Ok(())
     }
 
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         symbols: &SymbolSet,
     ) -> Result<Self> {

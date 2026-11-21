@@ -22,7 +22,7 @@ where
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(crate) enum ObjectType {
+pub(in crate::xml) enum ObjectType {
     Point,
     Line,
     Area,
@@ -30,7 +30,7 @@ pub(crate) enum ObjectType {
 }
 
 impl MapObject {
-    pub(crate) fn geometry_is_empty(&self) -> bool {
+    pub(in crate::xml) fn geometry_is_empty(&self) -> bool {
         match self {
             Self::Line(object) => object.geometry_is_empty(),
             Self::Area(object) => object.geometry_is_empty(),
@@ -38,7 +38,7 @@ impl MapObject {
         }
     }
 
-    pub(crate) fn write<W: std::io::Write>(
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
@@ -56,7 +56,7 @@ impl MapObject {
         Ok(())
     }
 
-    pub(crate) fn parse<R: std::io::BufRead>(
+    pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         bytes_start: &BytesStart<'_>,
         symbols: &SymbolSet,
