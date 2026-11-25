@@ -6,7 +6,7 @@ A library for orienteering maps. It reads and writes the files of OpenOrienteeri
 
 ```toml
 [dependencies]
-omap = { version = "0.13", features = ["geo_ref"] }
+omap = { version = "0.14", features = ["geo_ref"] }
 ```
 
 Three features are off by default: `geo_ref` calculates georeferencing and converts between projections, `ocd` reads and writes OCAD files, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
