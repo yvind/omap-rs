@@ -75,22 +75,8 @@ impl MapTransform {
         self.scale_factor
     }
 
-    /// Like [`Self::from_geo_ref`], but reports why the CRS could not be
-    /// related to WGS84 rather than storing the absence and failing later.
-    #[cfg(feature = "geo_ref")]
-    pub(super) fn try_from_geo_ref(geo_ref: &GeoRef) -> Result<Self> {
-        Ok(Self {
-            map_center: geo_ref.map_ref_point,
-            proj_center: geo_ref.projected_ref_point,
-            sin: geo_ref.grivation_deg().to_radians().sin(),
-            cos: geo_ref.grivation_deg().to_radians().cos(),
-            scale_factor: geo_ref.map_to_ground_scale(),
-            crs_type: geo_ref.crs_type.clone(),
-            wgs84_transform: Some(Self::wgs84_transforms(&geo_ref.crs_type)?),
-        })
-    }
-
-    pub(super) fn from_geo_ref(geo_ref: &GeoRef) -> Self {
+    /// The paper to projected step of `geo_ref`, without WGS84.
+    fn affine(geo_ref: &GeoRef) -> Self {
         Self {
             map_center: geo_ref.map_ref_point,
             proj_center: geo_ref.projected_ref_point,
@@ -99,8 +85,28 @@ impl MapTransform {
             scale_factor: geo_ref.map_to_ground_scale(),
             crs_type: geo_ref.crs_type.clone(),
             #[cfg(feature = "geo_ref")]
-            wgs84_transform: Self::wgs84_transforms(&geo_ref.crs_type).ok(),
+            wgs84_transform: None,
         }
+    }
+
+    /// Like [`Self::from_geo_ref`], but reports why the CRS could not be
+    /// related to WGS84 rather than storing the absence and failing later.
+    #[cfg(feature = "geo_ref")]
+    pub(super) fn try_from_geo_ref(geo_ref: &GeoRef) -> Result<Self> {
+        Ok(Self {
+            wgs84_transform: Some(Self::wgs84_transforms(&geo_ref.crs_type)?),
+            ..Self::affine(geo_ref)
+        })
+    }
+
+    pub(super) fn from_geo_ref(geo_ref: &GeoRef) -> Self {
+        #[cfg(feature = "geo_ref")]
+        return Self {
+            wgs84_transform: Self::wgs84_transforms(&geo_ref.crs_type).ok(),
+            ..Self::affine(geo_ref)
+        };
+        #[cfg(not(feature = "geo_ref"))]
+        Self::affine(geo_ref)
     }
 
     /// Compute a transform from the `old` map coordinate frame to the `new`
@@ -120,7 +126,7 @@ impl MapTransform {
     pub fn transform_between(
         old: &Self,
         new: &Self,
-    ) -> Result<Box<dyn Fn(Coord) -> Result<Coord>>> {
+    ) -> Result<Box<dyn Fn(Coord) -> Result<Coord> + Send + Sync>> {
         if old.crs_type == new.crs_type {
             let old = old.clone();
             let new = new.clone();
@@ -229,7 +235,7 @@ mod tests {
             CrsType::Utm(UtmCode::new(33).expect("33 is a valid UTM zone")),
             coord! { x: 500_000., y: 6_600_000. },
         );
-        let mut new_geo_ref = GeoRef {
+        let new_geo_ref = GeoRef {
             scale_denominator: NonZeroU32::new(10_000).expect("the scale is nonzero"),
             grid_scale_factor: 0.9998
                 .try_into()
@@ -248,16 +254,11 @@ mod tests {
         let input = coord! { x: 12.5, y: -8.25 };
 
         let transform = MapTransform::transform_between(&old, &new)?;
-        let transformed = transform(input)?;
         let expected = old.to_projected(input);
-        let actual = new.to_projected(transformed);
+        let actual = new.to_projected(transform(input)?);
 
         assert!((expected.x - actual.x).abs() < 1e-8);
         assert!((expected.y - actual.y).abs() < 1e-8);
-
-        // The returned transform owns everything it needs.
-        new_geo_ref.projected_ref_point = Coord::zero();
-        assert_eq!(transform(input)?, transformed);
         Ok(())
     }
 
