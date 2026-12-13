@@ -1,5 +1,5 @@
 use crate::collection::{handles, kinds, resolves_to};
-use crate::{Collection, Entry, Error, Iter, Result};
+use crate::{Changes, Collection, Entry, Error, Iter, Result};
 
 /// A map part (layer). Its objects are in [`crate::Omap::objects`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -155,6 +155,12 @@ impl MapParts {
     /// Every part with its handle.
     pub fn iter(&self) -> Iter<'_, MapPartId> {
         self.parts.iter()
+    }
+
+    /// Which parts changed here since `base`, an earlier clone of these parts.
+    /// See [`Changes`]. Which part is current is not compared.
+    pub fn changes_since(&self, base: &Self) -> Changes<MapPartId> {
+        self.parts.changes_since(&base.parts)
     }
 
     /// Every part.

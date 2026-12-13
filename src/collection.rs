@@ -252,6 +252,43 @@ pub(crate) struct Collection<Id: Handle> {
 /// Items by the number in their handles, in order.
 type Items<T> = IndexMap<NonZeroU32, Arc<T>>;
 
+/// What changed in a set since an earlier clone of it.
+///
+/// An item counts as changed if its value differs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes<Id> {
+    /// Items added since, in their order here.
+    pub added: Vec<Id>,
+    /// Items in both whose value was changed here.
+    pub changed: Vec<Id>,
+    /// Items removed since, in their order in the clone.
+    pub removed: Vec<Id>,
+    /// Whether the items in both are in another order here. Never for objects,
+    /// which stay in the order they were added in.
+    pub reordered: bool,
+}
+
+impl<Id> Default for Changes<Id> {
+    fn default() -> Self {
+        Self {
+            added: Vec::new(),
+            changed: Vec::new(),
+            removed: Vec::new(),
+            reordered: false,
+        }
+    }
+}
+
+impl<Id> Changes<Id> {
+    /// Whether no item changed.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.changed.is_empty()
+            && self.removed.is_empty()
+            && !self.reordered
+    }
+}
+
 impl<Id: Handle> Clone for Collection<Id> {
     fn clone(&self) -> Self {
         Self {
@@ -314,6 +351,41 @@ impl<Id: Handle> Collection<Id> {
     pub fn position<I: Handle<Item = Id::Item>>(&self, id: I) -> Option<usize> {
         self.get(id)?;
         self.items.get_index_of(&id.key().item)
+    }
+
+    /// What changed here since `base`, an earlier clone of this collection.
+    pub fn changes_since(&self, base: &Self) -> Changes<Id>
+    where
+        Id::Item: PartialEq,
+    {
+        let mut changes = Changes::default();
+        if Arc::ptr_eq(&self.items, &base.items) {
+            return changes;
+        }
+        // The position in `base` of the last item in both.
+        let mut last = 0;
+        for entry in self.iter() {
+            let id = entry.id();
+            match base.position(id) {
+                None => changes.added.push(id),
+                Some(position) => {
+                    changes.reordered |= position < last;
+                    last = position;
+                    let is_same = |old: Entry<'_, Id, Id::Item>| {
+                        std::ptr::eq(old.value(), entry.value()) || old.value() == entry.value()
+                    };
+                    if !base.at(position).is_some_and(is_same) {
+                        changes.changed.push(id);
+                    }
+                }
+            }
+        }
+        changes.removed = base
+            .iter()
+            .map(Entry::id)
+            .filter(|id| !self.contains(*id))
+            .collect();
+        changes
     }
 
     /// Whether `id` is from this collection or a clone of it. The item may since
@@ -917,5 +989,54 @@ mod tests {
         let mut twice: serde_json::Value = serde_json::from_str(&json).unwrap();
         twice["items"][1][0] = twice["items"][0][0].clone();
         assert!(serde_json::from_value::<Strings>(twice).is_err());
+    }
+
+    #[test]
+    fn changes_since_a_clone_name_each_kind_of_edit() {
+        let base = collection_of(&["a", "b", "c", "d"]);
+        let ids = ids(&base);
+        let mut edited = base.clone();
+        assert!(edited.changes_since(&base).is_empty());
+
+        edited.get_mut(ids[0]).unwrap().push('!');
+        let _same = edited.get_mut(ids[2]).unwrap();
+        let _removed = edited.remove(ids[1]);
+        let added = edited.push("e".to_owned());
+        let changes = edited.changes_since(&base);
+
+        assert_eq!(changes.added, [added]);
+        assert_eq!(changes.changed, [ids[0]]);
+        assert_eq!(changes.removed, [ids[1]]);
+        assert!(!changes.reordered, "removing and adding keep the order");
+
+        edited.swap(1, 2).unwrap();
+        assert!(edited.changes_since(&base).reordered);
+    }
+
+    #[test]
+    fn nothing_is_shared_with_another_collection() {
+        let base = collection_of(&["a", "b"]);
+        let other = collection_of(&["a", "b"]);
+
+        let changes = other.changes_since(&base);
+
+        assert_eq!(changes.added, ids(&other));
+        assert_eq!(changes.removed, ids(&base));
+        assert!(changes.changed.is_empty());
+    }
+
+    #[test]
+    fn changes_between_diverged_clones_tell_their_new_items_apart() {
+        let mut left = collection_of(&["a"]);
+        let mut right = left.clone();
+        let in_left = left.push("left".to_owned());
+        let in_right = right.push("right".to_owned());
+
+        let changes = right.changes_since(&left);
+
+        assert_eq!(changes.added, [in_right]);
+        assert_eq!(changes.removed, [in_left]);
+        assert!(changes.changed.is_empty());
+        assert!(!changes.reordered);
     }
 }

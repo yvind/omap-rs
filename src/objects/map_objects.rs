@@ -2,6 +2,7 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use imbl::OrdMap;
+use imbl::ordmap::DiffItem;
 
 use super::MapObject;
 #[cfg(feature = "serde")]
@@ -10,7 +11,7 @@ use crate::collection::{Entry, Key, handles, new_number};
 use crate::parts::{MapPartId, MapParts};
 use crate::references::{Live, References as _};
 use crate::symbols::SymbolId;
-use crate::{Error, Result};
+use crate::{Changes, Error, Result};
 
 /// An object and its part.
 #[derive(Debug, Clone, PartialEq)]
@@ -193,6 +194,21 @@ impl MapObjects {
     ) -> impl DoubleEndedIterator<Item = Entry<'_, ObjectId, MapObject>> + ExactSizeIterator {
         let objects = self.objects.iter();
         objects.map(|(item, placed)| Entry::new(self.id(*item), &placed.object))
+    }
+
+    /// What changed here since `base`, an earlier clone of these objects. See
+    /// [`Changes`]. An object moved to another part counts as changed. This skips
+    /// what the two share, so it takes little time for a few changes.
+    pub fn changes_since(&self, base: &Self) -> Changes<ObjectId> {
+        let mut changes = Changes::default();
+        for item in base.objects.diff(&self.objects) {
+            match item {
+                DiffItem::Add(item, _) => changes.added.push(self.id(*item)),
+                DiffItem::Update { new: (item, _), .. } => changes.changed.push(self.id(*item)),
+                DiffItem::Remove(item, _) => changes.removed.push(base.id(*item)),
+            }
+        }
+        changes
     }
 
     /// Every object in `part` with its handle.

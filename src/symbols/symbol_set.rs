@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use super::Symbol;
 use crate::references::{Live, Reference, References};
-use crate::{Code, Collection, Entry, Handle, Iter, Kind, Result, symbols::SymbolId};
+use crate::{Changes, Code, Collection, Entry, Handle, Iter, Kind, Result, symbols::SymbolId};
 
 /// The map's symbols, in file order.
 ///
@@ -152,6 +152,12 @@ impl SymbolSet {
     /// Every symbol with its handle.
     pub fn iter(&self) -> Iter<'_, SymbolId> {
         self.symbols.iter()
+    }
+
+    /// Which symbols changed here since `base`, an earlier clone of these
+    /// symbols. See [`Changes`]. The set's name is not compared.
+    pub fn changes_since(&self, base: &Self) -> Changes<SymbolId> {
+        self.symbols.changes_since(&base.symbols)
     }
 
     /// Every symbol.

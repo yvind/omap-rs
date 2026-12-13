@@ -206,3 +206,18 @@ fn pruning_empties_a_removed_public_part_in_place() {
         "an empty component survives a round trip"
     );
 }
+
+#[test]
+fn an_object_moved_to_another_part_is_changed_since_the_clone() -> TestResult {
+    let mut map = from_path();
+    let ids = object_ids(&map);
+    let base = map.clone();
+
+    let part = map.parts.add(omap::parts::MapPart::new("Second"));
+    map.move_object(ids[1], part)?;
+    let changes = map.objects.changes_since(&base.objects);
+
+    assert_eq!(changes.changed, [ids[1]]);
+    assert!(changes.added.is_empty() && changes.removed.is_empty());
+    Ok(())
+}

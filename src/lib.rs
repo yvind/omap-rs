@@ -41,7 +41,7 @@ mod readme {}
 #[cfg(feature = "geo_ref")]
 pub use chrono;
 pub(crate) use collection::Collection;
-pub use collection::{Entry, Handle, Iter, Kind};
+pub use collection::{Changes, Entry, Handle, Iter, Kind};
 pub use format::Format;
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
