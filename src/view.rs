@@ -400,7 +400,7 @@ impl View {
                     "map" => {
                         self.map_visibility = TemplateVisibility::parse_map_attrs(&bs);
                     }
-                    "templates" if !templates.is_empty() => {
+                    "templates" if !templates.entries.is_empty() => {
                         Self::parse_template_visibilities(reader, templates)?;
                     }
                     _ => {}
@@ -423,9 +423,9 @@ impl View {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bs) if bs.local_name().as_ref() == "ref" => {
                     if let Ok(Some(index)) = try_get_attr_raw::<usize>(&bs, "template")
-                        && index < templates.len()
+                        && index < templates.entries.len()
                     {
-                        templates.template_entries[index].visibility =
+                        templates.entries[index].visibility =
                             TemplateVisibility::parse_map_attrs(&bs);
                     }
                 }

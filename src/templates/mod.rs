@@ -111,7 +111,7 @@ impl TemplateEntry {
 pub struct Templates {
     /// The template entries, ordered back-to-front.
     /// A [`TemplateEntry`] is a [Template] and [`TemplateVisibility`]
-    pub template_entries: Vec<TemplateEntry>,
+    pub entries: Vec<TemplateEntry>,
     /// Index of the first [Template] that is drawn in front of the map.
     /// Templates with `index >= first_front_template` are in front of the map.
     pub first_front_template: u32,
@@ -120,27 +120,12 @@ pub struct Templates {
 }
 
 impl Templates {
-    /// Number of templates.
-    pub fn len(&self) -> usize {
-        self.template_entries.len()
-    }
-
-    /// Iterate through the templates
-    pub fn iter(&self) -> impl Iterator<Item = &TemplateEntry> {
-        self.template_entries.iter()
-    }
-
-    /// Whether there are no templates.
-    pub fn is_empty(&self) -> bool {
-        self.template_entries.is_empty()
-    }
-
     /// Transform all non-georeferenced templates in map coordinates.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(geo_types::Coord) -> geo_types::Coord,
     {
-        for entry in &mut self.template_entries {
+        for entry in &mut self.entries {
             entry.template.transform(&transform);
         }
     }
@@ -156,7 +141,7 @@ impl Templates {
         F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
     {
         let mut transformed = self.clone();
-        for entry in &mut transformed.template_entries {
+        for entry in &mut transformed.entries {
             entry.template.try_transform(&transform)?;
         }
         *self = transformed;
@@ -192,7 +177,7 @@ impl Templates {
             }
         }
 
-        let template_entries = templates
+        let entries = templates
             .into_iter()
             .map(|t| TemplateEntry {
                 template: t,
@@ -201,7 +186,7 @@ impl Templates {
             .collect();
 
         Ok(Self {
-            template_entries,
+            entries,
             first_front_template,
             defaults,
         })
@@ -213,7 +198,7 @@ impl Templates {
     ) -> Result<Vec<TemplateVisibility>> {
         writer.write_event(Event::Start(BytesStart::new("templates").with_attributes(
             [
-                ("count", self.template_entries.len().to_string().as_str()),
+                ("count", self.entries.len().to_string().as_str()),
                 (
                     "first_front_template",
                     self.first_front_template.to_string().as_str(),
@@ -221,8 +206,8 @@ impl Templates {
             ],
         )))?;
         writer.get_mut().write_all(b"\n")?;
-        let mut visibilities = Vec::with_capacity(self.len());
-        for entry in &self.template_entries {
+        let mut visibilities = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
             visibilities.push(entry.write(writer)?);
             writer.get_mut().write_all(b"\n")?;
         }

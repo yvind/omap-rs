@@ -376,11 +376,6 @@ pub struct TemplateCommon {
 }
 
 impl TemplateCommon {
-    /// Returns true if this template is georeferenced.
-    pub fn is_georeferenced(&self) -> bool {
-        self.is_georeferenced
-    }
-
     /// Returns the active template transform, if present.
     pub fn active_transform(&self) -> Option<&TemplateTransform> {
         self.transformations.as_ref().map(|t| &t.active_transform)
