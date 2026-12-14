@@ -291,12 +291,7 @@ impl Omap {
             .flat_map(MapPart::iter_all_objects_mut)
     }
 
-    /// Transform every object and non-georeferenced template in the map.
-    ///
-    /// Use this after changing the georeferencing
-    /// to keep objects and non-georeferenced templates at the same real-world
-    /// positions. Obtain the transform with
-    /// [`MapTransform::transform_between`].
+    /// Transforms every object and non-georeferenced template.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,
@@ -307,11 +302,8 @@ impl Omap {
         self.templates.transform(transform);
     }
 
-    /// Try to transform every object and non-georeferenced template in the map.
-    ///
-    /// Use this after changing the georeferencing to keep objects and
-    /// non-georeferenced templates at the same real-world positions. The map is
-    /// unchanged on failure.
+    /// Transforms every object and non-georeferenced template, or nothing if
+    /// any transform fails.
     ///
     /// # Errors
     ///
@@ -334,17 +326,25 @@ impl Omap {
         Ok(())
     }
 
-    /// Compute the transform between two [`MapTransform`]s and apply it
-    /// to every object and non-georeferenced template. This is a convenience
-    /// wrapper around [`MapTransform::transform_between`] + [`Omap::try_transform`].
+    /// Changes the georeferencing to `new` and moves everything so it stays at
+    /// the same place on the ground.
+    ///
+    /// Assigning to [`Self::geo_referencing`] directly keeps everything at the
+    /// same place on paper instead. Without the `geo_ref` feature, both must
+    /// use the same CRS.
     ///
     /// # Errors
     ///
-    /// Returns an error if the transforms cannot be related or a coordinate
-    /// cannot be transformed. The map is unchanged on failure.
-    pub fn try_transform_between(&mut self, old: &MapTransform, new: &MapTransform) -> Result<()> {
-        let transform = MapTransform::transform_between(old, new)?;
-        self.try_transform(transform)
+    /// Returns an error if no transform exists between the two, or a
+    /// coordinate cannot be transformed. The map is then unchanged.
+    pub fn reproject(&mut self, new: GeoRef) -> Result<()> {
+        let transform = MapTransform::transform_between(
+            &self.geo_referencing.create_transform(),
+            &new.create_transform(),
+        )?;
+        self.try_transform(transform)?;
+        self.geo_referencing = new;
+        Ok(())
     }
 
     /// Drop every reference to a symbol or color that is no longer in its set.

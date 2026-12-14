@@ -16,7 +16,7 @@ The best practice is to set the map's geo referencing before adding any objects.
 
 `omap::geo_referencing::MapTransform` goes back and forth between mm-of-paper and projected coordinates given by the map's georeferencing, with `to_projected` and `to_map`. Obtain one by calling `create_transform` on the map's `geo_referencing` field. Both take any `omap::Transformable` geometry: a `Coord`, `Point`, `LineString`, `Polygon`, `BezierString`, `BezierPath` or `BezierPolygon`.
 
-`MapTransform::transform_between` can be used to keep objects and non-georeferenced templates at the same real-world positions after changing the map's georeferencing. Without `geo_ref`, both maps must use the same projection; with `geo_ref`, differing projections are converted automatically.
+`Omap::reproject` changes the map's georeferencing and keeps objects and non-georeferenced templates at the same real-world positions. Without `geo_ref`, both georeferencings must use the same projection; with `geo_ref`, differing projections are converted automatically.
 
 With the `geo_ref`-feature the same `MapTransform` also reaches WGS84 (`x` longitude, `y` latitude, in degrees) without a second projection dependency: `to_wgs84` goes from mm-of-paper all the way to degrees, and `from_wgs84` comes back, for the same geometries.
 They chain the paper ↔ projected step with a projection between the map's CRS and WGS84, resolved through `CrsType::to_crs_def`, the same resolution `GeoRef::initialize` uses.

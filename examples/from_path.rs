@@ -92,23 +92,16 @@ fn main() -> Result<(), Error> {
         // get the new georef info for that position
         let new_gr = GeoRef::initialize(
             mean_proj_pos,
-            map.geo_referencing.crs_type,
+            map.geo_referencing.crs_type.clone(),
             2_469.,
             map.geo_referencing.scale_denominator,
         )
         .expect("the example map can be georeferenced at the new center");
 
-        // assign the new info
-        map.geo_referencing = new_gr;
-
-        // get the new map transform
-        let new_transform = map.geo_referencing.create_transform();
-
-        // transfrom every object out of the old map space to projected coords
-        // and from projected coord to the new map space
-        // NB! If the new projection were different than the old (not just an affine transformation),
-        // the geo_ref feature must be activated
-        map.try_transform_between(&old_transform, &new_transform)
+        // move every object so it stays at the same real-world position under
+        // the new georeferencing. Assigning `map.geo_referencing = new_gr`
+        // instead would keep the objects where they are on paper.
+        map.reproject(new_gr)
             .expect("the example geometry transforms to the new map coordinates");
     };
 
