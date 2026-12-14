@@ -1,7 +1,5 @@
-use std::fs::File;
-use std::io::{BufReader, BufWriter, Cursor, Read, Write};
+use std::io::{BufReader, Read, Write};
 use std::num::NonZeroU32;
-use std::path::Path;
 
 #[cfg(feature = "geo_ref")]
 use crate::geo_referencing::CrsType;
@@ -78,7 +76,7 @@ impl Omap {
         meters_above_sea: f64,
     ) -> Result<Self> {
         let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_15_000)?;
-        let mut omap = Self::from_bytes(DEFAULT_ISOM_15000)?;
+        let mut omap = Self::read(DEFAULT_ISOM_15000)?;
         omap.geo_referencing = geo_ref;
         Ok(omap)
     }
@@ -96,7 +94,7 @@ impl Omap {
         meters_above_sea: f64,
     ) -> Result<Self> {
         let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_10_000)?;
-        let mut omap = Self::from_bytes(DEFAULT_ISOM_10000)?;
+        let mut omap = Self::read(DEFAULT_ISOM_10000)?;
         omap.geo_referencing = geo_ref;
         Ok(omap)
     }
@@ -114,7 +112,7 @@ impl Omap {
         meters_above_sea: f64,
     ) -> Result<Self> {
         let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_4_000)?;
-        let mut omap = Self::from_bytes(DEFAULT_ISSPROM_4000)?;
+        let mut omap = Self::read(DEFAULT_ISSPROM_4000)?;
         omap.geo_referencing = geo_ref;
         Ok(omap)
     }
@@ -125,7 +123,7 @@ impl Omap {
     ///
     /// Returns an error if the embedded default map cannot be parsed.
     pub fn default_15_000() -> Result<Self> {
-        Self::from_bytes(DEFAULT_ISOM_15000)
+        Self::read(DEFAULT_ISOM_15000)
     }
 
     /// Create a new `1:10_000` map with a complete ISOM symbolset and color order
@@ -134,7 +132,7 @@ impl Omap {
     ///
     /// Returns an error if the embedded default map cannot be parsed.
     pub fn default_10_000() -> Result<Self> {
-        Self::from_bytes(DEFAULT_ISOM_10000)
+        Self::read(DEFAULT_ISOM_10000)
     }
 
     /// Create a new `1:4_000` map with a complete `ISSprOM` symbolset and color order
@@ -143,7 +141,7 @@ impl Omap {
     ///
     /// Returns an error if the embedded default map cannot be parsed.
     pub fn default_4_000() -> Result<Self> {
-        Self::from_bytes(DEFAULT_ISSPROM_4000)
+        Self::read(DEFAULT_ISSPROM_4000)
     }
 
     /// Create a new empty map
@@ -157,17 +155,6 @@ impl Omap {
             templates: Default::default(),
             view: Default::default(),
         }
-    }
-
-    /// Construct an [`Omap`] from a byte sequence
-    ///
-    /// See [`Self::from_reader`] for more docs
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a required map section cannot be parsed.
-    pub fn from_bytes(bytes: impl AsRef<[u8]>) -> Result<Self> {
-        Self::from_reader(Cursor::new(bytes))
     }
 
     /// Construct an [`Omap`] from anything that implements [`Read`]
@@ -184,8 +171,9 @@ impl Omap {
     ///
     /// # Errors
     ///
-    /// Returns an error if a required map section cannot be parsed.
-    pub fn from_reader<R: Read>(reader: R) -> Result<Self> {
+    /// Returns an error if `georeferencing`, `colors`, `symbols` or `parts`
+    /// cannot be parsed.
+    pub fn read(reader: impl Read) -> Result<Self> {
         let mut reader = Reader::from_reader(BufReader::new(reader));
         reader.config_mut().expand_empty_elements = true;
 
@@ -260,19 +248,6 @@ impl Omap {
         })
     }
 
-    /// Create an [`Omap`] from a path to an `.omap` file.
-    ///
-    /// See [`Self::from_reader`] for more docs
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the file cannot be opened or a required map section
-    /// cannot be parsed.
-    pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
-        let file = File::open(path)?;
-        Self::from_reader(BufReader::new(file))
-    }
-
     /// Write the map to anything that implements [`Write`]
     ///
     /// Symbols are written in the order the symbol set holds them. Call
@@ -282,7 +257,7 @@ impl Omap {
     /// # Errors
     ///
     /// Returns an error if any of the map data cannot be serialized.
-    pub fn to_writer<W: Write>(&self, writer: &mut W) -> Result<()> {
+    pub fn write(&self, writer: impl Write) -> Result<()> {
         let mut writer = Writer::new(writer);
 
         XmlDeclaration::write(&mut writer)?;
@@ -314,53 +289,6 @@ impl Omap {
         // write eof
         writer.write_event(Event::End(BytesEnd::new("map")))?;
         writer.get_mut().flush()?;
-        Ok(())
-    }
-
-    /// Write the map to an `.omap` file at the given path.
-    ///
-    /// See [`Self::to_writer`] for more docs
-    ///
-    /// The replacement is atomic on platforms where [`std::fs::rename`] atomically
-    /// replaces an existing destination. The temporary file is created beside
-    /// `path`, so it is always on the same filesystem as the destination.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the temporary file cannot be created, map data
-    /// cannot be serialized, or the temporary file cannot replace `path`.
-    pub fn to_file(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path = path.as_ref();
-
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        let file_name = path.file_name().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "OMAP output path must name a file",
-            )
-        })?;
-
-        let mut temporary_name = file_name.to_os_string();
-        temporary_name.push(format!(".omap-rs-{}.tmp", std::process::id()));
-        let temporary_path = parent.join(temporary_name);
-        let temporary_file = File::create(&temporary_path)?;
-
-        let write_result = {
-            let mut writer = BufWriter::new(temporary_file);
-            self.to_writer(&mut writer)
-        };
-        if let Err(error) = write_result {
-            std::fs::remove_file(temporary_path)?;
-            return Err(error);
-        }
-
-        if let Err(error) = std::fs::rename(&temporary_path, path) {
-            std::fs::remove_file(temporary_path)?;
-            return Err(error.into());
-        }
         Ok(())
     }
 
@@ -520,9 +448,71 @@ impl Omap {
     }
 }
 
+/// Reading and writing files. Not on wasm32-unknown-unknown, which has no
+/// file system: there, use [`Omap::read`] and [`Omap::write`].
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+impl Omap {
+    /// Reads the map at `path`, as [`Self::read`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be opened or read.
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        Self::read(std::fs::File::open(path)?)
+    }
+
+    /// Write the map to an `.omap` file at the given path.
+    ///
+    /// The map goes to a temporary file next to `path`, which is synced and
+    /// then renamed over `path`. So `path` holds either the old map or the
+    /// whole new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if writing or renaming fails. The temporary file is
+    /// then removed.
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<()> {
+        let path = path.as_ref();
+
+        let parent = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let file_name = path.file_name().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "OMAP output path must name a file",
+            )
+        })?;
+
+        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let save = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut temporary_name = file_name.to_os_string();
+        temporary_name.push(format!(".omap-rs-{}-{save}.tmp", std::process::id()));
+        let temporary_path = parent.join(temporary_name);
+
+        let saved = self
+            .write_to_disk(&temporary_path)
+            .and_then(|()| Ok(std::fs::rename(&temporary_path, path)?));
+        if saved.is_err() {
+            let _cleanup = std::fs::remove_file(&temporary_path);
+        }
+        saved
+    }
+
+    /// Writes the map to a new file at `path` and syncs it to disk.
+    fn write_to_disk(&self, path: &std::path::Path) -> Result<()> {
+        let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
+        self.write(&mut writer)?;
+        let file = writer.into_inner().map_err(|error| error.into_error())?;
+        file.sync_all()?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs, num::NonZeroU32};
+    use std::num::NonZeroU32;
 
     use geo_types::{Coord, Point};
 
@@ -597,30 +587,11 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn to_file_preserves_existing_file_when_serialization_fails() -> Result<()> {
-        let path = std::env::temp_dir().join(format!(
-            "omap-rs-atomic-write-test-{}.omap",
-            std::process::id(),
-        ));
-        fs::write(&path, b"previous map")?;
-
-        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
-
-        let result = map.to_file(&path);
-        assert!(matches!(result, Err(Error::MapCoordOutOfBounds)));
-        assert_eq!(fs::read(&path)?, b"previous map");
-        fs::remove_file(path)?;
-        Ok(())
-    }
-
     /// A dangling reference must prune to `None`, never to whatever value later
     /// takes the removed symbol's place.
     #[test]
     fn pruning_drops_references_to_removed_symbols() -> Result<()> {
-        let mut map = Omap::from_bytes(super::DEFAULT_ISOM_15000)?;
+        let mut map = Omap::read(super::DEFAULT_ISOM_15000)?;
         let point = map
             .symbol_set
             .iter_point_symbols()
@@ -649,6 +620,67 @@ mod tests {
             "a dangling reference must prune to None"
         );
         assert!(map.validate().is_ok());
+        Ok(())
+    }
+}
+
+#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+mod file_tests {
+    use std::{fs, num::NonZeroU32, path::Path};
+
+    use geo_types::Point;
+
+    use super::Omap;
+    use crate::{Error, Result, objects::PointObject};
+
+    #[test]
+    fn save_preserves_existing_file_when_serialization_fails() -> Result<()> {
+        let path = std::env::temp_dir().join(format!(
+            "omap-rs-atomic-write-test-{}.omap",
+            std::process::id(),
+        ));
+        fs::write(&path, b"previous map")?;
+
+        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
+        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
+        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+
+        let result = map.save(&path);
+        assert!(
+            matches!(result, Err(Error::MapCoordOutOfBounds)),
+            "the write error, not a cleanup error: {result:?}"
+        );
+        assert_eq!(fs::read(&path)?, b"previous map");
+        assert!(!temporary_beside(&path)?, "the temporary is removed");
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
+    /// which is in the temporary directory.
+    fn temporary_beside(path: &Path) -> Result<bool> {
+        let prefix = format!("{}.omap-rs-", path.to_string_lossy());
+        for entry in fs::read_dir(std::env::temp_dir())? {
+            if entry?.path().to_string_lossy().starts_with(&prefix) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temporary() -> Result<()> {
+        let path =
+            std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
+        fs::write(&path, b"previous map")?;
+        let map = Omap::read(super::DEFAULT_ISOM_15000)?;
+
+        map.save(&path)?;
+
+        let read = Omap::open(&path)?;
+        assert_eq!(read.symbol_set.len(), map.symbol_set.len());
+        assert!(!temporary_beside(&path)?);
+        fs::remove_file(path)?;
         Ok(())
     }
 }

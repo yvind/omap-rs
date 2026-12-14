@@ -1,10 +1,20 @@
-#![expect(
-    clippy::print_stdout,
-    reason = "the example intentionally displays the map data it reads"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::print_stdout,
+        reason = "the example intentionally displays the map data it reads"
+    )
 )]
-#![expect(
-    clippy::expect_used,
-    reason = "the bundled default map contains the required symbol and map part"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::expect_used,
+        reason = "the bundled default map contains the required symbol and map part"
+    )
+)]
+#![cfg_attr(
+    all(target_family = "wasm", target_os = "unknown"),
+    allow(unused_imports)
 )]
 
 use geo_types::{Coord, LineString};
@@ -17,6 +27,11 @@ use omap::{
     symbols::{PublicOrPrivateSymbol, Symbol},
 };
 
+/// The example reads and saves files, which wasm32-unknown-unknown cannot.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn main() {}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn main() -> Result<(), Error> {
     #[cfg(feature = "geo_ref")]
     let mut map = {
@@ -112,5 +127,5 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.to_file("./test_write.omap")
+    map.save("./test_write.omap")
 }

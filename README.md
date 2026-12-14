@@ -5,7 +5,7 @@
 A library for working with OpenOrienteering Mapper's .omap files.
 
 For writing new files you can either start with a completely empty map `Omap::new` or use one of the provided templates `Omap::default_15_000`, `Omap::default_10_000` or `Omap::default_4_000`.
-Or you can start from an already existing file with `Omap::from_path`.
+Or you can start from an already existing file with `Omap::open`, or read one from any `Read` with `Omap::read`. Write with `Omap::save` or `Omap::write`.
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
@@ -127,6 +127,6 @@ fn main() -> Result<(), Error> {
         dbg!(s);
     }
 
-    map.write_to_file("./test_write.omap")
+    map.save("./test_write.omap")
 }
 ```

@@ -1,10 +1,20 @@
-#![expect(
-    clippy::print_stdout,
-    reason = "the example intentionally displays the map data it reads"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::print_stdout,
+        reason = "the example intentionally displays the map data it reads"
+    )
 )]
-#![expect(
-    clippy::expect_used,
-    reason = "the bundled example map has known geometry, symbols, and map parts"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::expect_used,
+        reason = "the bundled example map has known geometry, symbols, and map parts"
+    )
+)]
+#![cfg_attr(
+    all(target_family = "wasm", target_os = "unknown"),
+    allow(unused_imports)
 )]
 
 use geo_types::{Coord, LineString};
@@ -20,8 +30,13 @@ use omap::{
     objects::{LineObject, TextGeometry, TextObject},
 };
 
+/// The example reads and saves files, which wasm32-unknown-unknown cannot.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn main() {}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn main() -> Result<(), Error> {
-    let mut map = Omap::from_path("./example_data/from_path.omap")?;
+    let mut map = Omap::open("./example_data/from_path.omap")?;
 
     #[cfg(feature = "geo_ref")]
     {
@@ -144,5 +159,5 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.to_file("./from_path_out.omap")
+    map.save("./from_path_out.omap")
 }
