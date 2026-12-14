@@ -32,7 +32,7 @@ pub use geo_types;
 pub use omap::Omap;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 use thiserror::Error;
 

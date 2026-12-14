@@ -220,9 +220,9 @@ impl BezierPath {
     /// # Errors
     ///
     /// Returns the first error produced by `transform`.
-    pub fn try_transform<E, F>(mut self, transform: F) -> std::result::Result<Self, E>
+    pub fn try_transform<E, F>(mut self, transform: F) -> Result<Self, E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         for segment in self.geometry.segments_mut() {
             match segment {

@@ -120,9 +120,9 @@ impl LineObject {
     ///
     /// Returns the first error produced by `transform`. The object is unchanged
     /// when transformation fails.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         self.geometry = self.geometry.clone().try_transform(transform)?;
         Ok(())

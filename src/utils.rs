@@ -143,7 +143,7 @@ impl UnitF64 {
 impl TryFrom<f64> for UnitF64 {
     type Error = Error;
 
-    fn try_from(v: f64) -> std::result::Result<Self, Self::Error> {
+    fn try_from(v: f64) -> Result<Self, Self::Error> {
         if v.is_finite() && (0.0..=1.0).contains(&v) {
             Ok(Self(v))
         } else {
@@ -282,9 +282,9 @@ where
 pub(crate) fn try_transform_position<E, F>(
     position: Coord,
     transform: F,
-) -> std::result::Result<(Coord, f64, f64), E>
+) -> Result<(Coord, f64, f64), E>
 where
-    F: Fn(Coord) -> std::result::Result<Coord, E>,
+    F: Fn(Coord) -> Result<Coord, E>,
 {
     const D: f64 = 1.;
     let meridian = (

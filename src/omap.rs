@@ -406,9 +406,9 @@ impl Omap {
     /// # Errors
     ///
     /// Returns any error produced while transforming an object or template.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let mut parts = self.parts.clone();
         for part in &mut parts {
@@ -471,7 +471,7 @@ impl Omap {
     ///
     /// Returns the first invalid reference with its map location, or an error
     /// if a symbol cannot be borrowed during validation.
-    pub fn validate(&self) -> std::result::Result<(), ValidationError> {
+    pub fn validate(&self) -> Result<(), ValidationError> {
         for (symbol_index, symbol) in self.symbols.values().enumerate() {
             for color in symbol.colors(&self.symbols) {
                 if !self.colors.contains(color) {

@@ -132,7 +132,7 @@ pub struct Rgb {
 impl FromStr for Rgb {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_hexstring(s)
     }
 }
@@ -251,7 +251,7 @@ pub struct Argb {
 impl FromStr for Argb {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (_, split) = s.split_once('#').ok_or(Error::ColorError)?;
         if split.len() < 8 {
             Ok(Rgb::from_hexstring(s)?.into())

@@ -70,7 +70,7 @@ pub enum HorizontalAlign {
 impl FromStr for HorizontalAlign {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::Left),
             "1" => Ok(Self::HCenter),
@@ -98,7 +98,7 @@ pub enum VerticalAlign {
 impl FromStr for VerticalAlign {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::Baseline),
             "1" => Ok(Self::Top),
@@ -196,9 +196,9 @@ impl TextObject {
     ///
     /// Returns any error produced by `transform`. The object is unchanged on
     /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let anchor = match &self.geometry {
             TextGeometry::SingleAnchor(coord) => *coord,

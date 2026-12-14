@@ -549,7 +549,7 @@ impl Color {
         let mut cmyk = Cmyk::default();
         let mut id = usize::MAX;
 
-        for attr in element.attributes().filter_map(std::result::Result::ok) {
+        for attr in element.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "name" => {
                     if let Ok(n) = parse_attr::<String>(attr) {

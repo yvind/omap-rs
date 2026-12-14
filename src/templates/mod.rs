@@ -47,7 +47,7 @@ impl Default for TemplateDefaults {
 impl TemplateDefaults {
     fn parse_attrs(bs: &BytesStart<'_>) -> Self {
         let mut d = Self::default();
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "use_meters_per_pixel" => {
                     d.use_meters_per_pixel = attr.as_bool().unwrap_or(d.use_meters_per_pixel);
@@ -151,9 +151,9 @@ impl Templates {
     ///
     /// Returns any error produced by `transform`. The collection is unchanged
     /// on failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(geo_types::Coord) -> std::result::Result<geo_types::Coord, E>,
+        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
     {
         let mut transformed = self.clone();
         for entry in &mut transformed.template_entries {

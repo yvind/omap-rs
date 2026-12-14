@@ -88,9 +88,9 @@ impl PointObject {
     ///
     /// Returns any error produced by `transform`. The object is unchanged on
     /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let (position, rotation, _) = try_transform_position(self.geometry.0, transform)?;
         self.geometry.0 = position;

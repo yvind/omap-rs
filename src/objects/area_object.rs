@@ -150,16 +150,16 @@ impl BezierPolygon {
     /// # Errors
     ///
     /// Returns the first error produced by `transform`.
-    pub fn try_transform<E, F>(mut self, transform: F) -> std::result::Result<Self, E>
+    pub fn try_transform<E, F>(mut self, transform: F) -> Result<Self, E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         self.exterior = self.exterior.try_transform(&transform)?;
         self.interiors = self
             .interiors
             .into_iter()
             .map(|ring| ring.try_transform(&transform))
-            .collect::<std::result::Result<_, _>>()?;
+            .collect::<Result<_, _>>()?;
         Ok(self)
     }
 
@@ -391,9 +391,9 @@ impl AreaObject {
     ///
     /// Returns the first transformation error. The object is unchanged on
     /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let geometry = self.geometry.clone().try_transform(&transform)?;
         let (pattern_coord, pattern_rotation, _) =
