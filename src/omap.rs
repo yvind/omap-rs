@@ -53,9 +53,9 @@ pub struct Omap {
     /// Georeferencing information (scale, CRS, reference points).
     pub geo_referencing: GeoRef,
     /// The ordered set of colors used by symbols.
-    pub colors: ColorSet,
+    pub color_set: ColorSet,
     /// The set of map symbols.
-    pub symbols: SymbolSet,
+    pub symbol_set: SymbolSet,
     /// The map parts (layers) containing objects.
     pub parts: MapParts,
     /// Background templates attached to the map.
@@ -151,8 +151,8 @@ impl Omap {
         Self {
             notes: Default::default(),
             geo_referencing: GeoRef::new(scale_denominator),
-            colors: ColorSet::new(),
-            symbols: SymbolSet::new("Custom"),
+            color_set: ColorSet::new(),
+            symbol_set: SymbolSet::new("Custom"),
             parts: MapParts::new_with_default_part(),
             templates: Default::default(),
             view: Default::default(),
@@ -251,8 +251,9 @@ impl Omap {
             geo_referencing: georef.ok_or(Error::MissingRequiredSection(
                 crate::OmapSection::Georeferencing,
             ))?,
-            colors: colors.ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
-            symbols: symbols.ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?,
+            color_set: colors.ok_or(Error::MissingRequiredSection(crate::OmapSection::Colors))?,
+            symbol_set: symbols
+                .ok_or(Error::MissingRequiredSection(crate::OmapSection::Symbols))?,
             parts: parts.ok_or(Error::MissingRequiredSection(crate::OmapSection::Parts))?,
             templates,
             view,
@@ -296,13 +297,13 @@ impl Omap {
         writer.get_mut().write_all(b"\n".as_slice())?;
 
         // write colors
-        self.colors.write(&mut writer)?;
+        self.color_set.write(&mut writer)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
         // write symbols
-        self.symbols.write(&mut writer, &self.colors)?;
+        self.symbol_set.write(&mut writer, &self.color_set)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
         // write objects
-        self.parts.write(&mut writer, &self.symbols)?;
+        self.parts.write(&mut writer, &self.symbol_set)?;
         writer.get_mut().write_all(b"\n".as_slice())?;
         // write templates
         let vis = self.templates.write(&mut writer)?;
@@ -449,15 +450,15 @@ impl Omap {
     /// references this removes.
     pub fn prune_dangling_references(&mut self) {
         let live = crate::prune::Live {
-            symbols: self.symbols.ids().map(|id| id.0).collect(),
-            colors: self.colors.ids().map(|id| id.0).collect(),
+            symbols: self.symbol_set.ids().map(|id| id.0).collect(),
+            colors: self.color_set.ids().map(|id| id.0).collect(),
         };
 
         use crate::prune::Prune as _;
-        for color in self.colors.values_mut() {
+        for color in self.color_set.values_mut() {
             color.prune(&live);
         }
-        for symbol in self.symbols.values_mut() {
+        for symbol in self.symbol_set.values_mut() {
             symbol.prune(&live);
         }
         for object in self.iter_all_objects_mut() {
@@ -472,9 +473,9 @@ impl Omap {
     /// Returns the first invalid reference with its map location, or an error
     /// if a symbol cannot be borrowed during validation.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        for (symbol_index, symbol) in self.symbols.values().enumerate() {
-            for color in symbol.colors(&self.symbols) {
-                if !self.colors.contains(color) {
+        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
+            for color in symbol.colors(&self.symbol_set) {
+                if !self.color_set.contains(color) {
                     return Err(ValidationError::DanglingSymbolColor { symbol_index });
                 }
             }
@@ -498,7 +499,7 @@ impl Omap {
             };
             for (component_index, component) in components.into_iter().enumerate() {
                 if let Some(component) = component
-                    && !self.symbols.contains(component)
+                    && !self.symbol_set.contains(component)
                 {
                     return Err(ValidationError::DanglingCombinedComponent {
                         symbol_index,
@@ -510,7 +511,7 @@ impl Omap {
 
         for (object_index, object) in self.iter_all_objects().enumerate() {
             if let Some(symbol) = object.symbol()
-                && !self.symbols.contains(symbol)
+                && !self.symbol_set.contains(symbol)
             {
                 return Err(ValidationError::DanglingObjectSymbol { object_index });
             }
@@ -565,7 +566,7 @@ mod tests {
     fn validate_reports_the_dangling_object_location() -> Result<()> {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let point = map
-            .symbols
+            .symbol_set
             .add_point_symbol(crate::symbols::PointSymbol::new(
                 crate::Code::new(1, 0, 0),
                 "dot",
@@ -575,7 +576,7 @@ mod tests {
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
         assert!(map.validate().is_ok(), "a live handle must validate");
 
-        let _removed = map.symbols.remove(point.into());
+        let _removed = map.symbol_set.remove(point.into());
         assert!(
             matches!(
                 map.validate(),
@@ -621,7 +622,7 @@ mod tests {
     fn pruning_drops_references_to_removed_symbols() -> Result<()> {
         let mut map = Omap::from_bytes(super::DEFAULT_ISOM_15000)?;
         let point = map
-            .symbols
+            .symbol_set
             .iter_point_symbols()
             .next()
             .map(|(id, _)| id)
@@ -633,7 +634,7 @@ mod tests {
             .expect("the default map has a first part");
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
 
-        let _removed = map.symbols.remove(point.into());
+        let _removed = map.symbol_set.remove(point.into());
         assert!(map.validate().is_err(), "the object now dangles");
 
         map.prune_dangling_references();

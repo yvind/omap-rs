@@ -36,9 +36,9 @@ fn handles_are_copy_and_hashable() {
 #[test]
 fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
     let map = Omap::from_bytes(include_bytes!("../src/default_maps/isom_15000.omap"))?;
-    let symbols = map.symbols.len();
+    let symbols = map.symbol_set.len();
 
-    let counted = std::thread::spawn(move || map.symbols.len())
+    let counted = std::thread::spawn(move || map.symbol_set.len())
         .join()
         .map_err(|_panic| omap::Error::ObjectError)?;
 
@@ -51,9 +51,13 @@ fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
 #[test]
 fn handles_survive_a_clone() -> Result<()> {
     let map = Omap::from_bytes(include_bytes!("../src/default_maps/isom_15000.omap"))?;
-    let id = map.symbols.ids().next().ok_or(omap::Error::ObjectError)?;
+    let id = map
+        .symbol_set
+        .ids()
+        .next()
+        .ok_or(omap::Error::ObjectError)?;
     let name = map
-        .symbols
+        .symbol_set
         .get(id)
         .ok_or(omap::Error::ObjectError)?
         .name()
@@ -61,10 +65,10 @@ fn handles_survive_a_clone() -> Result<()> {
 
     let clone = map.clone();
     assert_eq!(
-        clone.symbols.get(id).map(|found| found.symbol().name()),
+        clone.symbol_set.get(id).map(|found| found.symbol().name()),
         Some(name.as_str())
     );
-    assert_eq!(clone.symbols.index_of(id), map.symbols.index_of(id));
+    assert_eq!(clone.symbol_set.index_of(id), map.symbol_set.index_of(id));
     Ok(())
 }
 
@@ -73,14 +77,18 @@ fn handles_survive_a_clone() -> Result<()> {
 #[test]
 fn a_removed_symbol_stops_resolving() -> Result<()> {
     let mut map = Omap::from_bytes(include_bytes!("../src/default_maps/isom_15000.omap"))?;
-    let id = map.symbols.ids().next().ok_or(omap::Error::ObjectError)?;
-    assert!(map.symbols.contains(id));
+    let id = map
+        .symbol_set
+        .ids()
+        .next()
+        .ok_or(omap::Error::ObjectError)?;
+    assert!(map.symbol_set.contains(id));
 
-    let _removed = map.symbols.remove(id);
+    let _removed = map.symbol_set.remove(id);
 
-    assert!(!map.symbols.contains(id));
-    assert!(map.symbols.get(id).is_none());
-    assert!(map.symbols.index_of(id).is_none());
+    assert!(!map.symbol_set.contains(id));
+    assert!(map.symbol_set.get(id).is_none());
+    assert!(map.symbol_set.index_of(id).is_none());
     Ok(())
 }
 
@@ -93,11 +101,11 @@ fn a_handle_does_not_know_which_map_it_came_from() -> Result<()> {
     let a = Omap::from_bytes(include_bytes!("../src/default_maps/isom_15000.omap"))?;
     let b = Omap::from_bytes(include_bytes!("../src/default_maps/issprom_4000.omap"))?;
 
-    let id = a.symbols.ids().next().ok_or(omap::Error::ObjectError)?;
+    let id = a.symbol_set.ids().next().ok_or(omap::Error::ObjectError)?;
 
-    assert!(a.symbols.get(id).is_some());
+    assert!(a.symbol_set.get(id).is_some());
     assert!(
-        b.symbols.get(id).is_some(),
+        b.symbol_set.get(id).is_some(),
         "a foreign handle resolves rather than returning None"
     );
     Ok(())

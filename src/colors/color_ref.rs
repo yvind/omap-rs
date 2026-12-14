@@ -12,7 +12,7 @@ use super::{Color, ColorId, MixedColorId, SpotColorId};
 /// ```
 /// # use omap::Omap;
 /// # fn example(map: &Omap) {
-/// let purple = map.colors.find_by_name("Purple").and_then(|color| color.as_spot());
+/// let purple = map.color_set.find_by_name("Purple").and_then(|color| color.as_spot());
 /// # }
 /// ```
 ///

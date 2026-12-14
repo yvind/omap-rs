@@ -35,7 +35,7 @@ fn main() -> Result<(), Error> {
     #[cfg(not(feature = "geo_ref"))]
     let mut map = Omap::default_15_000()?;
 
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
             Color::SpotColor(spot) => {
                 println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
@@ -45,7 +45,7 @@ fn main() -> Result<(), Error> {
     }
 
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .and_then(|symbol| symbol.as_line_path())
         .expect("the default map contains erosion gully as a line symbol (107)");
@@ -64,17 +64,17 @@ fn main() -> Result<(), Error> {
         .add_object(ls);
 
     println!("\nCombined Line symbols:");
-    for symbol in map.symbols.values() {
+    for symbol in map.symbol_set.values() {
         if let Symbol::CombinedLine(s) = symbol {
             println!("{}", s.common.name);
         }
     }
-    if let Some(s) = map.symbols.find_by_name("Railway, Olive background") {
+    if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
         println!("{:?}", s.symbol());
     }
 
     let mut num = 0;
-    for symbol in map.symbols.values() {
+    for symbol in map.symbol_set.values() {
         if let Symbol::Line(ls) = symbol {
             if let Some(_ss_) = &ls.start_symbol {
                 num += 1;

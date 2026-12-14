@@ -98,7 +98,7 @@ fn main() -> Result<(), Error> {
     };
 
     println!("Map colors in order:");
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
             Color::SpotColor(spot) => {
                 println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
@@ -108,7 +108,7 @@ fn main() -> Result<(), Error> {
     }
 
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .and_then(|symbol| symbol.as_line_path())
         .expect("the example map contains erosion gully as a line symbol (107)");
@@ -127,7 +127,7 @@ fn main() -> Result<(), Error> {
         .add_object(ls);
 
     let contour_value = map
-        .symbols
+        .symbol_set
         .find_by_name("Contour value")
         .and_then(|symbol| symbol.as_text())
         .expect("no text symbol named Contour value");

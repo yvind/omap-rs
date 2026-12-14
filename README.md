@@ -83,7 +83,7 @@ fn main() -> Result<(), Error> {
     .expect("the default map initializes at the given projected center");
 
     // Iterate through the colors, in priority order
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
             // Colors are split between `SpotColor` which defines new colors
             Color::SpotColor(spot) => {
@@ -98,7 +98,7 @@ fn main() -> Result<(), Error> {
     // is a `Copy` integer that keeps naming the same symbol across sorting, and
     // stops resolving once the symbol is removed.
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .expect("the default symbol set contains erosion gully");
 
@@ -121,7 +121,7 @@ fn main() -> Result<(), Error> {
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`
     if let Some(s) = map
-        .symbols
+        .symbol_set
         .symbol_by_name("Railway, Olive background")
     {
         dbg!(s);

@@ -21,13 +21,13 @@ fn isom() -> Result<Omap> {
 fn a_lookup_reads_the_symbol_and_yields_the_handle() -> Result<()> {
     let map = isom()?;
     let found = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .ok_or(omap::Error::ObjectError)?;
 
     assert_eq!(found.code(), erosion_gully());
     assert_eq!(
-        map.symbols
+        map.symbol_set
             .get(found.id())
             .map(|found| found.symbol().name()),
         Some(found.name())
@@ -40,29 +40,29 @@ fn narrowing_composes_with_every_lookup_key() -> Result<()> {
     let map = isom()?;
 
     let by_code = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .and_then(|symbol| symbol.as_line_path())
         .ok_or(omap::Error::ObjectError)?;
 
     let name = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .ok_or(omap::Error::ObjectError)?
         .name()
         .to_owned();
     let by_name = map
-        .symbols
+        .symbol_set
         .find_by_name(&name)
         .and_then(|symbol| symbol.as_line_path())
         .ok_or(omap::Error::ObjectError)?;
 
     let index = map
-        .symbols
+        .symbol_set
         .index_of(by_code.into())
         .ok_or(omap::Error::ObjectError)?;
     let at_index = map
-        .symbols
+        .symbol_set
         .find_at(index)
         .and_then(|symbol| symbol.as_line_path())
         .ok_or(omap::Error::ObjectError)?;
@@ -76,7 +76,7 @@ fn narrowing_composes_with_every_lookup_key() -> Result<()> {
 fn narrowing_to_the_wrong_kind_is_none() -> Result<()> {
     let map = isom()?;
     let found = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .ok_or(omap::Error::ObjectError)?;
 
@@ -95,7 +95,7 @@ fn narrowing_to_the_wrong_kind_is_none() -> Result<()> {
 fn narrowing_uses_try_from() -> Result<()> {
     let map = isom()?;
     let found = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .ok_or(omap::Error::ObjectError)?;
 
@@ -123,20 +123,20 @@ fn narrowing_uses_try_from() -> Result<()> {
 fn narrowing_from_a_bare_handle_goes_through_get() -> Result<()> {
     let map = isom()?;
     let id = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .ok_or(omap::Error::ObjectError)?
         .id();
 
     let narrowed = map
-        .symbols
+        .symbol_set
         .get(id)
         .and_then(|symbol| symbol.as_line_path())
         .ok_or(omap::Error::ObjectError)?;
 
     assert_eq!(
-        map.symbols.index_of(narrowed.into()),
-        map.symbols.index_of(id)
+        map.symbol_set.index_of(narrowed.into()),
+        map.symbol_set.index_of(id)
     );
     Ok(())
 }
@@ -145,9 +145,9 @@ fn narrowing_from_a_bare_handle_goes_through_get() -> Result<()> {
 fn a_missing_symbol_is_none() -> Result<()> {
     let map = isom()?;
 
-    assert!(map.symbols.find_by_code(Code::new(9999, 0, 0)).is_none());
-    assert!(map.symbols.find_by_name("no such symbol").is_none());
-    assert!(map.symbols.find_at(map.symbols.len()).is_none());
+    assert!(map.symbol_set.find_by_code(Code::new(9999, 0, 0)).is_none());
+    assert!(map.symbol_set.find_by_name("no such symbol").is_none());
+    assert!(map.symbol_set.find_at(map.symbol_set.len()).is_none());
     Ok(())
 }
 
@@ -157,15 +157,15 @@ fn a_missing_symbol_is_none() -> Result<()> {
 fn the_handle_outlives_the_borrow() -> Result<()> {
     let mut map = isom()?;
     let id = map
-        .symbols
+        .symbol_set
         .find_by_code(erosion_gully())
         .and_then(|symbol| symbol.as_line_path())
         .ok_or(omap::Error::ObjectError)?;
 
-    map.symbols.sort();
+    map.symbol_set.sort();
 
     assert_eq!(
-        map.symbols.get(id.into()).map(|symbol| symbol.code()),
+        map.symbol_set.get(id.into()).map(|symbol| symbol.code()),
         Some(erosion_gully())
     );
     Ok(())
@@ -175,7 +175,7 @@ fn the_handle_outlives_the_borrow() -> Result<()> {
 fn a_color_lookup_yields_the_handle_and_the_color() -> Result<()> {
     let map = isom()?;
     let name = map
-        .colors
+        .color_set
         .values()
         .next()
         .ok_or(omap::Error::ObjectError)?
@@ -183,13 +183,13 @@ fn a_color_lookup_yields_the_handle_and_the_color() -> Result<()> {
         .to_owned();
 
     let found = map
-        .colors
+        .color_set
         .find_by_name(&name)
         .ok_or(omap::Error::ObjectError)?;
 
     assert_eq!(found.name(), name);
     assert_eq!(
-        map.colors.get(found.id()).map(ColorRef::id),
+        map.color_set.get(found.id()).map(ColorRef::id),
         Some(found.id())
     );
     assert!(found.as_spot().is_some() || found.as_mixed().is_some());
@@ -200,12 +200,12 @@ fn a_color_lookup_yields_the_handle_and_the_color() -> Result<()> {
 fn color_narrowing_uses_try_from() -> Result<()> {
     let map = isom()?;
     let spot = map
-        .colors
+        .color_set
         .iter()
         .find(|color| color.kind() == ColorKind::Spot)
         .ok_or(omap::Error::ColorError)?;
     let mixed = map
-        .colors
+        .color_set
         .iter()
         .find(|color| color.kind() == ColorKind::Mixed)
         .ok_or(omap::Error::ColorError)?;
