@@ -1,4 +1,6 @@
-use super::{Cmyk, CmykMode, ColorId, ColorKind, ColorSet, Rgb, RgbMode, SpotColorId};
+use super::{
+    Cmyk, ColorId, ColorKind, ColorSet, MixedColorValues, Rgb, Source, SpotColorId, SpotColorValues,
+};
 use crate::{Error, NonNegativeF64, OmapSection, Result};
 use crate::{
     notes,
@@ -13,13 +15,13 @@ use quick_xml::{
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SpotColor {
-    /// The display name of this color.
-    pub color_name: String,
-    /// Whether this color knocks out colors beneath it.
+    /// The name.
+    pub name: String,
+    /// Whether this color knocks out colors below it.
     pub knockout: bool,
-    cmyk_mode: CmykMode, // not allowed to be FromSpotColors and both this and rgb_mode cannot point at eachother
-    rgb_mode: RgbMode,   // same as above
-    /// The internal spot-color name used in printing.
+    /// The CMYK and RGB values.
+    pub values: SpotColorValues,
+    /// The ink name used in printing.
     pub spotcolor_name: String,
     /// Screen ruling frequency (lines per inch).
     pub screen_frequency: NonNegativeF64,
@@ -28,111 +30,26 @@ pub struct SpotColor {
 }
 
 impl SpotColor {
-    /// Create a new spot color with the given name and CMYK values.
-    ///
-    /// The RGB mode defaults to `FromCmyk` and screen parameters to `150.0` frequency and `0.0` angle.
-    pub fn new(
-        color_name: impl Into<String>,
-        spotcolor_name: impl Into<String>,
-        cmyk: Cmyk,
-    ) -> Self {
+    /// A spot color with RGB converted from `cmyk`, and no screen settings.
+    pub fn new(name: impl Into<String>, spotcolor_name: impl Into<String>, cmyk: Cmyk) -> Self {
         Self {
-            color_name: color_name.into(),
+            name: name.into(),
             knockout: false,
-            cmyk_mode: CmykMode::Cmyk(cmyk),
-            rgb_mode: RgbMode::FromCmyk,
+            values: SpotColorValues::RgbFromCmyk { cmyk },
             spotcolor_name: spotcolor_name.into(),
             screen_frequency: NonNegativeF64::default(),
             screen_angle_deg: 0.0,
         }
     }
 
-    /// Get the effective CMYK value of this spot color.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if the color modes do not define a valid
-    /// CMYK value.
-    pub fn cmyk(&self) -> Result<Cmyk> {
-        match self.cmyk_mode {
-            CmykMode::FromSpotColors => Err(Error::ColorError),
-            CmykMode::FromRgb => match self.rgb_mode {
-                RgbMode::FromSpotColors | RgbMode::FromCmyk => Err(Error::ColorError),
-                RgbMode::Rgb(rgb) => Ok(rgb.into()),
-            },
-            CmykMode::Cmyk(cmyk) => Ok(cmyk),
-        }
+    /// The CMYK value.
+    pub fn cmyk(&self) -> Cmyk {
+        self.values.cmyk()
     }
 
-    /// Get the effective RGB value of this spot color.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if the color modes do not define a valid
-    /// RGB value.
-    pub fn rgb(&self) -> Result<Rgb> {
-        match self.rgb_mode {
-            RgbMode::FromSpotColors => Err(Error::ColorError),
-            RgbMode::FromCmyk => match self.cmyk_mode {
-                CmykMode::FromSpotColors | CmykMode::FromRgb => Err(Error::ColorError),
-                CmykMode::Cmyk(cmyk) => Ok(cmyk.into()),
-            },
-            RgbMode::Rgb(rgb) => Ok(rgb),
-        }
-    }
-
-    /// Set the CMYK derivation mode. Fails if a circular dependency would be created.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `new` is not valid for a spot color or
-    /// would create a circular dependency with the RGB mode.
-    pub fn set_cmyk_mode(&mut self, new: CmykMode) -> Result<()> {
-        if new == CmykMode::FromSpotColors
-            || new == CmykMode::FromRgb && self.rgb_mode == RgbMode::FromCmyk
-        {
-            Err(Error::ColorError)
-        } else {
-            self.cmyk_mode = new;
-            Ok(())
-        }
-    }
-
-    /// Get the current CMYK derivation mode.
-    pub fn cmyk_mode(&self) -> CmykMode {
-        self.cmyk_mode
-    }
-
-    /// Set the RGB derivation mode. Fails if a circular dependency would be created.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `new` is not valid for a spot color or
-    /// would create a circular dependency with the CMYK mode.
-    pub fn set_rgb_mode(&mut self, new: RgbMode) -> Result<()> {
-        if new == RgbMode::FromSpotColors
-            || new == RgbMode::FromCmyk && self.cmyk_mode == CmykMode::FromRgb
-        {
-            Err(Error::ColorError)
-        } else {
-            self.rgb_mode = new;
-            Ok(())
-        }
-    }
-
-    /// Get the current RGB derivation mode.
-    pub fn rgb_mode(&self) -> RgbMode {
-        self.rgb_mode
-    }
-
-    /// Get the display name of this spot color.
-    pub fn name(&self) -> &str {
-        &self.color_name
-    }
-
-    /// Returns `true` if this color knocks out colors beneath it.
-    pub fn is_knockout(&self) -> bool {
-        self.knockout
+    /// The RGB value.
+    pub fn rgb(&self) -> Rgb {
+        self.values.rgb()
     }
 
     pub(super) fn write<W: std::io::Write>(
@@ -140,10 +57,10 @@ impl SpotColor {
         writer: &mut Writer<W>,
         priority: usize,
     ) -> Result<()> {
-        let cmyk = self.cmyk()?;
+        let cmyk = self.cmyk();
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
-            ("name", self.name()),
+            ("name", self.name.as_str()),
             ("c", format!("{:.3}", cmyk.c.get()).as_str()),
             ("m", format!("{:.3}", cmyk.m.get()).as_str()),
             ("y", format!("{:.3}", cmyk.y.get()).as_str()),
@@ -169,8 +86,8 @@ impl SpotColor {
         writer.write_event(Event::Text(BytesText::new(&self.spotcolor_name)))?;
         writer.write_event(Event::End(BytesEnd::new("namedcolor")))?;
         writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
-        self.cmyk_mode.write(writer)?;
-        self.rgb_mode.write(writer)?;
+        let (cmyk, rgb) = self.values.sides();
+        super::write_sides(writer, cmyk.map(Source::Given), rgb.map(Source::Given))?;
         writer.write_event(Event::End(BytesEnd::new("color")))?;
         Ok(())
     }
@@ -190,181 +107,106 @@ pub struct ColorComponent {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MixedColor {
-    /// The display name of this mixed color.
-    pub color_name: String,
-    /// Whether this color knocks out colors beneath it.
+    /// The name.
+    pub name: String,
+    /// Whether this color knocks out colors below it.
     pub knockout: bool,
-    cmyk_mode: CmykMode,
-    rgb_mode: RgbMode,
-    /// The spot-color components and their weights.
+    /// The CMYK and RGB values, each given or computed from the components.
+    pub values: MixedColorValues,
+    /// The spot colors and their shares.
     pub components: Vec<ColorComponent>,
 }
 
 impl MixedColor {
-    /// Create a new mixed color with the given name and spot-color components.
-    ///
-    /// Both CMYK and RGB modes default to `FromSpotColors`.
-    pub fn new(color_name: impl Into<String>, components: Vec<ColorComponent>) -> Self {
+    /// A mixed color with CMYK and RGB computed from `components`.
+    pub fn new(name: impl Into<String>, components: Vec<ColorComponent>) -> Self {
         Self {
-            color_name: color_name.into(),
+            name: name.into(),
             knockout: false,
-            cmyk_mode: CmykMode::FromSpotColors,
-            rgb_mode: RgbMode::FromSpotColors,
+            values: MixedColorValues::Both {
+                cmyk: Source::SpotColors,
+                rgb: Source::SpotColors,
+            },
             components,
         }
     }
 
-    /// Get the effective CMYK value of this mixed color.
-    ///
-    /// Takes the [`ColorSet`] that owns the component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if a component is unavailable or the
-    /// color modes form an invalid dependency.
-    pub fn cmyk(&self, color_set: &ColorSet) -> Result<Cmyk> {
-        match self.cmyk_mode {
-            CmykMode::FromSpotColors => self.cmyk_from_spotcolors(color_set),
-            CmykMode::FromRgb => match self.rgb_mode {
-                RgbMode::FromSpotColors => {
-                    self.rgb_from_spotcolors(color_set).map(|rgb| rgb.into())
+    /// The CMYK value, given or computed from the components.
+    pub fn cmyk(&self, color_set: &ColorSet) -> Cmyk {
+        match self.values {
+            MixedColorValues::Both { cmyk, .. } | MixedColorValues::RgbFromCmyk { cmyk } => {
+                match cmyk {
+                    Source::Given(cmyk) => cmyk,
+                    Source::SpotColors => self.cmyk_from_spotcolors(color_set),
                 }
-                RgbMode::FromCmyk => Err(Error::ColorError),
-                RgbMode::Rgb(rgb) => Ok(rgb.into()),
+            }
+            MixedColorValues::CmykFromRgb { rgb } => match rgb {
+                Source::Given(rgb) => rgb.into(),
+                Source::SpotColors => self.rgb_from_spotcolors(color_set).into(),
             },
-            CmykMode::Cmyk(cmyk) => Ok(cmyk),
         }
     }
 
-    /// Get the effective RGB value of this mixed color.
-    ///
-    /// Takes the [`ColorSet`] that owns the component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if a component is unavailable or the
-    /// color modes form an invalid dependency.
-    pub fn rgb(&self, color_set: &ColorSet) -> Result<Rgb> {
-        match self.rgb_mode {
-            RgbMode::FromSpotColors => self.rgb_from_spotcolors(color_set),
-            RgbMode::FromCmyk => match self.cmyk_mode {
-                CmykMode::FromSpotColors => {
-                    self.cmyk_from_spotcolors(color_set).map(|cmyk| cmyk.into())
+    /// The RGB value, given or computed from the components.
+    pub fn rgb(&self, color_set: &ColorSet) -> Rgb {
+        match self.values {
+            MixedColorValues::Both { rgb, .. } | MixedColorValues::CmykFromRgb { rgb } => match rgb
+            {
+                Source::Given(rgb) => rgb,
+                Source::SpotColors => self.rgb_from_spotcolors(color_set),
+            },
+            MixedColorValues::RgbFromCmyk { cmyk } => match cmyk {
+                Source::Given(cmyk) => cmyk.into(),
+                Source::SpotColors => self.cmyk_from_spotcolors(color_set).into(),
+            },
+        }
+    }
+
+    /// The components that resolve in `color_set`, with their spot colors.
+    /// A removed component is skipped, as it is when written.
+    fn resolved<'a>(
+        &'a self,
+        color_set: &'a ColorSet,
+    ) -> impl Iterator<Item = (f64, &'a SpotColor)> {
+        self.components.iter().filter_map(|component| {
+            Some((
+                component.factor.get(),
+                color_set.spot_color(component.color)?,
+            ))
+        })
+    }
+
+    /// The CMYK value blended from the components.
+    pub fn cmyk_from_spotcolors(&self, color_set: &ColorSet) -> Cmyk {
+        let blend = |acc: UnitF64, factor: f64, other: UnitF64| {
+            UnitF64::clamped_from(acc.get() + factor * other.get() * (1.0 - acc.get()))
+        };
+        self.resolved(color_set)
+            .fold(Cmyk::default(), |cmyk, (factor, other)| {
+                let other = other.cmyk();
+                Cmyk {
+                    c: blend(cmyk.c, factor, other.c),
+                    m: blend(cmyk.m, factor, other.m),
+                    y: blend(cmyk.y, factor, other.y),
+                    k: blend(cmyk.k, factor, other.k),
                 }
-                CmykMode::FromRgb => Err(Error::ColorError),
-                CmykMode::Cmyk(cmyk) => Ok(cmyk.into()),
-            },
-            RgbMode::Rgb(rgb) => Ok(rgb),
-        }
+            })
     }
 
-    /// Get the display name of this mixed color.
-    pub fn name(&self) -> &str {
-        &self.color_name
-    }
-
-    /// Returns `true` if this color knocks out colors beneath it.
-    pub fn is_knockout(&self) -> bool {
-        self.knockout
-    }
-
-    /// Set the CMYK derivation mode. Fails if a circular dependency would be created.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `new` would create a circular
-    /// dependency with the RGB mode.
-    pub fn set_cmyk_mode(&mut self, new: CmykMode) -> Result<()> {
-        if new == CmykMode::FromRgb && self.rgb_mode == RgbMode::FromCmyk {
-            Err(Error::ColorError)
-        } else {
-            self.cmyk_mode = new;
-            Ok(())
-        }
-    }
-
-    /// Get the current CMYK derivation mode.
-    pub fn cmyk_mode(&self) -> CmykMode {
-        self.cmyk_mode
-    }
-
-    /// Set the RGB derivation mode. Fails if a circular dependency would be created.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `new` would create a circular
-    /// dependency with the CMYK mode.
-    pub fn set_rgb_mode(&mut self, new: RgbMode) -> Result<()> {
-        if new == RgbMode::FromCmyk && self.cmyk_mode == CmykMode::FromRgb {
-            Err(Error::ColorError)
-        } else {
-            self.rgb_mode = new;
-            Ok(())
-        }
-    }
-
-    /// Get the current RGB derivation mode.
-    pub fn rgb_mode(&self) -> RgbMode {
-        self.rgb_mode
-    }
-
-    /// Compute the CMYK value by blending the component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if a component color is not in
-    /// `color_set` or does not define an effective CMYK value.
-    pub fn cmyk_from_spotcolors(&self, color_set: &ColorSet) -> Result<Cmyk> {
-        let mut cmyk = Cmyk::default();
-
-        for component in &self.components {
-            let other = color_set
-                .spot_color(component.color)
-                .ok_or(Error::ColorError)?
-                .cmyk()?;
-
-            cmyk.c = UnitF64::clamped_from(
-                cmyk.c.get() + component.factor.get() * other.c.get() * (1.0 - cmyk.c.get()),
-            );
-            cmyk.m = UnitF64::clamped_from(
-                cmyk.m.get() + component.factor.get() * other.m.get() * (1.0 - cmyk.m.get()),
-            );
-            cmyk.y = UnitF64::clamped_from(
-                cmyk.y.get() + component.factor.get() * other.y.get() * (1.0 - cmyk.y.get()),
-            );
-            cmyk.k = UnitF64::clamped_from(
-                cmyk.k.get() + component.factor.get() * other.k.get() * (1.0 - cmyk.k.get()),
-            );
-        }
-        Ok(cmyk)
-    }
-
-    /// Compute the RGB value by blending the component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if a component color is not in
-    /// `color_set` or does not define an effective RGB value.
-    pub fn rgb_from_spotcolors(&self, color_set: &ColorSet) -> Result<Rgb> {
-        let mut rgb = Rgb::default();
-
-        for component in &self.components {
-            let other = color_set
-                .spot_color(component.color)
-                .ok_or(Error::ColorError)?
-                .rgb()?;
-
-            rgb.r = UnitF64::clamped_from(
-                rgb.r.get() * (1.0 - component.factor.get() * (1.0 - other.r.get())),
-            );
-            rgb.g = UnitF64::clamped_from(
-                rgb.g.get() * (1.0 - component.factor.get() * (1.0 - other.g.get())),
-            );
-            rgb.b = UnitF64::clamped_from(
-                rgb.b.get() * (1.0 - component.factor.get() * (1.0 - other.b.get())),
-            );
-        }
-        Ok(rgb)
+    /// The RGB value blended from the components.
+    pub fn rgb_from_spotcolors(&self, color_set: &ColorSet) -> Rgb {
+        let blend = |acc: UnitF64, factor: f64, other: UnitF64| {
+            UnitF64::clamped_from(acc.get() * (1.0 - factor * (1.0 - other.get())))
+        };
+        self.resolved(color_set)
+            .fold(Rgb::default(), |rgb, (factor, other)| {
+                let other = other.rgb();
+                Rgb {
+                    r: blend(rgb.r, factor, other.r),
+                    g: blend(rgb.g, factor, other.g),
+                    b: blend(rgb.b, factor, other.b),
+                }
+            })
     }
 
     pub(super) fn write<W: std::io::Write>(
@@ -373,11 +215,11 @@ impl MixedColor {
         priority: usize,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let cmyk = self.cmyk(color_set)?;
+        let cmyk = self.cmyk(color_set);
 
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
-            ("name", self.name()),
+            ("name", self.name.as_str()),
             ("c", format!("{:.3}", cmyk.c.get()).as_str()),
             ("m", format!("{:.3}", cmyk.m.get()).as_str()),
             ("y", format!("{:.3}", cmyk.y.get()).as_str()),
@@ -400,8 +242,8 @@ impl MixedColor {
             }
         }
         writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
-        self.cmyk_mode.write(writer)?;
-        self.rgb_mode.write(writer)?;
+        let (cmyk, rgb) = self.values.sides();
+        super::write_sides(writer, cmyk, rgb)?;
         writer.write_event(Event::End(BytesEnd::new("color")))?;
         Ok(())
     }
@@ -412,131 +254,74 @@ impl MixedColor {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Color {
     /// A spot color.
-    SpotColor(SpotColor),
+    Spot(SpotColor),
     /// A mixed color.
-    MixedColor(MixedColor),
+    Mixed(MixedColor),
 }
 
 impl Color {
     /// The kind of this color.
     pub fn kind(&self) -> ColorKind {
         match self {
-            Self::SpotColor(_) => ColorKind::Spot,
-            Self::MixedColor(_) => ColorKind::Mixed,
+            Self::Spot(_) => ColorKind::Spot,
+            Self::Mixed(_) => ColorKind::Mixed,
         }
     }
 
-    /// Get the effective CMYK value of this color.
-    ///
-    /// Takes the [`ColorSet`] that owns any component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the definition cannot produce a CMYK value.
-    pub fn cmyk(&self, color_set: &ColorSet) -> Result<Cmyk> {
+    /// The CMYK value. A mixed color's components are looked up in
+    /// `color_set`.
+    pub fn cmyk(&self, color_set: &ColorSet) -> Cmyk {
         match self {
-            Self::SpotColor(color) => color.cmyk(),
-            Self::MixedColor(color) => color.cmyk(color_set),
+            Self::Spot(color) => color.cmyk(),
+            Self::Mixed(color) => color.cmyk(color_set),
         }
     }
 
-    /// Get the effective RGB value of this color.
-    ///
-    /// Takes the [`ColorSet`] that owns any component spot colors.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the definition cannot produce an RGB value.
-    pub fn rgb(&self, color_set: &ColorSet) -> Result<Rgb> {
+    /// The RGB value. A mixed color's components are looked up in
+    /// `color_set`.
+    pub fn rgb(&self, color_set: &ColorSet) -> Rgb {
         match self {
-            Self::SpotColor(color) => color.rgb(),
-            Self::MixedColor(color) => color.rgb(color_set),
+            Self::Spot(color) => color.rgb(),
+            Self::Mixed(color) => color.rgb(color_set),
         }
     }
 
-    /// Get the display name of this color.
+    /// The name.
     pub fn name(&self) -> &str {
         match self {
-            Self::SpotColor(color) => color.name(),
-            Self::MixedColor(color) => color.name(),
+            Self::Spot(color) => &color.name,
+            Self::Mixed(color) => &color.name,
         }
     }
 
-    /// Returns `true` if this color knocks out colors beneath it.
+    /// Whether this color knocks out colors below it.
     pub fn is_knockout(&self) -> bool {
         match self {
-            Self::SpotColor(color) => color.is_knockout(),
-            Self::MixedColor(color) => color.is_knockout(),
-        }
-    }
-
-    /// Set the CMYK derivation mode for this color.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `new` would make the color definition invalid.
-    pub fn set_cmyk_mode(&mut self, new: CmykMode) -> Result<()> {
-        match self {
-            Self::SpotColor(color) => color.set_cmyk_mode(new),
-            Self::MixedColor(color) => color.set_cmyk_mode(new),
-        }
-    }
-
-    /// Set the RGB derivation mode for this color.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `new` would make the color definition invalid.
-    pub fn set_rgb_mode(&mut self, new: RgbMode) -> Result<()> {
-        match self {
-            Self::SpotColor(color) => color.set_rgb_mode(new),
-            Self::MixedColor(color) => color.set_rgb_mode(new),
-        }
-    }
-
-    /// Get the current CMYK derivation mode.
-    pub fn cmyk_mode(&self) -> CmykMode {
-        match self {
-            Self::SpotColor(color) => color.cmyk_mode(),
-            Self::MixedColor(color) => color.cmyk_mode(),
-        }
-    }
-
-    /// Get the current RGB derivation mode.
-    pub fn rgb_mode(&self) -> RgbMode {
-        match self {
-            Self::SpotColor(color) => color.rgb_mode(),
-            Self::MixedColor(color) => color.rgb_mode(),
+            Self::Spot(color) => color.knockout,
+            Self::Mixed(color) => color.knockout,
         }
     }
 }
 
 impl From<SpotColor> for Color {
     fn from(value: SpotColor) -> Self {
-        Self::SpotColor(value)
+        Self::Spot(value)
     }
 }
 
 impl From<MixedColor> for Color {
     fn from(value: MixedColor) -> Self {
-        Self::MixedColor(value)
+        Self::Mixed(value)
     }
 }
 
-pub(super) enum ColorParseReturn {
-    Spot {
-        color: SpotColor,
-        priority: usize,
-    },
-    Mix {
-        color: MixedColor,
-        priority: usize,
-        components: Vec<(i32, f64)>,
-    },
-}
+/// A mixed color's component as the file stores it: (priority, factor).
+pub(super) type UnresolvedComponent = (i32, f64);
 
 impl Color {
-    /// Parsing return both the parsed color (or almost parsed color) and the spotcolor references which might not be parseable yet and must wait
+    /// The color's priority, the color, and its components as (priority,
+    /// factor). Components may name colors not yet read, so the set resolves
+    /// them once it is read.
     #[expect(
         clippy::too_many_lines,
         reason = "color parsing follows the nested OMAP XML structure"
@@ -544,7 +329,7 @@ impl Color {
     pub(super) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-    ) -> Result<ColorParseReturn> {
+    ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
         let mut name = String::new();
         let mut cmyk = Cmyk::default();
         let mut id = usize::MAX;
@@ -582,8 +367,10 @@ impl Color {
         }
 
         let mut is_spotcolor = false;
-        let mut cmyk_mode = CmykMode::Cmyk(cmyk);
-        let mut rgb_mode = RgbMode::FromCmyk;
+        // Where each value comes from; `None` if converted from the other.
+        // Without `<cmyk>` or `<rgb>`, CMYK is given and RGB converted.
+        let mut cmyk_side = Some(Source::Given(cmyk));
+        let mut rgb_side = None;
 
         let mut spot_angle = 0.;
         let mut spot_frequency = 0.;
@@ -596,24 +383,24 @@ impl Color {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
                     "cmyk" => {
-                        if let Some(mode) = bytes_start
+                        if let Some(side) = bytes_start
                             .try_get_attribute("method")
                             .ok()
                             .flatten()
                             .and_then(|s| match s.value.as_ref() {
-                                "custom" => Some(CmykMode::Cmyk(cmyk)),
-                                "spotcolor" => Some(CmykMode::FromSpotColors),
-                                "rgb" => Some(CmykMode::FromRgb),
+                                "custom" => Some(Some(Source::Given(cmyk))),
+                                "spotcolor" => Some(Some(Source::SpotColors)),
+                                "rgb" => Some(None),
                                 _ => None,
                             })
                         {
-                            cmyk_mode = mode;
+                            cmyk_side = side;
                         }
                     }
                     "rgb" => {
-                        if let Some(mode) = bytes_start
+                        if let Some(side) = bytes_start
                             .try_get_attribute("method")?
-                            .map(|s| -> Result<Option<RgbMode>> {
+                            .map(|s| -> Result<Option<Option<Source<Rgb>>>> {
                                 match s.value.as_ref() {
                                     "custom" => {
                                         let r = UnitF64::clamped_from(
@@ -625,17 +412,17 @@ impl Color {
                                         let b = UnitF64::clamped_from(
                                             try_get_attr_raw(&bytes_start, "b")?.unwrap_or(0.),
                                         );
-                                        Ok(Some(RgbMode::Rgb(Rgb { r, g, b })))
+                                        Ok(Some(Some(Source::Given(Rgb { r, g, b }))))
                                     }
-                                    "spotcolor" => Ok(Some(RgbMode::FromSpotColors)),
-                                    "cmyk" => Ok(Some(RgbMode::FromCmyk)),
+                                    "spotcolor" => Ok(Some(Some(Source::SpotColors))),
+                                    "cmyk" => Ok(Some(None)),
                                     _ => Ok(None),
                                 }
                             })
                             .transpose()?
                             .flatten()
                         {
-                            rgb_mode = mode;
+                            rgb_side = side;
                         }
                     }
                     "spotcolors" => {
@@ -704,51 +491,43 @@ impl Color {
         }
 
         if is_spotcolor {
-            // fix possible bad color definition modes
-            if cmyk_mode == CmykMode::FromSpotColors {
-                cmyk_mode = CmykMode::Cmyk(cmyk);
-            }
-            if rgb_mode == RgbMode::FromSpotColors {
-                rgb_mode = RgbMode::FromCmyk;
-            }
-            if rgb_mode == RgbMode::FromCmyk && cmyk_mode == CmykMode::FromRgb {
-                cmyk_mode = CmykMode::Cmyk(cmyk);
-            }
+            // A spot color has no components. Use the file's CMYK value, and
+            // convert RGB from it.
+            let cmyk_side = cmyk_side.map(|side| match side {
+                Source::Given(given) => given,
+                Source::SpotColors => cmyk,
+            });
+            let rgb_side = rgb_side.and_then(|side| match side {
+                Source::Given(given) => Some(given),
+                Source::SpotColors => None,
+            });
 
-            Ok(ColorParseReturn::Spot {
-                color: SpotColor {
-                    color_name: name,
-                    knockout,
-                    cmyk_mode,
-                    rgb_mode,
-                    spotcolor_name,
-                    screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
-                    screen_angle_deg: spot_angle,
-                },
-                priority: id,
-            })
+            let color = SpotColor {
+                name,
+                knockout,
+                values: SpotColorValues::from_sides(cmyk_side, rgb_side, cmyk),
+                spotcolor_name,
+                screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
+                screen_angle_deg: spot_angle,
+            };
+            Ok((id, color.into(), Vec::new()))
         } else {
-            // fix possible bad color definition modes
-            if cmyk_mode == CmykMode::FromSpotColors && spotcolor_components.is_empty() {
-                cmyk_mode = CmykMode::Cmyk(cmyk);
-            }
-            if rgb_mode == RgbMode::FromSpotColors && spotcolor_components.is_empty() {
-                rgb_mode = RgbMode::FromCmyk;
-            }
-            if rgb_mode == RgbMode::FromCmyk && cmyk_mode == CmykMode::FromRgb {
-                cmyk_mode = CmykMode::Cmyk(cmyk);
-            }
-            Ok(ColorParseReturn::Mix {
-                color: MixedColor {
-                    color_name: name,
-                    knockout,
-                    cmyk_mode,
-                    rgb_mode,
-                    components: Vec::new(),
-                },
-                priority: id,
-                components: spotcolor_components,
-            })
+            // Without components, handle it as a spot color.
+            let no_components = spotcolor_components.is_empty();
+            let cmyk_side = cmyk_side.map(|side| match side {
+                Source::SpotColors if no_components => Source::Given(cmyk),
+                side => side,
+            });
+            let rgb_side =
+                rgb_side.filter(|side| !(no_components && matches!(side, Source::SpotColors)));
+
+            let color = MixedColor {
+                name,
+                knockout,
+                values: MixedColorValues::from_sides(cmyk_side, rgb_side, Source::Given(cmyk)),
+                components: Vec::new(),
+            };
+            Ok((id, color.into(), spotcolor_components))
         }
     }
 }
@@ -795,5 +574,267 @@ impl SymbolColor {
             Self::Color(id) => Some(*id),
             Self::RegistrationBlack | Self::NoColor => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quick_xml::{Reader, Writer, events::Event};
+
+    use super::{Color, ColorComponent, MixedColor, SpotColor};
+    use crate::{
+        Result,
+        colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
+        utils::UnitF64,
+    };
+
+    fn cmyk() -> Result<Cmyk> {
+        Cmyk::new(0.1, 0.2, 0.3, 0.4)
+    }
+
+    fn rgb() -> Result<Rgb> {
+        Ok(Rgb {
+            r: 0.5.try_into()?,
+            g: 0.25.try_into()?,
+            b: 0.75.try_into()?,
+        })
+    }
+
+    fn parse_set(colors: &str) -> Result<ColorSet> {
+        let xml = format!(r#"<colors count="2">{colors}</colors>"#);
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("expected colors start");
+        };
+        ColorSet::parse(&mut reader, &start)
+    }
+
+    fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
+        format!(
+            r#"<color priority="0" name="Spot" c="0.1" m="0.2" y="0.3" k="0.4"><spotcolors knockout="false"><namedcolor screen_angle="0" screen_frequency="0">S</namedcolor></spotcolors><cmyk method="{cmyk_method}"/><rgb method="{rgb_method}" r="0.5" g="0.25" b="0.75"/></color>"#
+        )
+    }
+
+    fn mixed_xml(cmyk_method: &str, rgb_method: &str, component: bool) -> String {
+        let component = if component {
+            r#"<component factor="1" spotcolor="0"/>"#
+        } else {
+            ""
+        };
+        format!(
+            r#"<color priority="1" name="Mixed" c="0.1" m="0.2" y="0.3" k="0.4"><spotcolors knockout="false">{component}</spotcolors><cmyk method="{cmyk_method}"/><rgb method="{rgb_method}" r="0.5" g="0.25" b="0.75"/></color>"#
+        )
+    }
+
+    fn spot_values(cmyk_method: &str, rgb_method: &str) -> Result<SpotColorValues> {
+        let set = parse_set(&spot_xml(cmyk_method, rgb_method))?;
+        let Some(Color::Spot(color)) = set.values().next() else {
+            panic!("expected a spot color");
+        };
+        Ok(color.values)
+    }
+
+    fn mixed_values(
+        cmyk_method: &str,
+        rgb_method: &str,
+        component: bool,
+    ) -> Result<MixedColorValues> {
+        let colors = format!(
+            "{}{}",
+            spot_xml("custom", "cmyk"),
+            mixed_xml(cmyk_method, rgb_method, component)
+        );
+        let set = parse_set(&colors)?;
+        let Some(Color::Mixed(color)) = set.values().nth(1) else {
+            panic!("expected a mixed color");
+        };
+        Ok(color.values)
+    }
+
+    #[test]
+    fn spot_color_methods_parse_to_values() -> Result<()> {
+        let (cmyk, rgb) = (cmyk()?, rgb()?);
+        for (cmyk_method, rgb_method, expected) in [
+            ("custom", "custom", SpotColorValues::Both { cmyk, rgb }),
+            ("custom", "cmyk", SpotColorValues::RgbFromCmyk { cmyk }),
+            ("rgb", "custom", SpotColorValues::CmykFromRgb { rgb }),
+            // Values that cannot be computed fall back to the file's CMYK value.
+            ("rgb", "cmyk", SpotColorValues::RgbFromCmyk { cmyk }),
+            (
+                "spotcolor",
+                "spotcolor",
+                SpotColorValues::RgbFromCmyk { cmyk },
+            ),
+            ("spotcolor", "custom", SpotColorValues::Both { cmyk, rgb }),
+            ("rgb", "spotcolor", SpotColorValues::RgbFromCmyk { cmyk }),
+        ] {
+            assert_eq!(
+                spot_values(cmyk_method, rgb_method)?,
+                expected,
+                "cmyk {cmyk_method}, rgb {rgb_method}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mixed_color_methods_parse_to_values() -> Result<()> {
+        let cmyk = Source::Given(cmyk()?);
+        for (cmyk_method, rgb_method, component, expected) in [
+            (
+                "spotcolor",
+                "spotcolor",
+                true,
+                MixedColorValues::Both {
+                    cmyk: Source::SpotColors,
+                    rgb: Source::SpotColors,
+                },
+            ),
+            (
+                "rgb",
+                "spotcolor",
+                true,
+                MixedColorValues::CmykFromRgb {
+                    rgb: Source::SpotColors,
+                },
+            ),
+            (
+                "spotcolor",
+                "cmyk",
+                true,
+                MixedColorValues::RgbFromCmyk {
+                    cmyk: Source::SpotColors,
+                },
+            ),
+            ("rgb", "cmyk", true, MixedColorValues::RgbFromCmyk { cmyk }),
+            // Without components, it falls back as a spot color does.
+            (
+                "spotcolor",
+                "spotcolor",
+                false,
+                MixedColorValues::RgbFromCmyk { cmyk },
+            ),
+            (
+                "rgb",
+                "spotcolor",
+                false,
+                MixedColorValues::RgbFromCmyk { cmyk },
+            ),
+        ] {
+            assert_eq!(
+                mixed_values(cmyk_method, rgb_method, component)?,
+                expected,
+                "cmyk {cmyk_method}, rgb {rgb_method}, component {component}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_component_is_left_out_of_the_blend() -> Result<()> {
+        let mut colors = ColorSet::new();
+        let cyan = colors.push(SpotColor::new("Cyan", "C", Cmyk::new(1., 0., 0., 0.)?));
+        let black = colors.push(SpotColor::new("Black", "K", Cmyk::new(0., 0., 0., 1.)?));
+        let half = |color| ColorComponent {
+            factor: UnitF64::clamped_from(0.5),
+            color: colors
+                .get(color)
+                .and_then(|color| color.as_spot())
+                .expect("a spot color was pushed"),
+        };
+        let components = vec![half(cyan), half(black)];
+        let mixed = colors.push(MixedColor::new("Mix", components));
+        assert_eq!(colors.cmyk(mixed), Some(Cmyk::new(0.5, 0., 0., 0.5)?));
+
+        let _removed = colors.remove(black);
+
+        assert_eq!(colors.cmyk(mixed), Some(Cmyk::new(0.5, 0., 0., 0.)?));
+        Ok(())
+    }
+
+    #[test]
+    fn values_survive_a_write_and_parse() -> Result<()> {
+        let (cmyk, rgb) = (cmyk()?, rgb()?);
+        let mut colors = ColorSet::new();
+        for values in [
+            SpotColorValues::Both { cmyk, rgb },
+            SpotColorValues::RgbFromCmyk { cmyk },
+            SpotColorValues::CmykFromRgb { rgb },
+        ] {
+            let mut color = SpotColor::new("Spot", "S", cmyk);
+            color.values = values;
+            let _id = colors.push(color);
+        }
+        let spot = colors
+            .find_by_priority(0)
+            .and_then(|entry| entry.as_spot())
+            .expect("the first color is a spot color");
+        for values in [
+            MixedColorValues::Both {
+                cmyk: Source::SpotColors,
+                rgb: Source::Given(rgb),
+            },
+            MixedColorValues::Both {
+                cmyk: Source::Given(cmyk),
+                rgb: Source::SpotColors,
+            },
+            MixedColorValues::RgbFromCmyk {
+                cmyk: Source::SpotColors,
+            },
+            MixedColorValues::CmykFromRgb {
+                rgb: Source::SpotColors,
+            },
+            MixedColorValues::CmykFromRgb {
+                rgb: Source::Given(rgb),
+            },
+        ] {
+            let mut color = MixedColor::new(
+                "Mixed",
+                vec![ColorComponent {
+                    factor: UnitF64::one(),
+                    color: spot,
+                }],
+            );
+            color.values = values;
+            let _id = colors.push(color);
+        }
+
+        let mut writer = Writer::new(Vec::new());
+        colors.write(&mut writer)?;
+        let xml = String::from_utf8(writer.into_inner())?;
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("expected colors start");
+        };
+        let parsed = ColorSet::parse(&mut reader, &start)?;
+
+        assert_eq!(parsed.len(), colors.len());
+        for (written, read) in colors.values().zip(parsed.values()) {
+            match (written, read) {
+                (Color::Mixed(written), Color::Mixed(read)) => {
+                    // A read set issues new handles, so compare what each
+                    // component's handle points at.
+                    let components = |set: &ColorSet, mixed: &MixedColor| {
+                        mixed
+                            .components
+                            .iter()
+                            .map(|component| {
+                                (component.factor, set.priority_of(component.color.into()))
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    assert_eq!(components(&colors, written), components(&parsed, read));
+                    let without_components = |mixed: &MixedColor| MixedColor {
+                        components: Vec::new(),
+                        ..mixed.clone()
+                    };
+                    assert_eq!(without_components(written), without_components(read));
+                }
+                _ => assert_eq!(written, read),
+            }
+        }
+        Ok(())
     }
 }

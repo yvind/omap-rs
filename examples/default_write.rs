@@ -53,10 +53,10 @@ fn main() -> Result<(), Error> {
 
     for color in map.color_set.values() {
         match color {
-            Color::SpotColor(spot) => {
-                println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
+            Color::Spot(spot) => {
+                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
             }
-            Color::MixedColor(mixed) => println!("{}", mixed.color_name),
+            Color::Mixed(mixed) => println!("{}", mixed.name),
         }
     }
 

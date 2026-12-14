@@ -87,11 +87,11 @@ fn main() -> Result<(), Error> {
     for color in map.color_set.values() {
         match color {
             // Colors are split between `SpotColor` which defines new colors
-            Color::SpotColor(spot) => {
-                println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
+            Color::Spot(spot) => {
+                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
             }
             // Or `MixedColor` which are made up of weighted `SpotColor`-components
-            Color::MixedColor(mixed) => println!("{}", mixed.color_name),
+            Color::Mixed(mixed) => println!("{}", mixed.name),
         }
     }
 
