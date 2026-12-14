@@ -21,7 +21,7 @@ use geo_types::{Coord, LineString};
 #[cfg(feature = "geo_ref")]
 use omap::geo_referencing::CrsType;
 use omap::{
-    Code, Error, Omap,
+    Code, Error, Omap, Standard,
     colors::Color,
     objects::LineObject,
     symbols::{PublicOrPrivateSymbol, Symbol},
@@ -41,14 +41,15 @@ fn main() -> Result<(), Error> {
         };
         let map_center_elevation_meters = 2_469.;
         let crs_epsg_code = 25832;
-        Omap::default_15_000_geo_referenced(
+        Omap::from_standard_georeferenced(
+            Standard::Isom15000,
             proj_center,
             CrsType::Epsg(crs_epsg_code),
             map_center_elevation_meters,
         )?
     };
     #[cfg(not(feature = "geo_ref"))]
-    let mut map = Omap::default_15_000()?;
+    let mut map = Omap::from_standard(Standard::Isom15000);
 
     for color in map.color_set.values() {
         match color {

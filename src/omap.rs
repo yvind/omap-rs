@@ -26,18 +26,45 @@ use crate::{
     {Error, Result, ValidationError},
 };
 
-const DEFAULT_ISOM_15000: &[u8] = include_bytes!("default_maps/isom_15000.omap");
-const DEFAULT_ISOM_10000: &[u8] = include_bytes!("default_maps/isom_10000.omap");
-const DEFAULT_ISSPROM_4000: &[u8] = include_bytes!("default_maps/issprom_4000.omap");
+/// A standard map bundled with the crate: its colors and symbols at its scale,
+/// with one empty part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Standard {
+    /// ISOM 2017-2 at `1:15_000`.
+    Isom15000,
+    /// ISOM 2017-2 at `1:10_000`.
+    Isom10000,
+    /// `ISSprOM` 2019-2 at `1:4_000`.
+    Issprom4000,
+}
 
-/// The scale denominators the bundled default maps are drawn at.
-/// Unwrap on consts is compile time
-#[cfg(feature = "geo_ref")]
-const SCALE_15_000: NonZeroU32 = NonZeroU32::new(15_000).unwrap();
-#[cfg(feature = "geo_ref")]
-const SCALE_10_000: NonZeroU32 = NonZeroU32::new(10_000).unwrap();
-#[cfg(feature = "geo_ref")]
-const SCALE_4_000: NonZeroU32 = NonZeroU32::new(4_000).unwrap();
+impl Standard {
+    /// Every bundled standard.
+    #[cfg(test)]
+    const ALL: [Self; 3] = [Self::Isom15000, Self::Isom10000, Self::Issprom4000];
+
+    /// The scale denominator the standard is drawn at.
+    pub fn scale_denominator(self) -> NonZeroU32 {
+        // Unwrapping a const is checked at compile time.
+        const SCALE_15_000: NonZeroU32 = NonZeroU32::new(15_000).unwrap();
+        const SCALE_10_000: NonZeroU32 = NonZeroU32::new(10_000).unwrap();
+        const SCALE_4_000: NonZeroU32 = NonZeroU32::new(4_000).unwrap();
+        match self {
+            Self::Isom15000 => SCALE_15_000,
+            Self::Isom10000 => SCALE_10_000,
+            Self::Issprom4000 => SCALE_4_000,
+        }
+    }
+
+    /// The bundled `.omap` file.
+    fn bytes(self) -> &'static [u8] {
+        match self {
+            Self::Isom15000 => include_bytes!("default_maps/isom_15000.omap"),
+            Self::Isom10000 => include_bytes!("default_maps/isom_10000.omap"),
+            Self::Issprom4000 => include_bytes!("default_maps/issprom_4000.omap"),
+        }
+    }
+}
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -63,87 +90,6 @@ pub struct Omap {
 }
 
 impl Omap {
-    /// Create a new georeferenced `1:15_000` map with a complete ISOM symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if georeferencing cannot be initialized or the
-    /// embedded default map cannot be parsed.
-    #[cfg(feature = "geo_ref")]
-    pub fn default_15_000_geo_referenced(
-        projected_ref_point: Coord,
-        crs: CrsType,
-        meters_above_sea: f64,
-    ) -> Result<Self> {
-        let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_15_000)?;
-        let mut omap = Self::read(DEFAULT_ISOM_15000)?;
-        omap.geo_referencing = geo_ref;
-        Ok(omap)
-    }
-
-    /// Create a new georeferenced `1:10_000` map with a complete ISOM symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if georeferencing cannot be initialized or the
-    /// embedded default map cannot be parsed.
-    #[cfg(feature = "geo_ref")]
-    pub fn default_10_000_geo_referenced(
-        projected_ref_point: Coord,
-        crs: CrsType,
-        meters_above_sea: f64,
-    ) -> Result<Self> {
-        let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_10_000)?;
-        let mut omap = Self::read(DEFAULT_ISOM_10000)?;
-        omap.geo_referencing = geo_ref;
-        Ok(omap)
-    }
-
-    /// Create a new georeferenced `1:4_000` map with a complete `ISSprOM` symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if georeferencing cannot be initialized or the
-    /// embedded default map cannot be parsed.
-    #[cfg(feature = "geo_ref")]
-    pub fn default_4_000_geo_referenced(
-        projected_ref_point: Coord,
-        crs: CrsType,
-        meters_above_sea: f64,
-    ) -> Result<Self> {
-        let geo_ref = GeoRef::initialize(projected_ref_point, crs, meters_above_sea, SCALE_4_000)?;
-        let mut omap = Self::read(DEFAULT_ISSPROM_4000)?;
-        omap.geo_referencing = geo_ref;
-        Ok(omap)
-    }
-
-    /// Create a new `1:15_000` map with a complete ISOM symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the embedded default map cannot be parsed.
-    pub fn default_15_000() -> Result<Self> {
-        Self::read(DEFAULT_ISOM_15000)
-    }
-
-    /// Create a new `1:10_000` map with a complete ISOM symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the embedded default map cannot be parsed.
-    pub fn default_10_000() -> Result<Self> {
-        Self::read(DEFAULT_ISOM_10000)
-    }
-
-    /// Create a new `1:4_000` map with a complete `ISSprOM` symbolset and color order
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the embedded default map cannot be parsed.
-    pub fn default_4_000() -> Result<Self> {
-        Self::read(DEFAULT_ISSPROM_4000)
-    }
-
     /// Create a new empty map
     pub fn new(scale_denominator: NonZeroU32) -> Self {
         Self {
@@ -155,6 +101,41 @@ impl Omap {
             templates: Default::default(),
             view: Default::default(),
         }
+    }
+
+    /// A map with the colors and symbols of `standard`, with local
+    /// georeferencing.
+    #[expect(
+        clippy::expect_used,
+        reason = "every bundled map is parsed by a test, so a failure is a crate bug"
+    )]
+    pub fn from_standard(standard: Standard) -> Self {
+        Self::read(standard.bytes()).expect("a bundled standard map parses")
+    }
+
+    /// A map with the colors and symbols of `standard`, georeferenced at
+    /// `projected_ref_point` in `crs`, as in [`GeoRef::initialize`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the georeferencing cannot be initialized.
+    #[cfg(feature = "geo_ref")]
+    pub fn from_standard_georeferenced(
+        standard: Standard,
+        projected_ref_point: Coord,
+        crs: CrsType,
+        meters_above_sea: f64,
+    ) -> Result<Self> {
+        let geo_referencing = GeoRef::initialize(
+            projected_ref_point,
+            crs,
+            meters_above_sea,
+            standard.scale_denominator(),
+        )?;
+        Ok(Self {
+            geo_referencing,
+            ..Self::from_standard(standard)
+        })
     }
 
     /// Construct an [`Omap`] from anything that implements [`Read`]
@@ -516,7 +497,23 @@ mod tests {
 
     use geo_types::{Coord, Point};
 
-    use super::Omap;
+    /// [`Omap::from_standard`] is infallible because this holds.
+    #[test]
+    fn every_standard_parses_at_its_scale() -> Result<()> {
+        for standard in Standard::ALL {
+            let map = Omap::read(standard.bytes())?;
+            assert_eq!(
+                map.geo_referencing.scale_denominator,
+                standard.scale_denominator(),
+                "{standard:?} is drawn at its scale"
+            );
+            map.validate()
+                .unwrap_or_else(|error| panic!("{standard:?} dangles: {error}"));
+        }
+        Ok(())
+    }
+
+    use super::{Omap, Standard};
     use crate::{Error, Result, ValidationError, objects::PointObject};
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
@@ -590,8 +587,8 @@ mod tests {
     /// A dangling reference must prune to `None`, never to whatever value later
     /// takes the removed symbol's place.
     #[test]
-    fn pruning_drops_references_to_removed_symbols() -> Result<()> {
-        let mut map = Omap::read(super::DEFAULT_ISOM_15000)?;
+    fn pruning_drops_references_to_removed_symbols() {
+        let mut map = Omap::from_standard(Standard::Isom15000);
         let point = map
             .symbol_set
             .iter_point_symbols()
@@ -620,7 +617,6 @@ mod tests {
             "a dangling reference must prune to None"
         );
         assert!(map.validate().is_ok());
-        Ok(())
     }
 }
 
@@ -630,7 +626,7 @@ mod file_tests {
 
     use geo_types::Point;
 
-    use super::Omap;
+    use super::{Omap, Standard};
     use crate::{Error, Result, objects::PointObject};
 
     #[test]
@@ -673,7 +669,7 @@ mod file_tests {
         let path =
             std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
         fs::write(&path, b"previous map")?;
-        let map = Omap::read(super::DEFAULT_ISOM_15000)?;
+        let map = Omap::from_standard(Standard::Isom15000);
 
         map.save(&path)?;
 

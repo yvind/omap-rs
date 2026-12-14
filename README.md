@@ -4,7 +4,7 @@
 
 A library for working with OpenOrienteering Mapper's .omap files.
 
-For writing new files you can either start with a completely empty map `Omap::new` or use one of the provided templates `Omap::default_15_000`, `Omap::default_10_000` or `Omap::default_4_000`.
+For writing new files you can either start with a completely empty map `Omap::new` or with the complete symbol set and color order of a bundled standard: `Omap::from_standard(Standard::Isom15000)`, `Standard::Isom10000` or `Standard::Issprom4000`. With the `geo_ref`-feature, `Omap::from_standard_georeferenced` also georeferences it.
 Or you can start from an already existing file with `Omap::open`, or read one from any `Read` with `Omap::read`. Write with `Omap::save` or `Omap::write`.
 
 ## Geo-referencing
@@ -59,7 +59,7 @@ writing and reading a map removes empty line and area objects.
 ```rust
 use geo_types::{Coord, LineString};
 use omap::{
-    Code, Error, Omap,
+    Code, Error, Omap, Standard,
     colors::Color,
     geo_referencing::CrsType,
     objects::LineObject,
@@ -75,7 +75,8 @@ fn main() -> Result<(), Error> {
     let crs_epsg_code = 25832;
 
     // feature "geo_ref" is activated
-    let mut map = Omap::default_15_000_geo_referenced(
+    let mut map = Omap::from_standard_georeferenced(
+        Standard::Isom15000,
         proj_center,
         CrsType::Epsg(crs_epsg_code),
         map_center_elevation_meters,
