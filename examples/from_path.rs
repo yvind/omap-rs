@@ -33,7 +33,7 @@ fn main() -> Result<(), Error> {
         for obj in map.iter_all_objects() {
             match obj {
                 MapObject::Point(object) => {
-                    mean_pos = mean_pos + object.geometry().0;
+                    mean_pos = mean_pos + object.geometry.0;
                     num_coords += 1;
                 }
                 MapObject::Line(object) => {
@@ -61,7 +61,7 @@ fn main() -> Result<(), Error> {
                     num_coords += exterior.0.len();
                 }
                 MapObject::Text(object) => {
-                    match object.geometry() {
+                    match &object.geometry {
                         TextGeometry::SingleAnchor(coord) => mean_pos = mean_pos + *coord,
                         TextGeometry::WrapBox(wrap_box) => mean_pos = mean_pos + wrap_box.anchor,
                     }

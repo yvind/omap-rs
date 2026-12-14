@@ -276,7 +276,8 @@ pub struct AreaObject {
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
     pub symbol: Option<AreaPathSymbolId>,
-    geometry: BezierPolygon,
+    /// Where the object is, in mm of paper.
+    pub geometry: BezierPolygon,
 }
 
 impl AreaObject {
@@ -303,22 +304,7 @@ impl AreaObject {
         self.tags.get_or_insert_with(Box::default)
     }
 
-    /// Get the mixed straight/cubic polygon.
-    pub fn geometry(&self) -> &BezierPolygon {
-        &self.geometry
-    }
-
-    /// Mutably access the mixed straight/cubic polygon.
-    pub fn geometry_mut(&mut self) -> &mut BezierPolygon {
-        &mut self.geometry
-    }
-
-    /// Consume the object and return its geometry.
-    pub fn into_geometry(self) -> BezierPolygon {
-        self.geometry
-    }
-
-    /// Create an owned flattened polygon with dash-point metadata.
+    /// The geometry flattened into straight segments.
     ///
     /// # Errors
     ///
@@ -340,11 +326,6 @@ impl AreaObject {
     pub fn flatten_in_place(&mut self, allowed_error: NonNegativeF64) -> Result<()> {
         self.geometry = self.flatten(allowed_error)?.into();
         Ok(())
-    }
-
-    /// Create an area object for use as a point-symbol element.
-    pub fn new_element(geometry: impl Into<BezierPolygon>) -> Self {
-        Self::new(None, geometry)
     }
 
     pub(crate) fn geometry_is_empty(&self) -> bool {
@@ -566,14 +547,14 @@ mod tests {
         let polygon = BezierPolygon::fit_polygon(polygon, NonNegativeF64::clamped_from(0.2))?;
         let area = AreaObject::new(None, polygon);
 
-        assert_eq!(area.geometry().interiors().len(), 1);
-        for ring in std::iter::once(area.geometry().exterior()).chain(area.geometry().interiors()) {
+        assert_eq!(area.geometry.interiors().len(), 1);
+        for ring in std::iter::once(area.geometry.exterior()).chain(area.geometry.interiors()) {
             assert!(ring.is_closed());
             assert_eq!(ring.num_vertices(), ring.num_segments() + 1);
             assert!(ring.vertex_is_dash_point().iter().all(|flag| !flag));
         }
         assert!(
-            area.geometry()
+            area.geometry
                 .exterior()
                 .geometry()
                 .segments()
@@ -590,14 +571,14 @@ mod tests {
         assert!(matches!(reader.read_event()?, Event::Start(_)));
 
         let area = AreaObject::parse(&mut reader, None)?;
-        assert!(area.geometry().exterior().is_closed());
-        assert_eq!(area.geometry().interiors().len(), 1);
-        assert!(area.geometry().interiors()[0].is_closed());
-        for ring in std::iter::once(area.geometry().exterior()).chain(area.geometry().interiors()) {
+        assert!(area.geometry.exterior().is_closed());
+        assert_eq!(area.geometry.interiors().len(), 1);
+        assert!(area.geometry.interiors()[0].is_closed());
+        for ring in std::iter::once(area.geometry.exterior()).chain(area.geometry.interiors()) {
             assert_eq!(ring.num_vertices(), ring.num_segments() + 1);
         }
         assert_eq!(
-            area.geometry().exterior().vertex_is_dash_point(),
+            area.geometry.exterior().vertex_is_dash_point(),
             [true, false, false, true]
         );
 
@@ -629,7 +610,7 @@ mod tests {
 
         area.flatten_in_place(NonNegativeF64::clamped_from(0.1))?;
         assert!(
-            area.geometry()
+            area.geometry
                 .exterior()
                 .geometry()
                 .segments()

@@ -531,7 +531,7 @@ mod tests {
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.iter_all_objects()
             .filter_map(|object| match object {
-                crate::objects::MapObject::Point(point) => Some(point.geometry().0),
+                crate::objects::MapObject::Point(point) => Some(point.geometry.0),
                 _ => None,
             })
             .collect()
