@@ -7,6 +7,7 @@
 
 mod attrs;
 mod colors;
+mod defaults;
 mod error;
 mod format_info;
 mod georef;
@@ -18,6 +19,7 @@ mod text;
 mod units;
 mod view;
 
+pub use defaults::Standard;
 pub use error::{CoordinateComponent, Error, ObjectKind, Result, Section};
 pub(in crate::xml) use text::{read_text, write_notes};
 
@@ -182,4 +184,71 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
     writer.write_event(Event::End(BytesEnd::new("map")))?;
     writer.get_mut().flush()?;
     Ok(())
+}
+
+#[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
+mod file_tests {
+    use std::{fs, num::NonZeroU32, path::Path};
+
+    use geo_types::Point;
+
+    use crate::{Error, Omap, Standard, objects::PointObject};
+    /// What a test returns: any error fails it.
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn save_preserves_existing_file_when_serialization_fails() -> TestResult {
+        let path = std::env::temp_dir().join(format!(
+            "omap-rs-atomic-write-test-{}.omap",
+            std::process::id(),
+        ));
+        fs::write(&path, b"previous map")?;
+
+        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
+        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
+        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+
+        let result = map.save(&path);
+        assert!(
+            matches!(
+                result,
+                Err(crate::format::Error::Xml(
+                    crate::xml::Error::MapCoordOutOfBounds
+                ))
+            ),
+            "the write error, not a cleanup error: {result:?}"
+        );
+        assert_eq!(fs::read(&path)?, b"previous map");
+        assert!(!temporary_beside(&path)?, "the temporary is removed");
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
+    /// which is in the temporary directory.
+    fn temporary_beside(path: &Path) -> TestResult<bool> {
+        let prefix = format!("{}.omap-rs-", path.to_string_lossy());
+        for entry in fs::read_dir(std::env::temp_dir())? {
+            if entry?.path().to_string_lossy().starts_with(&prefix) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temporary() -> TestResult {
+        let path =
+            std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
+        fs::write(&path, b"previous map")?;
+        let map = Omap::from_standard(Standard::Isom15000);
+
+        map.save(&path)?;
+
+        let read = Omap::open(&path)?;
+        assert_eq!(read.symbol_set.len(), map.symbol_set.len());
+        assert!(!temporary_beside(&path)?);
+        fs::remove_file(path)?;
+        Ok(())
+    }
 }

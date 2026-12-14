@@ -1,7 +1,5 @@
 use std::num::NonZeroU32;
 
-#[cfg(all(feature = "geo_ref", feature = "xml"))]
-use crate::geo_referencing::CrsType;
 use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
 
 use geo_types::Coord;
@@ -17,48 +15,6 @@ use crate::{
     view::View,
     {Result, ValidationError},
 };
-
-/// A standard map bundled with the crate: its colors and symbols at its scale,
-/// with one empty part.
-#[cfg(feature = "xml")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Standard {
-    /// ISOM 2017-2 at `1:15_000`.
-    Isom15000,
-    /// ISOM 2017-2 at `1:10_000`.
-    Isom10000,
-    /// `ISSprOM` 2019-2 at `1:4_000`.
-    Issprom4000,
-}
-
-#[cfg(feature = "xml")]
-impl Standard {
-    /// Every bundled standard.
-    #[cfg(test)]
-    const ALL: [Self; 3] = [Self::Isom15000, Self::Isom10000, Self::Issprom4000];
-
-    /// The scale denominator the standard is drawn at.
-    pub fn scale_denominator(self) -> NonZeroU32 {
-        // Unwrapping a const is checked at compile time.
-        const SCALE_15_000: NonZeroU32 = NonZeroU32::new(15_000).unwrap();
-        const SCALE_10_000: NonZeroU32 = NonZeroU32::new(10_000).unwrap();
-        const SCALE_4_000: NonZeroU32 = NonZeroU32::new(4_000).unwrap();
-        match self {
-            Self::Isom15000 => SCALE_15_000,
-            Self::Isom10000 => SCALE_10_000,
-            Self::Issprom4000 => SCALE_4_000,
-        }
-    }
-
-    /// The bundled `.omap` file.
-    fn bytes(self) -> &'static [u8] {
-        match self {
-            Self::Isom15000 => include_bytes!("default_maps/isom_15000.omap"),
-            Self::Isom10000 => include_bytes!("default_maps/isom_10000.omap"),
-            Self::Issprom4000 => include_bytes!("default_maps/issprom_4000.omap"),
-        }
-    }
-}
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -95,42 +51,6 @@ impl Omap {
             templates: Default::default(),
             view: Default::default(),
         }
-    }
-
-    /// A map with the colors and symbols of `standard`, with local
-    /// georeferencing.
-    #[cfg(feature = "xml")]
-    #[expect(
-        clippy::expect_used,
-        reason = "every bundled map is parsed by a test, so a failure is a crate bug"
-    )]
-    pub fn from_standard(standard: Standard) -> Self {
-        crate::xml::read(standard.bytes()).expect("a bundled standard map parses")
-    }
-
-    /// A map with the colors and symbols of `standard`, georeferenced at
-    /// `projected_ref_point` in `crs`, as in [`GeoRef::initialize`].
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the georeferencing cannot be initialized.
-    #[cfg(all(feature = "geo_ref", feature = "xml"))]
-    pub fn from_standard_georeferenced(
-        standard: Standard,
-        projected_ref_point: Coord,
-        crs: CrsType,
-        meters_above_sea: f64,
-    ) -> Result<Self> {
-        let geo_referencing = GeoRef::initialize(
-            projected_ref_point,
-            crs,
-            meters_above_sea,
-            standard.scale_denominator(),
-        )?;
-        Ok(Self {
-            geo_referencing,
-            ..Self::from_standard(standard)
-        })
     }
 
     /// Iterate through all objects of every map part in a flat iterator.
@@ -382,32 +302,14 @@ fn format_for(
     })
 }
 
-#[cfg(all(test, feature = "xml"))]
+#[cfg(test)]
 mod tests {
     use std::num::NonZeroU32;
 
     use geo_types::{Coord, Point};
-    /// What a test returns: any error fails it.
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    /// [`Omap::from_standard`] is infallible because this holds.
-    #[test]
-    fn every_standard_parses_at_its_scale() -> TestResult {
-        for standard in Standard::ALL {
-            let map = crate::xml::read(standard.bytes())?;
-            assert_eq!(
-                map.geo_referencing.scale_denominator,
-                standard.scale_denominator(),
-                "{standard:?} is drawn at its scale"
-            );
-            map.validate()
-                .unwrap_or_else(|error| panic!("{standard:?} dangles: {error}"));
-        }
-        Ok(())
-    }
-
-    use super::{Omap, Standard};
-    use crate::{Error, ValidationError, objects::PointObject};
+    use super::Omap;
+    use crate::{Error, Result, ValidationError, objects::PointObject};
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
         map.iter_all_objects()
@@ -419,7 +321,7 @@ mod tests {
     }
 
     #[test]
-    fn try_transform_is_transactional() -> TestResult {
+    fn try_transform_is_transactional() -> Result<()> {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
@@ -443,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn validate_reports_the_dangling_object_location() -> TestResult {
+    fn validate_reports_the_dangling_object_location() -> Result<()> {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let point = map
             .symbol_set
@@ -468,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn an_object_without_a_symbol_validates() -> TestResult {
+    fn an_object_without_a_symbol_validates() -> Result<()> {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
@@ -481,13 +383,13 @@ mod tests {
     /// takes the removed symbol's place.
     #[test]
     fn pruning_drops_references_to_removed_symbols() {
-        let mut map = Omap::from_standard(Standard::Isom15000);
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let point = map
             .symbol_set
-            .iter_point_symbols()
-            .next()
-            .map(|(id, _)| id)
-            .expect("the default map contains a point symbol");
+            .add_point_symbol(crate::symbols::PointSymbol::new(
+                crate::Code::new(1, 0, 0),
+                "dot",
+            ));
 
         let part = map
             .parts
@@ -510,77 +412,5 @@ mod tests {
             "a dangling reference must prune to None"
         );
         assert!(map.validate().is_ok());
-    }
-}
-
-#[cfg(all(
-    test,
-    feature = "xml",
-    not(all(target_family = "wasm", target_os = "unknown"))
-))]
-mod file_tests {
-    use std::{fs, num::NonZeroU32, path::Path};
-
-    use geo_types::Point;
-
-    use super::{Omap, Standard};
-    use crate::{Error, objects::PointObject};
-    /// What a test returns: any error fails it.
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-    #[test]
-    fn save_preserves_existing_file_when_serialization_fails() -> TestResult {
-        let path = std::env::temp_dir().join(format!(
-            "omap-rs-atomic-write-test-{}.omap",
-            std::process::id(),
-        ));
-        fs::write(&path, b"previous map")?;
-
-        let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
-
-        let result = map.save(&path);
-        assert!(
-            matches!(
-                result,
-                Err(crate::format::Error::Xml(
-                    crate::xml::Error::MapCoordOutOfBounds
-                ))
-            ),
-            "the write error, not a cleanup error: {result:?}"
-        );
-        assert_eq!(fs::read(&path)?, b"previous map");
-        assert!(!temporary_beside(&path)?, "the temporary is removed");
-        fs::remove_file(path)?;
-        Ok(())
-    }
-
-    /// Whether a temporary file [`Omap::save`] writes is left beside `path`,
-    /// which is in the temporary directory.
-    fn temporary_beside(path: &Path) -> TestResult<bool> {
-        let prefix = format!("{}.omap-rs-", path.to_string_lossy());
-        for entry in fs::read_dir(std::env::temp_dir())? {
-            if entry?.path().to_string_lossy().starts_with(&prefix) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    #[test]
-    fn save_replaces_the_file_and_leaves_no_temporary() -> TestResult {
-        let path =
-            std::env::temp_dir().join(format!("omap-rs-save-test-{}.omap", std::process::id()));
-        fs::write(&path, b"previous map")?;
-        let map = Omap::from_standard(Standard::Isom15000);
-
-        map.save(&path)?;
-
-        let read = Omap::open(&path)?;
-        assert_eq!(read.symbol_set.len(), map.symbol_set.len());
-        assert!(!temporary_beside(&path)?);
-        fs::remove_file(path)?;
-        Ok(())
     }
 }

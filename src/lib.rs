@@ -33,9 +33,9 @@ pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
 pub use omap::Omap;
-#[cfg(feature = "xml")]
-pub use omap::Standard;
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
+#[cfg(feature = "xml")]
+pub use xml::Standard;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
