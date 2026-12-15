@@ -1,3 +1,4 @@
+use crate::Transformable as _;
 use std::collections::HashMap;
 
 use geo_types::Coord;
@@ -31,7 +32,8 @@ pub struct LineObject {
     tags: Option<Box<HashMap<String, String>>>,
     /// The line or combined-line symbol used to render this object.
     pub symbol: Option<LinePathSymbolId>,
-    geometry: BezierPath,
+    /// Where the object is, in mm of paper.
+    pub geometry: BezierPath,
 }
 
 impl LineObject {
@@ -57,22 +59,7 @@ impl LineObject {
         self.tags.get_or_insert_with(Box::default)
     }
 
-    /// Get the mixed straight/cubic geometry.
-    pub fn geometry(&self) -> &BezierPath {
-        &self.geometry
-    }
-
-    /// Mutably access the mixed straight/cubic geometry.
-    pub fn geometry_mut(&mut self) -> &mut BezierPath {
-        &mut self.geometry
-    }
-
-    /// Consume the object and return its geometry.
-    pub fn into_geometry(self) -> BezierPath {
-        self.geometry
-    }
-
-    /// Create an owned flattened path with dash-point metadata.
+    /// The geometry flattened into straight segments.
     ///
     /// # Errors
     ///
@@ -96,11 +83,6 @@ impl LineObject {
         Ok(())
     }
 
-    /// Create a line object for use as a point-symbol element.
-    pub fn new_element(geometry: impl Into<BezierPath>) -> Self {
-        Self::new(None, geometry)
-    }
-
     pub(crate) fn geometry_is_empty(&self) -> bool {
         self.geometry.is_empty()
     }
@@ -120,9 +102,9 @@ impl LineObject {
     ///
     /// Returns the first error produced by `transform`. The object is unchanged
     /// when transformation fails.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         self.geometry = self.geometry.clone().try_transform(transform)?;
         Ok(())
@@ -241,14 +223,14 @@ mod tests {
         let line = LineObject::new(None, path);
 
         assert!(
-            line.geometry()
+            line.geometry
                 .geometry()
                 .segments()
                 .any(BezierSegment::is_bezier_curve)
         );
         assert_eq!(
-            line.geometry().num_vertices(),
-            line.geometry().num_segments() + 1
+            line.geometry.num_vertices(),
+            line.geometry.num_segments() + 1
         );
         Ok(())
     }
@@ -262,13 +244,13 @@ mod tests {
 
         let line = LineObject::parse(&mut reader, None)?;
         assert!(matches!(
-            line.geometry().geometry().segments().next(),
+            line.geometry.geometry().segments().next(),
             Some(BezierSegment::Bezier(_))
         ));
-        assert_eq!(line.geometry().vertex_is_dash_point(), [true, true]);
+        assert_eq!(line.geometry.vertex_is_dash_point(), [true, true]);
         assert_eq!(
-            line.geometry().num_vertices(),
-            line.geometry().num_segments() + 1
+            line.geometry.num_vertices(),
+            line.geometry.num_segments() + 1
         );
 
         let flattened = line.flatten(NonNegativeF64::clamped_from(0.1))?;
@@ -295,17 +277,17 @@ mod tests {
         )?;
         let mut line = LineObject::new(None, flattened.clone());
         assert!(
-            line.geometry()
+            line.geometry
                 .geometry()
                 .segments()
                 .all(|segment| matches!(segment, BezierSegment::Line(_)))
         );
 
         line.replace_with_flattened(flattened);
-        assert_eq!(line.geometry().vertex_is_dash_point(), [true, false, true]);
+        assert_eq!(line.geometry.vertex_is_dash_point(), [true, false, true]);
         assert_eq!(
-            line.geometry().num_vertices(),
-            line.geometry().num_segments() + 1
+            line.geometry.num_vertices(),
+            line.geometry.num_segments() + 1
         );
         Ok(())
     }
@@ -316,7 +298,7 @@ mod tests {
         assert!(matches!(reader.read_event()?, Event::Start(_)));
         let line = LineObject::parse(&mut reader, None)?;
 
-        assert!(line.geometry().is_empty());
+        assert!(line.geometry.is_empty());
         let mut writer = Writer::new(Vec::new());
         line.write_content(&mut writer, None)?;
         assert!(writer.into_inner().is_empty());

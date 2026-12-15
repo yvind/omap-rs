@@ -116,9 +116,9 @@ impl TemplateTransformations {
         self.adjustment = AdjustmentState::AdjustmentDirty;
     }
 
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let mut transformed = self.clone();
         transformed.active_transform.try_transform(&transform)?;
@@ -141,7 +141,7 @@ impl TemplateTransformations {
     ) -> Result<Self> {
         let mut adjustment = AdjustmentState::NoAdjustment;
 
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "adjusted" if attr.as_bool().unwrap_or(false) => {
                     adjustment = AdjustmentState::Adjusted;
@@ -168,7 +168,7 @@ impl TemplateTransformations {
                         let t = TemplateTransform::parse(&child);
                         if let Some(role) = child
                             .attributes()
-                            .filter_map(std::result::Result::ok)
+                            .filter_map(Result::ok)
                             .find(|a| a.key.local_name().as_ref() == "role")
                         {
                             match role.value.as_ref() {
@@ -184,7 +184,7 @@ impl TemplateTransformations {
                         let m = Matrix3x3::parse(reader)?;
                         if let Some(role) = child
                             .attributes()
-                            .filter_map(std::result::Result::ok)
+                            .filter_map(Result::ok)
                             .find(|a| a.key.local_name().as_ref() == "role")
                         {
                             match role.value.as_ref() {
@@ -231,9 +231,9 @@ impl TemplateTransform {
         self.template_scale.y *= scale_factor;
     }
 
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let (position, rotation, scale_factor) =
             try_transform_position(self.template_pos, transform)?;
@@ -247,7 +247,7 @@ impl TemplateTransform {
     pub(crate) fn parse(bs: &BytesStart<'_>) -> Self {
         let mut t = Self::default();
         let mut pos = Coord::default();
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "x" => pos.x = parse_attr_raw::<i32>(attr.value).unwrap_or(0),
                 "y" => pos.y = parse_attr_raw::<i32>(attr.value).unwrap_or(0),
@@ -296,9 +296,9 @@ impl PassPoint {
         }
     }
 
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let src_coord = transform(self.src_coord)?;
         let dest_coord = transform(self.dest_coord)?;

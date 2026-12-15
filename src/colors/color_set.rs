@@ -5,7 +5,7 @@ use quick_xml::{
 
 use super::{
     Cmyk, Color, ColorComponent, ColorId, ColorKey, ColorRef, MixedColor, MixedColorId, Rgb,
-    SpotColor, SpotColorId, color::ColorParseReturn,
+    SpotColor, SpotColorId,
 };
 use crate::arena::Arena;
 use crate::utils::{UnitF64, try_get_attr_raw};
@@ -106,7 +106,7 @@ impl ColorSet {
     /// Get a spot color by its handle. Cannot return a mixed color.
     pub fn spot_color(&self, id: SpotColorId) -> Option<&SpotColor> {
         match self.0.get(id.0) {
-            Some(Color::SpotColor(color)) => Some(color),
+            Some(Color::Spot(color)) => Some(color),
             _ => None,
         }
     }
@@ -114,7 +114,7 @@ impl ColorSet {
     /// Mutably get a spot color by its handle.
     pub fn spot_color_mut(&mut self, id: SpotColorId) -> Option<&mut SpotColor> {
         match self.0.get_mut(id.0) {
-            Some(Color::SpotColor(color)) => Some(color),
+            Some(Color::Spot(color)) => Some(color),
             _ => None,
         }
     }
@@ -122,7 +122,7 @@ impl ColorSet {
     /// Get a mixed color by its handle. Cannot return a spot color.
     pub fn mixed_color(&self, id: MixedColorId) -> Option<&MixedColor> {
         match self.0.get(id.0) {
-            Some(Color::MixedColor(color)) => Some(color),
+            Some(Color::Mixed(color)) => Some(color),
             _ => None,
         }
     }
@@ -130,7 +130,7 @@ impl ColorSet {
     /// Mutably get a mixed color by its handle.
     pub fn mixed_color_mut(&mut self, id: MixedColorId) -> Option<&mut MixedColor> {
         match self.0.get_mut(id.0) {
-            Some(Color::MixedColor(color)) => Some(color),
+            Some(Color::Mixed(color)) => Some(color),
             _ => None,
         }
     }
@@ -158,24 +158,14 @@ impl ColorSet {
         ))
     }
 
-    /// Get the effective CMYK value of a color in this set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `id` is not in this set or the color
-    /// definition cannot produce a CMYK value.
-    pub fn cmyk(&self, id: ColorId) -> Result<Cmyk> {
-        self.get(id).ok_or(Error::ColorError)?.cmyk(self)
+    /// The CMYK value of the color `id` names, or `None` if it was removed.
+    pub fn cmyk(&self, id: ColorId) -> Option<Cmyk> {
+        Some(self.get(id)?.cmyk(self))
     }
 
-    /// Get the effective RGB value of a color in this set.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::ColorError`] if `id` is not in this set or the color
-    /// definition cannot produce an RGB value.
-    pub fn rgb(&self, id: ColorId) -> Result<Rgb> {
-        self.get(id).ok_or(Error::ColorError)?.rgb(self)
+    /// The RGB value of the color `id` names, or `None` if it was removed.
+    pub fn rgb(&self, id: ColorId) -> Option<Rgb> {
+        Some(self.get(id)?.rgb(self))
     }
 
     /// Iterate over the colors and their handles, in priority order.
@@ -231,19 +221,7 @@ impl ColorSet {
 
         // Colors are pushed in priority order first so that a mixed color's
         // components can be resolved by priority afterwards.
-        let mut pending = Vec::with_capacity(colors_and_components.len());
-        for color_parse_return in colors_and_components {
-            match color_parse_return {
-                ColorParseReturn::Spot { color, priority } => {
-                    pending.push((priority, Color::SpotColor(color), Vec::new()));
-                }
-                ColorParseReturn::Mix {
-                    color,
-                    priority,
-                    components,
-                } => pending.push((priority, Color::MixedColor(color), components)),
-            }
-        }
+        let mut pending = colors_and_components;
         pending.sort_by_key(|(priority, _, _)| *priority);
 
         let mut color_set = Self(Arena::with_capacity(pending.len()));
@@ -268,7 +246,7 @@ impl ColorSet {
                     })
                 })
                 .collect();
-            if let Some(Color::MixedColor(color)) = color_set.color_by_priority_mut(position) {
+            if let Some(Color::Mixed(color)) = color_set.color_by_priority_mut(position) {
                 color.components = resolved;
             }
         }
@@ -283,8 +261,8 @@ impl ColorSet {
         writer.get_mut().write_all(b"\n".as_slice())?;
         for (priority, color) in self.values().enumerate() {
             match color {
-                Color::SpotColor(color) => color.write(writer, priority)?,
-                Color::MixedColor(color) => color.write(writer, priority, self)?,
+                Color::Spot(color) => color.write(writer, priority)?,
+                Color::Mixed(color) => color.write(writer, priority, self)?,
             }
             writer.get_mut().write_all(b"\n".as_slice())?;
         }

@@ -40,21 +40,21 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
     use omap::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
 
     let colors = map
-        .colors
+        .color_set
         .values()
         .enumerate()
         .map(|(priority, color)| (priority, color.name().to_owned()))
         .collect();
 
     let symbols = map
-        .symbols
+        .symbol_set
         .iter()
         .enumerate()
         .map(|(index, symbol)| {
             let used = symbol
-                .colors(&map.symbols)
+                .colors(&map.symbol_set)
                 .into_iter()
-                .filter_map(|color| map.colors.priority_of(color))
+                .filter_map(|color| map.color_set.priority_of(color))
                 .collect();
             (
                 index,
@@ -69,12 +69,12 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         ids.into_iter()
             .map(|id| {
                 let id = id?;
-                map.symbols.index_of(id)
+                map.symbol_set.index_of(id)
             })
             .collect::<Vec<_>>()
     };
     let components = map
-        .symbols
+        .symbol_set
         .values()
         .enumerate()
         .filter_map(|(index, symbol)| {
@@ -103,7 +103,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
         .iter_all_objects()
         .map(|object| {
             let id = object.symbol()?;
-            map.symbols.index_of(id)
+            map.symbol_set.index_of(id)
         })
         .collect();
 
@@ -118,10 +118,10 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
 #[test]
 fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
     for (name, bytes) in corpus() {
-        let map = Omap::from_bytes(bytes)?;
+        let map = Omap::read(bytes)?;
         // Sorting happens on write, so do it first to compare like with like.
         let mut sink = Vec::new();
-        map.to_writer(&mut sink)?;
+        map.write(&mut sink)?;
         let before = reference_graph(&map);
 
         let json = serde_json::to_string(&map).expect("serialize");
@@ -145,20 +145,23 @@ fn the_reference_graph_survives_a_json_round_trip() -> Result<()> {
 /// same index.
 #[test]
 fn handles_resolve_to_the_same_symbols_after_a_round_trip() -> Result<()> {
-    let map = Omap::from_bytes(ISOM_15000)?;
+    let map = Omap::read(ISOM_15000)?;
     let json = serde_json::to_string(&map).expect("serialize");
     let restored: Omap = serde_json::from_str(&json).expect("deserialize");
 
-    for (index, symbol) in map.symbols.iter().enumerate() {
+    for (index, symbol) in map.symbol_set.iter().enumerate() {
         let id = symbol.id();
-        assert_eq!(map.symbols.index_of(id), Some(index));
+        assert_eq!(map.symbol_set.index_of(id), Some(index));
 
         // The original handle, used verbatim against the restored map.
-        let restored_symbol = restored.symbols.get(id).expect("the old handle resolves");
+        let restored_symbol = restored
+            .symbol_set
+            .get(id)
+            .expect("the old handle resolves");
         assert_eq!(restored_symbol.name(), symbol.name());
         assert_eq!(restored_symbol.common().code, symbol.common().code);
         assert_eq!(
-            restored.symbols.index_of(id),
+            restored.symbol_set.index_of(id),
             Some(index),
             "a handle must keep its position across a round trip"
         );
@@ -171,12 +174,12 @@ fn handles_resolve_to_the_same_symbols_after_a_round_trip() -> Result<()> {
 /// stays removed.
 #[test]
 fn a_removal_survives_a_round_trip_without_pruning() -> Result<()> {
-    let mut map = Omap::from_bytes(ISOM_15000)?;
-    let doomed = map.symbols.ids().nth(3).expect("a fourth symbol");
-    let survivor = map.symbols.ids().nth(4).expect("a fifth symbol");
+    let mut map = Omap::read(ISOM_15000)?;
+    let doomed = map.symbol_set.ids().nth(3).expect("a fourth symbol");
+    let survivor = map.symbol_set.ids().nth(4).expect("a fifth symbol");
 
-    let _removed = map.symbols.remove(doomed);
-    let added = map.symbols.add_symbol(omap::symbols::PointSymbol::new(
+    let _removed = map.symbol_set.remove(doomed);
+    let added = map.symbol_set.add_symbol(omap::symbols::PointSymbol::new(
         omap::Code::new(9, 9, 9),
         "added",
     ));
@@ -184,21 +187,21 @@ fn a_removal_survives_a_round_trip_without_pruning() -> Result<()> {
     let json = serde_json::to_string(&map).expect("serialize after a removal");
     let restored: Omap = serde_json::from_str(&json).expect("deserialize");
 
-    assert_eq!(restored.symbols.len(), map.symbols.len());
+    assert_eq!(restored.symbol_set.len(), map.symbol_set.len());
     assert!(restored.validate().is_ok(), "restored map must validate");
     assert!(
-        restored.symbols.get(doomed).is_none(),
+        restored.symbol_set.get(doomed).is_none(),
         "the removed symbol must not come back"
     );
     assert!(
-        restored.symbols.get(survivor).is_some(),
+        restored.symbol_set.get(survivor).is_some(),
         "a handle taken before the round trip must still resolve"
     );
     assert_eq!(
-        restored.symbols.index_of(survivor),
-        map.symbols.index_of(survivor),
+        restored.symbol_set.index_of(survivor),
+        map.symbol_set.index_of(survivor),
         "the survivor must keep its file index"
     );
-    assert!(restored.symbols.get(added).is_some());
+    assert!(restored.symbol_set.get(added).is_some());
     Ok(())
 }

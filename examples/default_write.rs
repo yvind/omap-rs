@@ -1,22 +1,37 @@
-#![expect(
-    clippy::print_stdout,
-    reason = "the example intentionally displays the map data it reads"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::print_stdout,
+        reason = "the example intentionally displays the map data it reads"
+    )
 )]
-#![expect(
-    clippy::expect_used,
-    reason = "the bundled default map contains the required symbol and map part"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::expect_used,
+        reason = "the bundled default map contains the required symbol and map part"
+    )
+)]
+#![cfg_attr(
+    all(target_family = "wasm", target_os = "unknown"),
+    allow(unused_imports)
 )]
 
 use geo_types::{Coord, LineString};
 #[cfg(feature = "geo_ref")]
 use omap::geo_referencing::CrsType;
 use omap::{
-    Code, Error, Omap,
+    Code, Error, Omap, Standard,
     colors::Color,
     objects::LineObject,
     symbols::{PublicOrPrivateSymbol, Symbol},
 };
 
+/// The example reads and saves files, which wasm32-unknown-unknown cannot.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn main() {}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn main() -> Result<(), Error> {
     #[cfg(feature = "geo_ref")]
     let mut map = {
@@ -26,26 +41,27 @@ fn main() -> Result<(), Error> {
         };
         let map_center_elevation_meters = 2_469.;
         let crs_epsg_code = 25832;
-        Omap::default_15_000_geo_referenced(
+        Omap::from_standard_georeferenced(
+            Standard::Isom15000,
             proj_center,
             CrsType::Epsg(crs_epsg_code),
             map_center_elevation_meters,
         )?
     };
     #[cfg(not(feature = "geo_ref"))]
-    let mut map = Omap::default_15_000()?;
+    let mut map = Omap::from_standard(Standard::Isom15000);
 
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
-            Color::SpotColor(spot) => {
-                println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
+            Color::Spot(spot) => {
+                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
             }
-            Color::MixedColor(mixed) => println!("{}", mixed.color_name),
+            Color::Mixed(mixed) => println!("{}", mixed.name),
         }
     }
 
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .and_then(|symbol| symbol.as_line_path())
         .expect("the default map contains erosion gully as a line symbol (107)");
@@ -64,17 +80,17 @@ fn main() -> Result<(), Error> {
         .add_object(ls);
 
     println!("\nCombined Line symbols:");
-    for symbol in map.symbols.values() {
+    for symbol in map.symbol_set.values() {
         if let Symbol::CombinedLine(s) = symbol {
             println!("{}", s.common.name);
         }
     }
-    if let Some(s) = map.symbols.find_by_name("Railway, Olive background") {
+    if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
         println!("{:?}", s.symbol());
     }
 
     let mut num = 0;
-    for symbol in map.symbols.values() {
+    for symbol in map.symbol_set.values() {
         if let Symbol::Line(ls) = symbol {
             if let Some(_ss_) = &ls.start_symbol {
                 num += 1;
@@ -112,5 +128,5 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.to_file("./test_write.omap")
+    map.save("./test_write.omap")
 }

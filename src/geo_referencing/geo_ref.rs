@@ -14,36 +14,31 @@ use crate::{
     utils::try_get_attr_raw,
 };
 
-/// The georeferencing information of the map. We assume the projected units are meters
+/// How the map is placed in the world. Projected units are assumed to be
+/// metres.
+///
+/// Changing a field does not move objects. Use [`crate::Omap::reproject`] to
+/// keep them in place on the ground.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeoRef {
-    /// Map scale
-    /// Remember to scale all map coordinates after changing this
+    /// The scale denominator.
     pub scale_denominator: NonZeroU32,
-    /// Grid scale factor
-    /// Remember to scale all map coordinates after changing this
+    /// The grid scale factor.
     pub grid_scale_factor: PositiveF64,
-    /// Scale factor due too elevation
-    /// Remember to scale all map coordinates after changing this
+    /// The scale factor for elevation.
     pub auxiliary_scale_factor: PositiveF64,
-    /// Angle between geographic north and magnetic north at the projected reference point
-    /// Remember to rotate all map coordinates around the map center after changing this
+    /// The angle from geographic to magnetic north at the reference point.
     pub declination_deg: f64,
-    /// Angle between projected north and geographic north at the projected reference point
-    /// Remember to rotate all map coordinates around the map center after changing this
+    /// The angle from grid north to geographic north at the reference point.
     pub convergence_deg: f64,
-    /// The coordinate reference system definition
-    /// Changing this might invalidate the ref points, scale factors and declination/convergence
+    /// The CRS. Changing it may make the other fields wrong.
     pub crs_type: CrsType,
-    /// in millimeters on map
-    /// Remember to translate all map coordinates after changing this
+    /// The reference point on the map, in mm.
     pub map_ref_point: Coord,
-    /// in whatever units the projection is in (should be meters)
-    /// Changing this might invalidate the scale factors, declination/grivation and geographic reference point
+    /// The reference point in projected units (metres).
     pub projected_ref_point: Coord,
-    /// in WGS84 degrees
-    /// Should be the inverse projection of the projected ref point into lat lon (ignored for local crs type)
+    /// The reference point in WGS84 degrees. Ignored for a local CRS.
     pub geographic_ref_point_deg: Coord,
 }
 

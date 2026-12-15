@@ -17,9 +17,9 @@ fn corpus() -> [(&'static str, &'static [u8]); 4] {
 }
 
 fn round_trip(bytes: &[u8]) -> Result<Vec<u8>> {
-    let map = Omap::from_bytes(bytes)?;
+    let map = Omap::read(bytes)?;
     let mut out = Vec::new();
-    map.to_writer(&mut out)?;
+    map.write(&mut out)?;
     Ok(out)
 }
 

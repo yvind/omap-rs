@@ -4,8 +4,8 @@
 
 A library for working with OpenOrienteering Mapper's .omap files.
 
-For writing new files you can either start with a completely empty map `Omap::new` or use one of the provided templates `Omap::default_15_000`, `Omap::default_10_000` or `Omap::default_4_000`.
-Or you can start from an already existing file with `Omap::from_path`.
+For writing new files you can either start with a completely empty map `Omap::new` or with the complete symbol set and color order of a bundled standard: `Omap::from_standard(Standard::Isom15000)`, `Standard::Isom10000` or `Standard::Issprom4000`. With the `geo_ref`-feature, `Omap::from_standard_georeferenced` also georeferences it.
+Or you can start from an already existing file with `Omap::open`, or read one from any `Read` with `Omap::read`. Write with `Omap::save` or `Omap::write`.
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
@@ -14,11 +14,11 @@ It is not enabled by default because of the extra dependencies needed (Proj4rs f
 **NB!** if you change any field (or the entire thing) in the map's `geo_referencing`-field then all the map objects projected/geographic positions will change as their coordinates are given in mm-of-paper and remain untouched.
 The best practice is to set the map's geo referencing before adding any objects.
 
-`omap::geo_referencing::MapTransform` provides functions for going back and forth between mm-of-paper and projected coordinates given by the map's georeferencing. Obtain one by calling `create_transform` on the map's `geo_referencing` field.
+`omap::geo_referencing::MapTransform` goes back and forth between mm-of-paper and projected coordinates given by the map's georeferencing, with `to_projected` and `to_map`. Obtain one by calling `create_transform` on the map's `geo_referencing` field. Both take any `omap::Transformable` geometry: a `Coord`, `Point`, `LineString`, `Polygon`, `BezierString`, `BezierPath` or `BezierPolygon`.
 
-`MapTransform::transform_between` can be used to keep objects and non-georeferenced templates at the same real-world positions after changing the map's georeferencing. Without `geo_ref`, both maps must use the same projection; with `geo_ref`, differing projections are converted automatically.
+`Omap::reproject` changes the map's georeferencing and keeps objects and non-georeferenced templates at the same real-world positions. Without `geo_ref`, both georeferencings must use the same projection; with `geo_ref`, differing projections are converted automatically.
 
-With the `geo_ref`-feature the same `MapTransform` also reaches WGS84 (`x` longitude, `y` latitude, in degrees) without a second projection dependency: `to_wgs84`, `to_wgs84_polygon`, `to_wgs84_bezierpath` and the rest of the family go from mm-of-paper all the way to degrees, and the `from_wgs84`-family comes back.
+With the `geo_ref`-feature the same `MapTransform` also reaches WGS84 (`x` longitude, `y` latitude, in degrees) without a second projection dependency: `to_wgs84` goes from mm-of-paper all the way to degrees, and `from_wgs84` comes back, for the same geometries.
 They chain the paper ↔ projected step with a projection between the map's CRS and WGS84, resolved through `CrsType::to_crs_def`, the same resolution `GeoRef::initialize` uses.
 That projection is compiled on first use and kept, so hold on to the transform instead of calling `create_transform` per object.
 
@@ -59,7 +59,7 @@ writing and reading a map removes empty line and area objects.
 ```rust
 use geo_types::{Coord, LineString};
 use omap::{
-    Code, Error, Omap,
+    Code, Error, Omap, Standard,
     colors::Color,
     geo_referencing::CrsType,
     objects::LineObject,
@@ -75,7 +75,8 @@ fn main() -> Result<(), Error> {
     let crs_epsg_code = 25832;
 
     // feature "geo_ref" is activated
-    let mut map = Omap::default_15_000_geo_referenced(
+    let mut map = Omap::from_standard_georeferenced(
+        Standard::Isom15000,
         proj_center,
         CrsType::Epsg(crs_epsg_code),
         map_center_elevation_meters,
@@ -83,14 +84,14 @@ fn main() -> Result<(), Error> {
     .expect("the default map initializes at the given projected center");
 
     // Iterate through the colors, in priority order
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
             // Colors are split between `SpotColor` which defines new colors
-            Color::SpotColor(spot) => {
-                println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
+            Color::Spot(spot) => {
+                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
             }
             // Or `MixedColor` which are made up of weighted `SpotColor`-components
-            Color::MixedColor(mixed) => println!("{}", mixed.color_name),
+            Color::Mixed(mixed) => println!("{}", mixed.name),
         }
     }
 
@@ -98,7 +99,7 @@ fn main() -> Result<(), Error> {
     // is a `Copy` integer that keeps naming the same symbol across sorting, and
     // stops resolving once the symbol is removed.
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .expect("the default symbol set contains erosion gully");
 
@@ -121,12 +122,12 @@ fn main() -> Result<(), Error> {
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`
     if let Some(s) = map
-        .symbols
+        .symbol_set
         .symbol_by_name("Railway, Olive background")
     {
         dbg!(s);
     }
 
-    map.write_to_file("./test_write.omap")
+    map.save("./test_write.omap")
 }
 ```

@@ -141,7 +141,7 @@ impl FillPattern {
                     match reader.read_event_into(&mut buf)? {
                         Event::Start(e) if e.local_name().as_ref() == "symbol" => {
                             let mut sub_common = SymbolCommon::default();
-                            for attr in e.attributes().filter_map(std::result::Result::ok) {
+                            for attr in e.attributes().filter_map(Result::ok) {
                                 match attr.key.local_name().as_ref() {
                                     "name" => {
                                         sub_common.name =

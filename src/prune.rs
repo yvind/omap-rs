@@ -229,8 +229,8 @@ impl Prune for MapObject {
 impl Prune for crate::colors::Color {
     fn prune(&mut self, live: &Live) {
         match self {
-            Self::SpotColor(_) => (),
-            Self::MixedColor(color) => color.prune(live),
+            Self::Spot(_) => (),
+            Self::Mixed(color) => color.prune(live),
         }
     }
 }

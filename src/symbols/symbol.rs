@@ -235,7 +235,7 @@ impl Symbol {
         let mut id = usize::MAX;
         let mut symbol_type = u8::MAX;
         let mut common = SymbolCommon::default();
-        for attr in element.attributes().filter_map(std::result::Result::ok) {
+        for attr in element.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "type" => symbol_type = parse_attr_raw(attr.value).unwrap_or(symbol_type),
                 "name" => common.name = parse_attr(attr).unwrap_or(common.name),

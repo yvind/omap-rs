@@ -123,9 +123,9 @@ impl MapObject {
     ///
     /// Returns any error produced while transforming the object. The object is
     /// unchanged on failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(geo_types::Coord) -> std::result::Result<geo_types::Coord, E>,
+        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
     {
         match self {
             Self::Point(object) => object.try_transform(transform),
@@ -173,7 +173,7 @@ impl MapObject {
         let mut h_align = HorizontalAlign::default();
         let mut v_align = VerticalAlign::default();
 
-        for attr in bytes_start.attributes().filter_map(std::result::Result::ok) {
+        for attr in bytes_start.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "type" => match attr.value.as_ref() {
                     "0" => object_type = Some(ObjectType::Point),

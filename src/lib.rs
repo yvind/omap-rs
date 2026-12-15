@@ -27,12 +27,13 @@ pub mod view;
 
 use std::{fmt::Debug, io::BufWriter};
 
+pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
 pub use geo_types;
-pub use omap::Omap;
+pub use omap::{Omap, Standard};
 pub use utils::{Code, NonNegativeF64, PositiveF64, UnitF64};
 
-pub type Result<T> = std::result::Result<T, Error>;
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 use thiserror::Error;
 

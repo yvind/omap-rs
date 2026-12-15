@@ -90,33 +90,6 @@ impl From<Rgb> for Cmyk {
     }
 }
 
-/// How the CMYK values are determined.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum CmykMode {
-    /// Derived from the spot-color composition.
-    #[default]
-    FromSpotColors,
-    /// Converted from the RGB values.
-    FromRgb,
-    /// Explicitly specified CMYK values.
-    Cmyk(Cmyk),
-}
-
-impl CmykMode {
-    fn write<W: std::io::Write>(self, writer: &mut Writer<W>) -> Result<()> {
-        let string = match self {
-            Self::FromSpotColors => "spotcolor",
-            Self::FromRgb => "rgb",
-            Self::Cmyk(_) => "custom",
-        };
-        writer.write_event(Event::Empty(
-            BytesStart::new("cmyk").with_attributes([("method", string)]),
-        ))?;
-        Ok(())
-    }
-}
-
 /// An RGB color value with each component in the range `[0, 1]`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -132,7 +105,7 @@ pub struct Rgb {
 impl FromStr for Rgb {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::from_hexstring(s)
     }
 }
@@ -203,35 +176,119 @@ impl Default for Rgb {
     }
 }
 
-/// How the RGB values are determined.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// A color's CMYK and RGB values. Either both are given, or one is converted
+/// from the other. CMYK is used for print and RGB on screen, so given values
+/// can differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum RgbMode {
-    /// Derived from the spot-color composition.
-    #[default]
-    FromSpotColors,
-    /// Converted from the CMYK values.
-    FromCmyk,
-    /// Explicitly specified RGB values.
-    Rgb(Rgb),
+pub enum ColorValues<C, R> {
+    /// Both values are given.
+    Both {
+        /// The CMYK value, used for print.
+        cmyk: C,
+        /// The RGB value, used on screen.
+        rgb: R,
+    },
+    /// The RGB value is converted from the CMYK value.
+    RgbFromCmyk {
+        /// The CMYK value, used for print and converted for screen.
+        cmyk: C,
+    },
+    /// The CMYK value is converted from the RGB value.
+    CmykFromRgb {
+        /// The RGB value, used on screen and converted for print.
+        rgb: R,
+    },
 }
 
-impl RgbMode {
-    fn write<W: std::io::Write>(self, writer: &mut Writer<W>) -> Result<()> {
-        let bs = BytesStart::new("rgb");
-        let bs = match self {
-            Self::FromSpotColors => bs.with_attributes([("method", "spotcolor")]),
-            Self::FromCmyk => bs.with_attributes([("method", "cmyk")]),
-            Self::Rgb(rgb) => bs.with_attributes([
-                ("method", "custom"),
-                ("r", format!("{:.3}", rgb.r.get()).as_str()),
-                ("g", format!("{:.3}", rgb.g.get()).as_str()),
-                ("b", format!("{:.3}", rgb.b.get()).as_str()),
-            ]),
-        };
-        writer.write_event(Event::Empty(bs))?;
-        Ok(())
+/// The CMYK and RGB values of a [`SpotColor`].
+pub type SpotColorValues = ColorValues<Cmyk, Rgb>;
+
+/// The CMYK and RGB values of a [`MixedColor`]. Each may also be computed
+/// from its components.
+pub type MixedColorValues = ColorValues<Source<Cmyk>, Source<Rgb>>;
+
+impl<C, R> ColorValues<C, R> {
+    /// The two values as the file stores them. `None` when converted from the
+    /// other.
+    fn sides(self) -> (Option<C>, Option<R>) {
+        match self {
+            Self::Both { cmyk, rgb } => (Some(cmyk), Some(rgb)),
+            Self::RgbFromCmyk { cmyk } => (Some(cmyk), None),
+            Self::CmykFromRgb { rgb } => (None, Some(rgb)),
+        }
     }
+
+    /// The inverse of [`Self::sides`]. If both are converted from each other,
+    /// `fallback` is used as the CMYK value.
+    fn from_sides(cmyk: Option<C>, rgb: Option<R>, fallback: C) -> Self {
+        match (cmyk, rgb) {
+            (Some(cmyk), Some(rgb)) => Self::Both { cmyk, rgb },
+            (Some(cmyk), None) => Self::RgbFromCmyk { cmyk },
+            (None, Some(rgb)) => Self::CmykFromRgb { rgb },
+            (None, None) => Self::RgbFromCmyk { cmyk: fallback },
+        }
+    }
+}
+
+impl SpotColorValues {
+    /// The CMYK value, converted from RGB if it is not given.
+    pub fn cmyk(self) -> Cmyk {
+        match self {
+            Self::Both { cmyk, .. } | Self::RgbFromCmyk { cmyk } => cmyk,
+            Self::CmykFromRgb { rgb } => rgb.into(),
+        }
+    }
+
+    /// The RGB value, converted from CMYK if it is not given.
+    pub fn rgb(self) -> Rgb {
+        match self {
+            Self::Both { rgb, .. } | Self::CmykFromRgb { rgb } => rgb,
+            Self::RgbFromCmyk { cmyk } => cmyk.into(),
+        }
+    }
+}
+
+/// Where a [`MixedColor`] value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Source<T> {
+    /// Computed from the components.
+    SpotColors,
+    /// Given.
+    Given(T),
+}
+
+/// Writes the `<cmyk>` and `<rgb>` elements, which say where each value comes
+/// from. A value is `None` when converted from the other.
+fn write_sides<W: std::io::Write>(
+    writer: &mut Writer<W>,
+    cmyk: Option<Source<Cmyk>>,
+    rgb: Option<Source<Rgb>>,
+) -> Result<()> {
+    // A given CMYK value is written on the `<color>` element instead.
+    let cmyk_method = match cmyk {
+        None => "rgb",
+        Some(Source::SpotColors) => "spotcolor",
+        Some(Source::Given(_)) => "custom",
+    };
+    writer.write_event(Event::Empty(
+        BytesStart::new("cmyk").with_attributes([("method", cmyk_method)]),
+    ))?;
+
+    let element = BytesStart::new("rgb");
+    let element = match rgb {
+        None => element.with_attributes([("method", "cmyk")]),
+        Some(Source::SpotColors) => element.with_attributes([("method", "spotcolor")]),
+        Some(Source::Given(rgb)) => element.with_attributes([
+            ("method", "custom"),
+            ("r", format!("{:.3}", rgb.r.get()).as_str()),
+            ("g", format!("{:.3}", rgb.g.get()).as_str()),
+            ("b", format!("{:.3}", rgb.b.get()).as_str()),
+        ]),
+    };
+    writer.write_event(Event::Empty(element))?;
+    Ok(())
 }
 
 /// An RGB color value with each component in the range `[0, 1]`.
@@ -251,7 +308,7 @@ pub struct Argb {
 impl FromStr for Argb {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         let (_, split) = s.split_once('#').ok_or(Error::ColorError)?;
         if split.len() < 8 {
             Ok(Rgb::from_hexstring(s)?.into())

@@ -70,7 +70,7 @@ pub enum HorizontalAlign {
 impl FromStr for HorizontalAlign {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::Left),
             "1" => Ok(Self::HCenter),
@@ -98,7 +98,7 @@ pub enum VerticalAlign {
 impl FromStr for VerticalAlign {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::Baseline),
             "1" => Ok(Self::Top),
@@ -124,7 +124,8 @@ pub struct TextObject {
     tags: Option<Box<HashMap<String, String>>>,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
-    geometry: TextGeometry,
+    /// Where the object is, in mm of paper.
+    pub geometry: TextGeometry,
     /// The text content.
     pub text: String,
     /// Horizontal alignment.
@@ -136,13 +137,17 @@ pub struct TextObject {
 }
 
 impl TextObject {
-    /// Create a new text object with the given symbol, geometry, and text content.
-    pub fn new(symbol: Option<TextSymbolId>, geometry: TextGeometry, text: String) -> Self {
+    /// A text object.
+    pub fn new(
+        symbol: Option<TextSymbolId>,
+        geometry: TextGeometry,
+        text: impl Into<String>,
+    ) -> Self {
         Self {
             tags: None,
             symbol,
             geometry,
-            text,
+            text: text.into(),
             h_align: HorizontalAlign::default(),
             v_align: VerticalAlign::default(),
             rotation: 0.0,
@@ -160,16 +165,6 @@ impl TextObject {
     /// Mutably access the tags, allocating the map on first use.
     pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
         self.tags.get_or_insert_with(Box::default)
-    }
-
-    /// Get a shared reference to the text geometry.
-    pub fn geometry(&self) -> &TextGeometry {
-        &self.geometry
-    }
-
-    /// Get a mutable reference to the text geometry.
-    pub fn geometry_mut(&mut self) -> &mut TextGeometry {
-        &mut self.geometry
     }
 
     /// Transform the text anchor and rotation.
@@ -196,9 +191,9 @@ impl TextObject {
     ///
     /// Returns any error produced by `transform`. The object is unchanged on
     /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let anchor = match &self.geometry {
             TextGeometry::SingleAnchor(coord) => *coord,
@@ -212,11 +207,6 @@ impl TextObject {
         }
         self.rotation += rotation;
         Ok(())
-    }
-
-    /// Consume this object and return its geometry.
-    pub fn into_geometry(self) -> TextGeometry {
-        self.geometry
     }
 
     pub(super) fn write<W: std::io::Write>(

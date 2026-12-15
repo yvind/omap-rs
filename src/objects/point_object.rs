@@ -30,7 +30,8 @@ pub struct PointObject {
     /// The point symbol used to render this object, or `None` for the
     /// format's unknown-symbol sentinel.
     pub symbol: Option<PointSymbolId>,
-    geometry: Point,
+    /// Where the object is, in mm of paper.
+    pub geometry: Point,
 }
 
 impl PointObject {
@@ -44,11 +45,6 @@ impl PointObject {
         }
     }
 
-    /// Create a point object for use as a point-symbol element.
-    pub fn new_element(geometry: Point) -> Self {
-        Self::new(None, geometry)
-    }
-
     /// The tags associated with the object.
     pub fn tags(&self) -> &HashMap<String, String> {
         match &self.tags {
@@ -60,16 +56,6 @@ impl PointObject {
     /// Mutably access the tags, allocating the map on first use.
     pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
         self.tags.get_or_insert_with(Box::default)
-    }
-
-    /// Get a shared reference to the point geometry.
-    pub fn geometry(&self) -> &Point {
-        &self.geometry
-    }
-
-    /// Get a mutable reference to the point geometry.
-    pub fn geometry_mut(&mut self) -> &mut Point {
-        &mut self.geometry
     }
 
     /// Transform the point position and symbol rotation.
@@ -88,19 +74,14 @@ impl PointObject {
     ///
     /// Returns any error produced by `transform`. The object is unchanged on
     /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(Coord) -> std::result::Result<Coord, E>,
+        F: Fn(Coord) -> Result<Coord, E>,
     {
         let (position, rotation, _) = try_transform_position(self.geometry.0, transform)?;
         self.geometry.0 = position;
         self.rotation += rotation;
         Ok(())
-    }
-
-    /// Consume this object and return its geometry.
-    pub fn into_geometry(self) -> Point {
-        self.geometry
     }
 
     pub(super) fn write<W: std::io::Write>(

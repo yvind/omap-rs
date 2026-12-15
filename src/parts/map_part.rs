@@ -216,7 +216,7 @@ mod tests {
         let Some(MapObject::Line(line)) = part.iter_all_objects_mut().nth(1) else {
             panic!("expected line object");
         };
-        *line.geometry_mut() = crate::objects::BezierPath::empty();
+        line.geometry = crate::objects::BezierPath::empty();
         assert_eq!(part.len(), 2);
 
         let mut writer = Writer::new(Vec::new());

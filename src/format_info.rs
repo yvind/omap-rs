@@ -68,7 +68,7 @@ enum Encoding {
 impl FromStr for Encoding {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "UTF-8" | "utf-8" | "Utf-8" => Ok(Self::Utf8),
             _ => Err(Error::UnsupportedXmlEncoding),

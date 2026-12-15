@@ -1,10 +1,20 @@
-#![expect(
-    clippy::print_stdout,
-    reason = "the example intentionally displays the map data it reads"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::print_stdout,
+        reason = "the example intentionally displays the map data it reads"
+    )
 )]
-#![expect(
-    clippy::expect_used,
-    reason = "the bundled example map has known geometry, symbols, and map parts"
+#![cfg_attr(
+    not(all(target_family = "wasm", target_os = "unknown")),
+    expect(
+        clippy::expect_used,
+        reason = "the bundled example map has known geometry, symbols, and map parts"
+    )
+)]
+#![cfg_attr(
+    all(target_family = "wasm", target_os = "unknown"),
+    allow(unused_imports)
 )]
 
 use geo_types::{Coord, LineString};
@@ -20,8 +30,13 @@ use omap::{
     objects::{LineObject, TextGeometry, TextObject},
 };
 
+/// The example reads and saves files, which wasm32-unknown-unknown cannot.
+#[cfg(all(target_family = "wasm", target_os = "unknown"))]
+fn main() {}
+
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn main() -> Result<(), Error> {
-    let mut map = Omap::from_path("./example_data/from_path.omap")?;
+    let mut map = Omap::open("./example_data/from_path.omap")?;
 
     #[cfg(feature = "geo_ref")]
     {
@@ -33,7 +48,7 @@ fn main() -> Result<(), Error> {
         for obj in map.iter_all_objects() {
             match obj {
                 MapObject::Point(object) => {
-                    mean_pos = mean_pos + object.geometry().0;
+                    mean_pos = mean_pos + object.geometry.0;
                     num_coords += 1;
                 }
                 MapObject::Line(object) => {
@@ -61,7 +76,7 @@ fn main() -> Result<(), Error> {
                     num_coords += exterior.0.len();
                 }
                 MapObject::Text(object) => {
-                    match object.geometry() {
+                    match &object.geometry {
                         TextGeometry::SingleAnchor(coord) => mean_pos = mean_pos + *coord,
                         TextGeometry::WrapBox(wrap_box) => mean_pos = mean_pos + wrap_box.anchor,
                     }
@@ -77,38 +92,31 @@ fn main() -> Result<(), Error> {
         // get the new georef info for that position
         let new_gr = GeoRef::initialize(
             mean_proj_pos,
-            map.geo_referencing.crs_type,
+            map.geo_referencing.crs_type.clone(),
             2_469.,
             map.geo_referencing.scale_denominator,
         )
         .expect("the example map can be georeferenced at the new center");
 
-        // assign the new info
-        map.geo_referencing = new_gr;
-
-        // get the new map transform
-        let new_transform = map.geo_referencing.create_transform();
-
-        // transfrom every object out of the old map space to projected coords
-        // and from projected coord to the new map space
-        // NB! If the new projection were different than the old (not just an affine transformation),
-        // the geo_ref feature must be activated
-        map.try_transform_between(&old_transform, &new_transform)
+        // move every object so it stays at the same real-world position under
+        // the new georeferencing. Assigning `map.geo_referencing = new_gr`
+        // instead would keep the objects where they are on paper.
+        map.reproject(new_gr)
             .expect("the example geometry transforms to the new map coordinates");
     };
 
     println!("Map colors in order:");
-    for color in map.colors.values() {
+    for color in map.color_set.values() {
         match color {
-            Color::SpotColor(spot) => {
-                println!("{} with spot name {}", spot.color_name, spot.spotcolor_name);
+            Color::Spot(spot) => {
+                println!("{} with spot name {}", spot.name, spot.spotcolor_name);
             }
-            Color::MixedColor(mixed) => println!("{}", mixed.color_name),
+            Color::Mixed(mixed) => println!("{}", mixed.name),
         }
     }
 
     let erosion_gully = map
-        .symbols
+        .symbol_set
         .find_by_code(Code::new(107, 0, 0))
         .and_then(|symbol| symbol.as_line_path())
         .expect("the example map contains erosion gully as a line symbol (107)");
@@ -127,7 +135,7 @@ fn main() -> Result<(), Error> {
         .add_object(ls);
 
     let contour_value = map
-        .symbols
+        .symbol_set
         .find_by_name("Contour value")
         .and_then(|symbol| symbol.as_text())
         .expect("no text symbol named Contour value");
@@ -144,5 +152,5 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.to_file("./from_path_out.omap")
+    map.save("./from_path_out.omap")
 }

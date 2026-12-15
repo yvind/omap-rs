@@ -175,9 +175,9 @@ impl Template {
     /// # Errors
     ///
     /// Returns any error produced by `transform`.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> std::result::Result<(), E>
+    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
     where
-        F: Fn(geo_types::Coord) -> std::result::Result<geo_types::Coord, E>,
+        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
     {
         if self.common().is_georeferenced {
             return Ok(());
@@ -211,7 +211,7 @@ impl Template {
         let mut is_georeferenced = false;
         let mut group = None;
 
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "type" => template_type = parse_attr_raw(attr.value).unwrap_or(template_type),
                 "open" => is_open = attr.as_bool().unwrap_or(false),
@@ -376,11 +376,6 @@ pub struct TemplateCommon {
 }
 
 impl TemplateCommon {
-    /// Returns true if this template is georeferenced.
-    pub fn is_georeferenced(&self) -> bool {
-        self.is_georeferenced
-    }
-
     /// Returns the active template transform, if present.
     pub fn active_transform(&self) -> Option<&TemplateTransform> {
         self.transformations.as_ref().map(|t| &t.active_transform)

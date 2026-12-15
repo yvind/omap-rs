@@ -434,7 +434,7 @@ mod tests {
     fn empty_line_element() -> Element {
         Element::Line {
             symbol: Box::new(LineSymbol::new(Code::default(), "")),
-            object: Box::new(LineObject::new_element(LineString::new(Vec::new()))),
+            object: Box::new(LineObject::new(None, LineString::new(Vec::new()))),
         }
     }
 

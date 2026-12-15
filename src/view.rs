@@ -31,7 +31,7 @@ impl Default for TemplateVisibility {
 impl TemplateVisibility {
     fn parse_map_attrs(bs: &BytesStart<'_>) -> Self {
         let mut tv = Self::default();
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "opacity" => {
                     tv.opacity = UnitF64::clamped_from(
@@ -64,7 +64,7 @@ pub enum GridDisplay {
 impl FromStr for GridDisplay {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::Hidden),
             "1" => Ok(Self::AllLines),
@@ -113,7 +113,7 @@ pub enum GridAlignment {
 impl FromStr for GridAlignment {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::MagneticNorth),
             "1" => Ok(Self::GridNorth),
@@ -159,7 +159,7 @@ pub enum GridUnit {
 impl FromStr for GridUnit {
     type Err = Error;
 
-    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "0" => Ok(Self::MetersOnGround),
             "1" => Ok(Self::MillimetresOnMap),
@@ -240,7 +240,7 @@ impl Default for Grid {
 impl Grid {
     fn parse_attrs(bs: &BytesStart<'_>) -> Self {
         let mut g = Self::default();
-        for attr in bs.attributes().filter_map(std::result::Result::ok) {
+        for attr in bs.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
                 "color" => g.color = parse_attr_raw(attr.value).unwrap_or(g.color),
                 "display" => g.display = parse_attr_raw(attr.value).unwrap_or(g.display),
@@ -400,7 +400,7 @@ impl View {
                     "map" => {
                         self.map_visibility = TemplateVisibility::parse_map_attrs(&bs);
                     }
-                    "templates" if !templates.is_empty() => {
+                    "templates" if !templates.entries.is_empty() => {
                         Self::parse_template_visibilities(reader, templates)?;
                     }
                     _ => {}
@@ -423,9 +423,9 @@ impl View {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bs) if bs.local_name().as_ref() == "ref" => {
                     if let Ok(Some(index)) = try_get_attr_raw::<usize>(&bs, "template")
-                        && index < templates.len()
+                        && index < templates.entries.len()
                     {
-                        templates.template_entries[index].visibility =
+                        templates.entries[index].visibility =
                             TemplateVisibility::parse_map_attrs(&bs);
                     }
                 }

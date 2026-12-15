@@ -13,7 +13,7 @@ use super::{Symbol, SymbolId};
 /// # use omap::{Code, Omap};
 /// # fn example(map: &Omap) {
 /// let gully = map
-///     .symbols
+///     .symbol_set
 ///     .find_by_code(Code::new(107, 0, 0))
 ///     .and_then(|symbol| symbol.as_line_path());
 /// # }

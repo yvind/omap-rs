@@ -102,7 +102,7 @@ impl CombinedAreaSymbol {
                 Event::Start(e) if e.local_name().as_ref() == "symbol" => {
                     let sym_type: u8 = try_get_attr_raw(&e, "type")?.unwrap_or(0);
                     let mut sub_common = SymbolCommon::default();
-                    for attr in e.attributes().filter_map(std::result::Result::ok) {
+                    for attr in e.attributes().filter_map(Result::ok) {
                         match attr.key.local_name().as_ref() {
                             "name" => {
                                 sub_common.name = parse_attr(attr).unwrap_or(sub_common.name);
