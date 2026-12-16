@@ -308,6 +308,12 @@ impl<Id: Handle> Collection<Id> {
         self.items.get_index_of(&id.key().item)
     }
 
+    /// Whether `id` is from this collection or a clone of it. The item may since
+    /// have been removed, or have been added to a clone only.
+    pub fn issued<I: Handle<Item = Id::Item>>(&self, id: I) -> bool {
+        id.key().origin == self.origin
+    }
+
     /// Whether `id` names an item here of its kind.
     pub fn contains<I: Handle<Item = Id::Item>>(&self, id: I) -> bool {
         self.get(id).is_some()

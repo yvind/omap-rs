@@ -3,7 +3,7 @@
 //! Every value that can name a color or a symbol says which ones through
 //! [`References::references`], and drops the ones that no longer resolve
 //! through [`References::prune`]. Everything else is derived from those two:
-//! [`References::dangling`], [`crate::Omap::prune_dangling_references`] and the
+//! [`References::dangles`], [`crate::Omap::prune_dangling_references`] and the
 //! `colors()` methods of the symbols, which [`crate::Omap::validate`] checks.
 //!
 //! A value's references are its own fields and those of any symbol embedded in
@@ -15,7 +15,13 @@
 //! a dangling color becomes [`SymbolColor::NoColor`], a dangling symbol becomes
 //! `None`, and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
+//!
+//! A reference that does not resolve is either to a removed value, or one that
+//! changed to a kind the handle cannot name, which is valid and written as
+//! none, or foreign: issued by another map's set, which is a mistake
+//! [`crate::Omap::validate`] reports. Pruning drops both.
 
+use crate::collection::sealed::RawHandle;
 use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
@@ -25,11 +31,26 @@ use crate::symbols::{
     RectangleSymbolId, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
-/// A color or symbol a value refers to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A color or symbol a value refers to, and whether the handle there can name
+/// one of its kind.
+#[derive(Debug, Clone, Copy)]
 pub enum Reference {
-    Color(ColorId),
-    Symbol(SymbolId),
+    Color(ColorId, fn(&Color) -> bool),
+    Symbol(SymbolId, fn(&Symbol) -> bool),
+}
+
+impl Reference {
+    fn color<I: RawHandle<Item = Color>>(id: I) -> Self {
+        Self::Color(ColorId::from_key(id.key()), |color| {
+            I::narrow(color).is_some()
+        })
+    }
+
+    fn symbol<I: RawHandle<Item = Symbol>>(id: I) -> Self {
+        Self::Symbol(SymbolId::from_key(id.key()), |symbol| {
+            I::narrow(symbol).is_some()
+        })
+    }
 }
 
 /// The handles still present in each set.
@@ -51,17 +72,26 @@ impl Live {
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(id),
-            Reference::Symbol(id) => self.symbols.contains(id),
+            Reference::Color(id, can_name) => self.colors.get(id).is_some_and(can_name),
+            Reference::Symbol(id, can_name) => self.symbols.get(id).is_some_and(can_name),
         }
     }
 
-    fn holds_color(&self, id: impl Into<ColorId>) -> bool {
-        self.holds(Reference::Color(id.into()))
+    /// Whether the set `reference` points into issued it. If not, it is from
+    /// another map.
+    fn issued(&self, reference: Reference) -> bool {
+        match reference {
+            Reference::Color(id, _) => self.colors.issued(id),
+            Reference::Symbol(id, _) => self.symbols.issued(id),
+        }
     }
 
-    fn holds_symbol(&self, id: impl Into<SymbolId>) -> bool {
-        self.holds(Reference::Symbol(id.into()))
+    fn holds_color(&self, id: impl RawHandle<Item = Color>) -> bool {
+        self.colors.contains(id)
+    }
+
+    fn holds_symbol(&self, id: impl RawHandle<Item = Symbol>) -> bool {
+        self.symbols.contains(id)
     }
 }
 
@@ -73,19 +103,29 @@ pub trait References {
     /// Drop every reference `live` does not hold.
     ///
     /// Must reach exactly the references [`References::references`] visits:
-    /// after a prune, [`References::dangling`] is `None`.
+    /// after a prune, the value no longer [dangles](References::dangles).
     fn prune(&mut self, live: &Live);
 
-    /// The first reference `live` does not hold. If there is none,
-    /// [`References::prune`] changes nothing.
-    fn dangling(&self, live: &Live) -> Option<Reference> {
-        let mut dangling = None;
+    /// The first reference that is `wanted`.
+    fn find(&self, wanted: impl Fn(Reference) -> bool) -> Option<Reference> {
+        let mut found = None;
         self.references(&mut |reference| {
-            if dangling.is_none() && !live.holds(reference) {
-                dangling = Some(reference);
+            if found.is_none() && wanted(reference) {
+                found = Some(reference);
             }
         });
-        dangling
+        found
+    }
+
+    /// Whether [`References::prune`] would change anything.
+    fn dangles(&self, live: &Live) -> bool {
+        self.find(|reference| !live.holds(reference)).is_some()
+    }
+
+    /// The first reference into another map's set. One to a removed value is
+    /// not.
+    fn first_foreign(&self, live: &Live) -> Option<Reference> {
+        self.find(|reference| !live.issued(reference))
     }
 }
 
@@ -93,7 +133,7 @@ pub trait References {
 pub(crate) fn own_colors(value: &impl References) -> Vec<ColorId> {
     let mut colors = Vec::new();
     value.references(&mut |reference| {
-        if let Reference::Color(id) = reference {
+        if let Reference::Color(id, _) = reference {
             colors.push(id);
         }
     });
@@ -113,7 +153,7 @@ pub(crate) fn colors_through(symbol: &impl References, symbol_set: &SymbolSet) -
 impl References for SymbolColor {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         if let Some(id) = self.id() {
-            visit(Reference::Color(id));
+            visit(Reference::color(id));
         }
     }
 
@@ -183,7 +223,7 @@ impl References for Color {
 impl References for MixedColor {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in &self.components {
-            visit(Reference::Color(component.color.into()));
+            visit(Reference::color(component.color));
         }
     }
 
@@ -291,7 +331,7 @@ macro_rules! references_of_ids {
         impl References for Option<$id> {
             fn references(&self, visit: &mut impl FnMut(Reference)) {
                 if let Some(id) = self {
-                    visit(Reference::Symbol((*id).into()));
+                    visit(Reference::symbol(*id));
                 }
             }
 
@@ -312,11 +352,13 @@ references_of_ids!(
 
 /// A public component whose symbol is gone becomes `None` and keeps its place,
 /// as in Mapper. A private one is walked like any embedded symbol.
-impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id, S> {
+impl<Id: RawHandle<Item = Symbol> + Into<SymbolId>, S: References> References
+    for CombinedSymbol<Id, S>
+{
     fn references(&self, visit: &mut impl FnMut(Reference)) {
         for component in &self.components {
             match component {
-                Component::Public(Some(id)) => visit(Reference::Symbol((*id).into())),
+                Component::Public(Some(id)) => visit(Reference::symbol(*id)),
                 Component::Public(None) => (),
                 Component::Private(symbol) => symbol.references(visit),
             }
@@ -370,7 +412,7 @@ mod tests {
             color,
         };
         let mut mixed = MixedColor::new("mixed", vec![share(gone), share(kept)]);
-        assert!(mixed.dangling(&live).is_some());
+        assert!(mixed.dangles(&live));
         mixed.prune(&live);
         assert_eq!(mixed.components, [share(kept)]);
 
@@ -393,7 +435,7 @@ mod tests {
             [color(gone), color(kept)],
         );
         symbol.prune(&live);
-        assert!(symbol.dangling(&live).is_none());
+        assert!(!symbol.dangles(&live));
         let expected = combined(
             [None, Some(line.into())],
             [SymbolColor::NoColor, color(kept)],

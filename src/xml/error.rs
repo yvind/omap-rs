@@ -82,6 +82,9 @@ pub enum Error {
     /// A map coordinate exceeds the file-format range.
     #[error("A provided map coordinate is outside the range for writing")]
     MapCoordOutOfBounds,
+    /// The map cannot be written; see [`crate::Omap::validate`].
+    #[error(transparent)]
+    Invalid(#[from] crate::ValidationError),
     /// The file describes a map that breaks one of the map's own rules, such
     /// as a combined symbol that contains itself.
     #[error(transparent)]

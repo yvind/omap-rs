@@ -30,6 +30,11 @@ impl ColorSet {
         self.colors.is_empty()
     }
 
+    /// Whether this set issued `id`, even if the color was since removed.
+    pub(crate) fn issued(&self, id: ColorId) -> bool {
+        self.colors.issued(id)
+    }
+
     /// Whether `id` names a color here of its kind.
     pub fn contains<I: Handle<Item = Color>>(&self, id: I) -> bool {
         self.colors.contains(id)
@@ -177,10 +182,7 @@ impl ColorSet {
 impl ColorSet {
     /// Removes references to missing colors.
     pub(crate) fn prune(&mut self, live: &Live) {
-        for color in self
-            .colors
-            .filter_mut(|color| color.dangling(live).is_some())
-        {
+        for color in self.colors.filter_mut(|color| color.dangles(live)) {
             color.prune(live);
         }
     }

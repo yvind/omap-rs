@@ -45,6 +45,9 @@ pub enum Error {
     /// A map coordinate is outside the range the format can store.
     #[error("a map coordinate is outside the range the format can store")]
     CoordinateOutOfRange,
+    /// The map cannot be written; see [`crate::Omap::validate`].
+    #[error(transparent)]
+    Invalid(#[from] crate::ValidationError),
 }
 
 /// Failures of the underlying reader or writer become

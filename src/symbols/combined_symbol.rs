@@ -1,9 +1,9 @@
 use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon};
 use crate::{
-    Code,
+    Code, Handle,
     colors::ColorId,
     references::References,
-    symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet},
+    symbols::{LinePathSymbolId, PathSymbolId, Symbol, SymbolId, SymbolSet},
 };
 
 /// A component of a combined symbol: a reference to a symbol in the set, or
@@ -46,7 +46,7 @@ pub type CombinedAreaSymbol = CombinedSymbol<PathSymbolId, AreaOrLineSymbol>;
 /// and its line objects as areas, unless another combined line symbol names it.
 pub type CombinedLineSymbol = CombinedSymbol<LinePathSymbolId, LineSymbol>;
 
-impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
+impl<Id: Handle<Item = Symbol> + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     /// Create a new empty combined symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         Self {

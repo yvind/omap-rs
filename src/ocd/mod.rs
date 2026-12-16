@@ -117,9 +117,11 @@ const WRITTEN_VERSION: u16 = 12;
 ///
 /// # Errors
 ///
-/// Returns an error if the output cannot be written, or the map is too large
-/// for the format.
+/// Returns an error if the output cannot be written, the map is too large for
+/// the format, or [`Omap::validate`] fails, as writing would lose what it
+/// reports.
 pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
+    map.validate()?;
     let mut map = map.clone();
     map.prune_dangling_references();
     let map = &map;
