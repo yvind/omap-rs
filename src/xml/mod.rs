@@ -100,7 +100,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
             }
             "parts" => {
                 let symbols = symbols.as_ref().ok_or(Error::MissingElement("symbols"))?;
-                parts = Some(MapParts::parse(reader, symbols)?);
+                parts = Some(MapParts::parse(reader, element, symbols)?);
             }
             "templates" => templates = Templates::parse(reader, element)?,
             "view" => view = View::parse(reader, element, &mut templates)?,
@@ -109,12 +109,14 @@ pub fn read(reader: impl Read) -> Result<Omap> {
         Ok(())
     })?;
 
+    let (parts, objects) = parts.ok_or(Error::MissingElement("parts"))?;
     Ok(Omap {
         notes,
         geo_referencing: georef.ok_or(Error::MissingElement("georeferencing"))?,
         color_set: colors.ok_or(Error::MissingElement("colors"))?.0,
         symbol_set: symbols.ok_or(Error::MissingElement("symbols"))?,
-        parts: parts.ok_or(Error::MissingElement("parts"))?,
+        parts,
+        objects,
         templates,
         view,
     })
@@ -159,7 +161,7 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
             new_line(writer)?;
             map.symbol_set.write(writer, &map.color_set)?;
             new_line(writer)?;
-            map.parts.write(writer, &map.symbol_set)?;
+            map.parts.write(writer, &map.objects, &map.symbol_set)?;
             new_line(writer)?;
             let visibilities = map.templates.write(writer)?;
             new_line(writer)?;
@@ -192,8 +194,7 @@ mod file_tests {
         fs::write(&path, b"previous map")?;
 
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
+        map.add_object(PointObject::new(None, Point::new(3_000_000.0, 0.0)));
 
         let result = map.save(&path);
         assert!(

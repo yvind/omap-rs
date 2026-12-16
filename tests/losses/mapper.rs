@@ -42,7 +42,7 @@ fn the_layout_of_text_that_mapper_lacks_is_left_out() {
     object.h_align = HorizontalAlign::Justified;
     let (map, warnings) = through("omap", &map_with(object));
     assert_warns(&warnings, &["cannot justify text"]);
-    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+    let Some(MapObject::Text(object)) = map.objects.values().next() else {
         panic!("no text");
     };
     assert_eq!(object.h_align, HorizontalAlign::Left);
@@ -132,7 +132,7 @@ fn a_rectangle_becomes_a_closed_line() {
             &warnings,
             &["written as a line symbol", "grids in rectangles"],
         );
-        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Line(line)) = map.objects.values().next() else {
             panic!("no line");
         };
         assert!(line.symbol.is_some());
@@ -168,7 +168,7 @@ fn text_along_a_path_becomes_straight() {
         object.h_align = h_align;
         let (map, warnings) = through("omap", &map_with(object));
         assert_warns(&warnings, &["text along a path"]);
-        let Some(MapObject::Text(text)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Text(text)) = map.objects.values().next() else {
             panic!("no text");
         };
         assert_eq!(text.geometry, TextGeometry::SingleAnchor(anchor.into()));
@@ -241,14 +241,14 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
         assert!(path.set_vertex_marks(0, marks));
         let mut map = map_with(LineObject::new(None, path));
         let symbol = map.symbol_set.add(LineSymbol::new(code(), "line"));
-        for object in map.iter_all_objects_mut() {
+        for object in map.objects.values_mut() {
             if let MapObject::Line(line) = object {
                 line.symbol = Some(symbol.into());
             }
         }
         let (map, warnings) = through("omap", &map);
         assert_warns(&warnings, expected);
-        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Line(line)) = map.objects.values().next() else {
             panic!("no line");
         };
         let read = line.geometry.vertex_marks();

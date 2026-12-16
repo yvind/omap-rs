@@ -31,7 +31,7 @@ fn the_example_reads_without_warnings_into_a_valid_map() {
     );
     assert_eq!(reading.map.color_set.len(), 39);
     assert_eq!(reading.map.symbol_set.len(), 171);
-    assert_eq!(reading.map.iter_all_objects().count(), 12);
+    assert_eq!(reading.map.objects.values().count(), 12);
     assert_eq!(reading.map.templates.behind.len(), 1);
 }
 
@@ -66,7 +66,8 @@ fn the_example_keeps_its_scale_system_and_grivation() {
 fn text_objects_keep_their_text_and_their_symbols_alignment() {
     let map = reading().map;
     let texts: Vec<_> = map
-        .iter_all_objects()
+        .objects
+        .values()
         .filter_map(|object| match object {
             MapObject::Text(text) => Some(text),
             _ => None,
@@ -183,8 +184,8 @@ mod against_the_omap {
     }
 
     fn assert_same_objects(ocd: &Omap, omap: &Omap) {
-        let ocd_objects: Vec<_> = ocd.iter_all_objects().collect();
-        let omap_objects: Vec<_> = omap.iter_all_objects().collect();
+        let ocd_objects: Vec<_> = ocd.objects.values().collect();
+        let omap_objects: Vec<_> = omap.objects.values().collect();
         assert_eq!(ocd_objects.len(), omap_objects.len());
 
         for (index, (read, original)) in ocd_objects.into_iter().zip(omap_objects).enumerate() {

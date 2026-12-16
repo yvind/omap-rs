@@ -80,8 +80,7 @@ fn every_format_reads_what_it_wrote() {
 fn saving_and_opening_report_what_is_lost() {
     use omap::objects::{BezierPath, LineObject};
     let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
-    let part = map.parts.get_mut(0).expect("a map has a part");
-    part.add_object(LineObject::new(None, BezierPath::empty()));
+    map.add_object(LineObject::new(None, BezierPath::empty()));
     let path = std::env::temp_dir().join(format!("omap-rs-warnings-{}.omap", std::process::id()));
 
     let warnings = map.save(&path).expect("saves");
@@ -93,7 +92,7 @@ fn saving_and_opening_report_what_is_lost() {
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].to_string().contains("without geometry"));
     assert_eq!(reading.warnings, []);
-    assert_eq!(reading.map.iter_all_objects().count(), 0);
+    assert_eq!(reading.map.objects.values().count(), 0);
 }
 
 /// Fails every read and write, as a disk does when it is full or unreadable.

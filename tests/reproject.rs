@@ -17,16 +17,14 @@ fn map() -> Omap {
         x: 500_000.,
         y: 6_000_000.,
     };
-    map.parts
-        .get_mut(0)
-        .expect("a new map has a part")
-        .add_object(PointObject::new(None, Point::new(10., 20.)));
+    map.add_object(PointObject::new(None, Point::new(10., 20.)));
     map
 }
 
 fn on_paper(map: &Omap) -> Coord {
     match map
-        .iter_all_objects()
+        .objects
+        .values()
         .next()
         .expect("the map holds an object")
     {

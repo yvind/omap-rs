@@ -1,13 +1,13 @@
 use crate::Transformable as _;
 use crate::colors::ColorSet;
 use crate::geo_referencing::{GeoRef, MapTransform};
-use crate::objects::MapObject;
-use crate::parts::{MapPart, MapParts};
+use crate::objects::{MapObject, MapObjects, ObjectId};
+use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::references::{Live, Reference, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
 use crate::view::View;
-use crate::{Result, ValidationError};
+use crate::{Error, Result, ValidationError};
 use geo_types::Coord;
 use std::num::NonZeroU32;
 
@@ -15,6 +15,12 @@ use std::num::NonZeroU32;
 /// relative the ref point with positive y towards the magnetic north
 ///
 /// The Undo/Redo history and printer information is ignored
+///
+/// Every object is in one of [`Self::parts`]. Remove and merge parts through
+/// the map, so their objects are removed or moved with them.
+///
+/// Cloning is cheap, as clones share their contents until changed. To undo,
+/// keep a clone and go back to it.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Omap {
@@ -26,8 +32,10 @@ pub struct Omap {
     pub color_set: ColorSet,
     /// The set of map symbols.
     pub symbol_set: SymbolSet,
-    /// The map parts (layers) containing objects.
+    /// The parts (layers). A map always has at least one.
     pub parts: MapParts,
+    /// The objects, each in one of the parts.
+    pub objects: MapObjects,
     /// Background templates attached to the map.
     pub templates: Templates,
     /// View settings (zoom, grid, visibility).
@@ -42,28 +50,138 @@ impl Omap {
             geo_referencing: GeoRef::new(scale_denominator),
             color_set: ColorSet::new(),
             symbol_set: SymbolSet::new("Custom"),
-            parts: MapParts::new_with_default_part(),
+            parts: MapParts::new(),
+            objects: MapObjects::new(),
             templates: Default::default(),
             view: Default::default(),
         }
     }
 
-    /// Iterate through all objects of every map part in a flat iterator.
+    /// Adds `object` to the current part, [`MapParts::current`].
     ///
-    /// The whole-map counterpart of [`MapPart::iter_all_objects`]; parts are
-    /// visited in order, objects within a part in no particular order.
-    pub fn iter_all_objects(&self) -> impl Iterator<Item = &MapObject> {
-        self.parts.iter().flat_map(MapPart::iter_all_objects)
+    /// ```
+    /// # use geo_types::Point;
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
+    /// let id = map.add_object(PointObject::new(None, Point::new(1., 2.)));
+    /// assert_eq!(map.objects.part_of(id), Some(map.parts.current()));
+    /// ```
+    pub fn add_object(&mut self, object: impl Into<MapObject>) -> ObjectId {
+        self.objects.add(self.parts.current(), object)
     }
 
-    /// Iterate mutably through all objects of every map part in a flat iterator.
+    /// Adds `object` to `part`.
     ///
-    /// The whole-map counterpart of [`MapPart::iter_all_objects_mut`]; parts are
-    /// visited in order, objects within a part in no particular order.
-    pub fn iter_all_objects_mut(&mut self) -> impl Iterator<Item = &mut MapObject> {
-        self.parts
-            .iter_mut()
-            .flat_map(MapPart::iter_all_objects_mut)
+    /// ```
+    /// # use geo_types::Point;
+    /// # use std::num::NonZeroU32;
+    /// # use omap::{Omap, objects::PointObject, parts::MapPart};
+    /// let mut map = Omap::new(NonZeroU32::new(15_000).expect("nonzero"));
+    /// let part = map.parts.add(MapPart::new("Second"));
+    /// let id = map
+    ///     .add_object_to(part, PointObject::new(None, Point::new(1., 2.)))
+    ///     .expect("the part is in the map");
+    /// assert_eq!(map.objects.part_of(id), Some(part));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotFound`] if `part` is not in this map, such as a handle
+    /// to a removed part.
+    pub fn add_object_to(
+        &mut self,
+        part: MapPartId,
+        object: impl Into<MapObject>,
+    ) -> Result<ObjectId> {
+        if !self.parts.contains(part) {
+            return Err(Error::NotFound);
+        }
+        Ok(self.objects.add(part, object))
+    }
+
+    /// Moves `id`'s object to `part`. The object keeps its handle, and its place
+    /// among all objects.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if `part` or `id` is
+    /// not in this map.
+    pub fn move_object(&mut self, id: ObjectId, part: MapPartId) -> Result<()> {
+        self.move_objects([id], part)
+    }
+
+    /// Moves the objects of `ids` to `part`, as [`Self::move_object`] does: all of
+    /// them or, on an error, none.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if `part` or any of `ids`
+    /// is not in this map.
+    pub fn move_objects(
+        &mut self,
+        ids: impl IntoIterator<Item = ObjectId>,
+        part: MapPartId,
+    ) -> Result<()> {
+        let ids: Vec<_> = ids.into_iter().collect();
+        if !self.parts.contains(part) || ids.iter().any(|&id| !self.objects.contains(id)) {
+            return Err(Error::NotFound);
+        }
+        for id in ids {
+            self.objects.move_to(id, part);
+        }
+        Ok(())
+    }
+
+    /// Removes the part and its objects, and returns them. If it was current,
+    /// the part before it becomes current, or the next one if it was first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::NotFound`] if `id` is not a part of this map, or
+    /// [`Error::LastPart`] if it is the only part.
+    pub fn remove_part(&mut self, id: MapPartId) -> Result<(MapPart, Vec<MapObject>)> {
+        let part = self.parts.remove(id)?;
+        Ok((part, self.objects.remove_in(id)))
+    }
+
+    /// Moves the objects of `from` into `into`, then removes `from`. Object
+    /// handles stay valid. If `from` was current, `into` becomes current. Merging a
+    /// part into itself changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Changes nothing and returns [`Error::NotFound`] if either part is
+    /// not a part of this map.
+    pub fn merge_parts(&mut self, into: MapPartId, from: MapPartId) -> Result<()> {
+        if !self.parts.contains(into) || !self.parts.contains(from) {
+            return Err(Error::NotFound);
+        }
+        if into == from {
+            return Ok(());
+        }
+        let was_current = self.parts.current() == from;
+        self.objects.move_all(from, into);
+        let _removed: MapPart = self.parts.remove(from)?;
+        if was_current {
+            self.parts.set_current(into)?;
+        }
+        Ok(())
+    }
+
+    /// Merges every part into the first, which becomes current, renamed to
+    /// `new_name` if given. Object handles stay valid.
+    pub fn merge_all_parts(&mut self, new_name: Option<String>) {
+        let first = self.parts.first().id();
+        for other in self.parts.iter().skip(1) {
+            self.objects.move_all(other.id(), first);
+        }
+        self.parts.remove_all_but_first();
+        if let Some(name) = new_name
+            && let Some(part) = self.parts.get_mut(first)
+        {
+            part.name = name;
+        }
     }
 
     /// Transforms every object and non-georeferenced template.
@@ -75,7 +193,7 @@ impl Omap {
     where
         F: Fn(Coord) -> Coord,
     {
-        for object in self.iter_all_objects_mut() {
+        for object in self.objects.values_mut() {
             object.transform(&transform);
         }
         self.templates.transform(transform);
@@ -91,16 +209,14 @@ impl Omap {
     where
         F: Fn(Coord) -> Result<Coord, E>,
     {
-        let mut parts = self.parts.clone();
-        for part in &mut parts {
-            for object in part.iter_all_objects_mut() {
-                object.try_transform(&transform)?;
-            }
+        let mut objects = self.objects.clone();
+        for object in objects.values_mut() {
+            object.try_transform(&transform)?;
         }
         let mut templates = self.templates.clone();
         templates.try_transform(transform)?;
 
-        self.parts = parts;
+        self.objects = objects;
         self.templates = templates;
         Ok(())
     }
@@ -126,13 +242,14 @@ impl Omap {
         Ok(())
     }
 
-    /// Removes references to colors and symbols that are not in the map,
-    /// whether removed or from another map, and to those that changed to a kind
-    /// that cannot be used there, as Mapper does:
+    /// Removes references to colors, symbols and parts that are not in the
+    /// map, whether removed or from another map, and to those that changed to a
+    /// kind that cannot be used there, as Mapper does:
     ///
     /// - a missing color becomes [`crate::colors::SymbolColor::NoColor`];
     /// - a missing symbol becomes `None`;
-    /// - a missing mixed-color component is removed.
+    /// - a missing mixed-color component is removed;
+    /// - an object in a missing part is removed.
     ///
     /// Only values that change are copied. After this, [`Self::validate`] can
     /// only report a combined symbol that contains itself.
@@ -140,14 +257,13 @@ impl Omap {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.prune(&live);
         self.symbol_set.prune(&live);
-        for object in self.iter_all_objects_mut() {
-            object.prune(&live);
-        }
+        self.objects.remove_outside(&self.parts);
+        self.objects.prune(&live);
     }
 
-    /// Checks that the map can be written and read back: no color, symbol or
-    /// object refers into another map's colors or symbols, and no combined symbol
-    /// contains itself.
+    /// Checks that the map can be written and read back: every object is in one
+    /// of the map's parts, no color, symbol or object refers into another map's
+    /// colors or symbols, and no combined symbol contains itself.
     ///
     /// A reference to a removed color or symbol passes, as does one to a symbol
     /// that changed to another kind. It is written as none. Clones count as the
@@ -180,8 +296,11 @@ impl Omap {
         if let Some(symbol_index) = self.symbol_set.first_cycle() {
             return Err(ValidationError::CombinedSymbolCycle { symbol_index });
         }
-        for (object_index, object) in self.iter_all_objects().enumerate() {
-            if object.first_foreign(&live).is_some() {
+        for (object_index, placed) in self.objects.placed().enumerate() {
+            if !self.parts.contains(placed.part) {
+                return Err(ValidationError::ObjectInMissingPart { object_index });
+            }
+            if placed.object.first_foreign(&live).is_some() {
                 return Err(ValidationError::ForeignObjectSymbol { object_index });
             }
         }
@@ -297,10 +416,11 @@ mod tests {
     use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SymbolColor};
     use crate::objects::PointObject;
     use crate::symbols::{LineSymbol, PointSymbol, Symbol, TextSymbol};
-    use crate::{Code, Error, Result, UnitF64, ValidationError};
+    use crate::{Code, Error, UnitF64, ValidationError};
 
     fn point_positions(map: &Omap) -> Vec<Coord> {
-        map.iter_all_objects()
+        map.objects
+            .values()
             .filter_map(|object| match object {
                 crate::objects::MapObject::Point(point) => Some(point.geometry.0),
                 _ => None,
@@ -309,11 +429,10 @@ mod tests {
     }
 
     #[test]
-    fn try_transform_is_transactional() -> Result<()> {
+    fn try_transform_is_transactional() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
-        part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
-        part.add_object(PointObject::new(None, Point::new(10.0, 20.0)));
+        map.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
+        map.add_object(PointObject::new(None, Point::new(10.0, 20.0)));
         let before = point_positions(&map);
 
         let result = map.try_transform(|coord| {
@@ -329,7 +448,6 @@ mod tests {
 
         assert!(matches!(result, Err(Error::ObjectError)));
         assert_eq!(point_positions(&map), before);
-        Ok(())
     }
 
     fn empty() -> Omap {
@@ -346,29 +464,20 @@ mod tests {
         let point = map.symbol_set.add(dot());
         let foreign = empty().symbol_set.add(dot());
         for symbol in [None, Some(point)] {
-            map.parts
-                .get_mut(0)
-                .expect("has a part")
-                .add_object(PointObject::new(symbol, Point::new(1., 2.)));
+            map.add_object(PointObject::new(symbol, Point::new(1., 2.)));
         }
         assert_eq!(map.validate(), Ok(()));
         let _removed = map.symbol_set.remove(point);
         assert_eq!(map.validate(), Ok(()), "it is written as none");
 
-        map.parts
-            .get_mut(0)
-            .expect("has a part")
-            .add_object(PointObject::new(Some(foreign), Point::new(1., 2.)));
+        map.add_object(PointObject::new(Some(foreign), Point::new(1., 2.)));
         assert_eq!(
             map.validate(),
             Err(ValidationError::ForeignObjectSymbol { object_index: 2 })
         );
         map.prune_dangling_references();
         assert_eq!(map.validate(), Ok(()));
-        assert!(
-            map.iter_all_objects()
-                .all(|object| object.symbol().is_none())
-        );
+        assert!(map.objects.values().all(|object| object.symbol().is_none()));
     }
 
     #[test]

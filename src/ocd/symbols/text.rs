@@ -225,7 +225,7 @@ impl TextVariant {
 /// The variants the text objects of each text symbol need, most needed first.
 pub(super) fn text_variants(map: &Omap) -> HashMap<SymbolId, Vec<TextVariant>> {
     let mut counts: HashMap<SymbolId, Vec<(TextVariant, usize)>> = HashMap::new();
-    for object in map.iter_all_objects() {
+    for object in map.objects.values() {
         let MapObject::Text(text) = object else {
             continue;
         };

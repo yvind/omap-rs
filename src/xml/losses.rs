@@ -25,7 +25,7 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
             warnings.symbol(symbol.code(), issue);
         }
     }
-    for object in map.iter_all_objects() {
+    for object in map.objects.values() {
         if geometry_is_empty(object) {
             warnings.map(Issue::NoGeometry);
         }

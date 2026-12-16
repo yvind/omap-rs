@@ -6,6 +6,7 @@ mod rectangle_object;
 mod text_object;
 
 mod map_object;
+mod map_objects;
 
 use crate::Transformable;
 use geo_types::{Coord, LineString};
@@ -21,6 +22,7 @@ pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, 
 
 pub use ids::ObjectKind;
 pub use map_object::MapObject;
+pub use map_objects::{MapObjects, ObjectId};
 
 use super::{Error, Result};
 

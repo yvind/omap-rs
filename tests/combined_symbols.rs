@@ -64,10 +64,7 @@ fn a_line_with_an_empty_component_reads_back_with_its_objects() {
             .with_component(Component::Public(Some(line.into()))),
     );
     let path = LineString::from(vec![(0., 0.), (1., 0.)]);
-    map.parts
-        .get_mut(0)
-        .expect("a map has a part")
-        .add_object(LineObject::new(Some(combined.into()), path));
+    map.add_object(LineObject::new(Some(combined.into()), path));
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
 
@@ -82,7 +79,7 @@ fn a_line_with_an_empty_component_reads_back_with_its_objects() {
             SymbolKind::CombinedLine
         ]
     );
-    let object = read.iter_all_objects().next().expect("is kept");
+    let object = read.objects.values().next().expect("is kept");
     assert!(matches!(object, MapObject::Line(_)), "{object:?}");
 }
 
@@ -137,13 +134,10 @@ fn a_long_chain_of_combined_symbols_is_read() {
 fn changing_a_symbol_to_another_kind_leaves_its_objects_without_one() {
     let mut map = Omap::new(omap::Standard::Isom15000.scale_denominator());
     let line = map.symbol_set.add(LineSymbol::new(Code::default(), "line"));
-    map.parts
-        .get_mut(0)
-        .expect("a map has a part")
-        .add_object(LineObject::new(
-            Some(line.into()),
-            LineString::from(vec![(0., 0.), (1., 1.)]),
-        ));
+    map.add_object(LineObject::new(
+        Some(line.into()),
+        LineString::from(vec![(0., 0.), (1., 1.)]),
+    ));
 
     *map.symbol_set
         .get_mut(SymbolId::from(line))
@@ -154,7 +148,8 @@ fn changing_a_symbol_to_another_kind_leaves_its_objects_without_one() {
     xml::write(&map, &mut bytes).expect("writes");
     let read = xml::read(bytes.as_slice()).expect("reads back");
     assert_eq!(
-        read.iter_all_objects()
+        read.objects
+            .values()
             .next()
             .and_then(|object| object.symbol()),
         None

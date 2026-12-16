@@ -71,7 +71,7 @@ Passing a `LineString` or `Polygon` directly to `LineObject::new` or
 keeps the marks of its vertices. `BezierPath::to_line_string` and
 `BezierPolygon::to_polygon` give the `geo_types` geometry instead.
 
-Empty line and area geometries can remain in a map part while they are being
+Empty line and area geometries can remain in a map while they are being
 edited, but they are omitted when an `.omap` file is written. Consequently,
 writing and reading a map removes empty line and area objects.
 
@@ -136,11 +136,9 @@ fn main() -> omap::Result<()> {
     // Add some tags to the object
     ls.tags.insert("Some Key".to_string(), "My value".to_string());
 
-    // A map can have multiple parts let's add the object to the first one
-    map.parts
-        .get_mut(0)
-        .expect("a default map contains one map part")
-        .add_object(ls);
+    // A map can have multiple parts.
+    // This adds to the current one, and `add_object_to` to any.
+    map.add_object(ls);
 
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`

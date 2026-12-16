@@ -45,7 +45,7 @@ fn main() -> omap::Result<()> {
 
         let mut mean_pos = Coord::zero();
         let mut num_coords = 0;
-        for obj in map.iter_all_objects() {
+        for obj in map.objects.values() {
             match obj {
                 MapObject::Point(object) => {
                     mean_pos = mean_pos + object.geometry.0;
@@ -124,10 +124,7 @@ fn main() -> omap::Result<()> {
     );
     ls.tags.insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.parts
-        .get_mut(0)
-        .expect("the example map has a first part")
-        .add_object(ls);
+    map.add_object(ls);
 
     let contour_value = map
         .symbol_set
@@ -140,10 +137,7 @@ fn main() -> omap::Result<()> {
         TextGeometry::SingleAnchor(Coord { x: 0., y: 0. }),
         "This is the middle of the map".to_owned(),
     );
-    map.parts
-        .get_mut(0)
-        .expect("the example map has a first part")
-        .add_object(ts);
+    map.add_object(ts);
 
     println!("Does the map pass validation: {:?}", map.validate());
 

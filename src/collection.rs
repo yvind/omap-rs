@@ -24,18 +24,26 @@ use indexmap::IndexMap;
 use crate::{Error, Result};
 use sealed::RawHandle as _;
 
-/// The next number from a counter shared by the process. It starts at a random
-/// point, so a number read back with serde collides with a new one only by
-/// chance.
-fn next_number() -> NonZeroU32 {
-    static NEXT: OnceLock<AtomicU32> = OnceLock::new();
-    let next = NEXT.get_or_init(|| {
+/// The last number given to an item or a collection, shared by the process. It
+/// starts at a random point, so a number read back with serde is given again only
+/// by chance.
+fn last_number() -> &'static AtomicU32 {
+    static LAST: OnceLock<AtomicU32> = OnceLock::new();
+    LAST.get_or_init(|| {
         use std::hash::BuildHasher as _;
-        // Any 32 bits will do.
-        AtomicU32::new(std::hash::RandomState::new().hash_one(0_u8) as u32)
-    });
+        // The lower half, so that the numbers of a map go up and do not start over.
+        AtomicU32::new(std::hash::RandomState::new().hash_one(0_u8) as u32 >> 1)
+    })
+}
+
+/// A number that is not `taken`, higher than those given before.
+pub(crate) fn new_number(taken: impl Fn(&NonZeroU32) -> bool) -> NonZeroU32 {
     loop {
-        if let Some(number) = NonZeroU32::new(next.fetch_add(1, Ordering::Relaxed)) {
+        let number = last_number()
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        // One read back with serde can be taken.
+        if let Some(number) = NonZeroU32::new(number).filter(|number| !taken(number)) {
             return number;
         }
     }
@@ -46,8 +54,8 @@ fn next_number() -> NonZeroU32 {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Key {
     /// The collection that issued it. Clones of a collection share it.
-    origin: NonZeroU32,
-    item: NonZeroU32,
+    pub(crate) origin: NonZeroU32,
+    pub(crate) item: NonZeroU32,
 }
 
 /// The traits behind [`Handle`] and [`Kind`]. They are public so they can
@@ -82,7 +90,7 @@ pub(crate) mod sealed {
     }
 }
 
-/// A handle to a color or symbol.
+/// A handle to a color, symbol or part.
 ///
 /// A handle has two associated types:
 ///
@@ -256,7 +264,7 @@ impl<Id: Handle> Clone for Collection<Id> {
 impl<Id: Handle> Default for Collection<Id> {
     fn default() -> Self {
         Self {
-            origin: next_number(),
+            origin: new_number(|_| false),
             items: Arc::new(IndexMap::new()),
         }
     }
@@ -374,11 +382,7 @@ impl<Id: Handle> Collection<Id> {
     where
         K::Id: Handle<Item = Id::Item>,
     {
-        let mut item = next_number();
-        // One read back with serde can have it.
-        while self.items.contains_key(&item) {
-            item = next_number();
-        }
+        let item = new_number(|item| self.items.contains_key(item));
         let value = Arc::new(value.into());
         let _none = self.items_mut().shift_insert(position, item, value);
         K::Id::from_key(Key {
@@ -458,6 +462,11 @@ impl<Id: Handle> Collection<Id> {
         self.get(id)?;
         let item = self.items_mut().get_mut(&id.key().item)?;
         I::narrow_mut(Arc::make_mut(item))
+    }
+
+    /// Removes every item but the first.
+    pub fn keep_first(&mut self) {
+        self.items_mut().truncate(1);
     }
 
     /// Replaces what `id` names and returns the old value.
@@ -550,14 +559,43 @@ impl<Id: Handle> ExactSizeIterator for Iter<'_, Id> {}
 
 impl<Id: Handle> std::iter::FusedIterator for Iter<'_, Id> {}
 
-/// A [`Collection`] as it is serialized. It keeps the origin, so handles saved
-/// with the collection still resolve. The items are a list, as a format may not
+/// The items of a set as they are serialized. This keeps the origin, so handles
+/// saved with the set still resolve. The items are a list, as a format may not
 /// keep the order of a map.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Repr<Items> {
-    origin: NonZeroU32,
-    items: Items,
+pub(crate) struct Saved<T> {
+    pub(crate) origin: NonZeroU32,
+    items: Vec<(NonZeroU32, T)>,
+}
+
+#[cfg(feature = "serde")]
+impl<T> Saved<T> {
+    pub(crate) fn new(origin: NonZeroU32, items: impl Iterator<Item = (NonZeroU32, T)>) -> Self {
+        let items = items.collect();
+        Self { origin, items }
+    }
+
+    /// The items by their numbers. Items added later get higher ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if two items have the same number.
+    pub(crate) fn into_items<M, E>(self) -> Result<M, E>
+    where
+        M: FromIterator<(NonZeroU32, Arc<T>)>,
+        E: serde::de::Error,
+    {
+        let numbers: std::collections::HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
+        if numbers.len() != self.items.len() {
+            return Err(E::custom("two items have the same number"));
+        }
+        if let Some(highest) = numbers.into_iter().max() {
+            last_number().fetch_max(highest.get(), Ordering::Relaxed);
+        }
+        let items = self.items.into_iter();
+        Ok(items.map(|(n, value)| (n, Arc::new(value))).collect())
+    }
 }
 
 #[cfg(feature = "serde")]
@@ -566,36 +604,21 @@ where
     Id::Item: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let items: Vec<(NonZeroU32, &Id::Item)> = self
-            .items
-            .iter()
-            .map(|(item, value)| (*item, &**value))
-            .collect();
-        let origin = self.origin;
-        Repr { origin, items }.serialize(serializer)
+        let items = self.items.iter().map(|(item, value)| (*item, &**value));
+        Saved::new(self.origin, items).serialize(serializer)
     }
 }
 
-/// Refuses two items with the same number.
 #[cfg(feature = "serde")]
 impl<'de, Id: Handle> serde::Deserialize<'de> for Collection<Id>
 where
     Id::Item: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let Repr { origin, items } =
-            Repr::<Vec<(NonZeroU32, Id::Item)>>::deserialize(deserializer)?;
-        let len = items.len();
-        let items: Items<Id::Item> = items
-            .into_iter()
-            .map(|(item, value)| (item, Arc::new(value)))
-            .collect();
-        if items.len() != len {
-            return Err(serde::de::Error::custom("two items have the same number"));
-        }
+        let saved = Saved::deserialize(deserializer)?;
         Ok(Self {
-            origin,
-            items: Arc::new(items),
+            origin: saved.origin,
+            items: Arc::new(saved.into_items()?),
         })
     }
 }

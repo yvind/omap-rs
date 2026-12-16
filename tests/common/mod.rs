@@ -68,15 +68,14 @@ pub fn sample_map() -> TestResult<Omap> {
     frame.color = SymbolColor::Color(brown.into());
     let frame = symbols.add(frame);
 
-    let part = map.parts.get_mut(0).ok_or("the map has a part")?;
-    part.add_object(PointObject::new(Some(point), Point::new(1., 2.)));
-    part.add_object(PointObject::new(None, Point::new(3., 4.)));
-    part.add_object(LineObject::new(
+    map.add_object(PointObject::new(Some(point), Point::new(1., 2.)));
+    map.add_object(PointObject::new(None, Point::new(3., 4.)));
+    map.add_object(LineObject::new(
         Some(line.into()),
         LineString::from(vec![(0., 0.), (5., 5.)]),
     ));
     let size = NonNegativeF64::clamped_from(10.);
     let corner = Coord { x: 1., y: 1. };
-    part.add_object(RectangleObject::new(Some(frame), corner, size, size, 0.));
+    map.add_object(RectangleObject::new(Some(frame), corner, size, size, 0.));
     Ok(map)
 }

@@ -17,7 +17,7 @@ pub mod objects;
 pub mod ocd;
 /// The top-level OMAP document type.
 mod omap;
-/// Map parts (layers) and their contained objects.
+/// Map parts (layers).
 pub mod parts;
 #[cfg(any(feature = "xml", feature = "ocd"))]
 mod path_builder;
@@ -61,9 +61,6 @@ pub enum Error {
     /// A `&str` UTF-8 conversion error.
     #[error(transparent)]
     StrUtf8Error(#[from] std::str::Utf8Error),
-    /// Map parts could not be merged (indices out of range or identical).
-    #[error("Could not merge map parts. Check that the indices are different and in range")]
-    MapPartMergeError,
     /// A position is past the end of a collection.
     #[error("position {position} is out of range for a collection of {len}")]
     PositionOutOfRange {
@@ -72,6 +69,9 @@ pub enum Error {
         /// The number of items in the collection.
         len: usize,
     },
+    /// The last part cannot be removed.
+    #[error("a map always has at least one part, so its last part cannot be removed")]
+    LastPart,
     /// Failed to parse an integer.
     #[error(transparent)]
     ParseIntError(#[from] std::num::ParseIntError),
@@ -193,7 +193,14 @@ pub enum ValidationError {
     /// An object has a symbol from another map.
     #[error("object at index {object_index} has a symbol from another map")]
     ForeignObjectSymbol {
-        /// The object's index in the map-wide object iterator.
+        /// The object's index in [`crate::objects::MapObjects::values`].
+        object_index: usize,
+    },
+    /// An object is in a part that is not in the map, because the part is from
+    /// another map or the parts were replaced.
+    #[error("object at index {object_index} is in a part not in the map")]
+    ObjectInMissingPart {
+        /// The object's index in [`crate::objects::MapObjects::values`].
         object_index: usize,
     },
 }

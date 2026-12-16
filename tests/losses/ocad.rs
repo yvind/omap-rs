@@ -586,7 +586,8 @@ fn text_along_a_path_is_kept() {
         assert!(symbol.framing.is_some());
     }
     let read: Vec<_> = map
-        .iter_all_objects()
+        .objects
+        .values()
         .map(|object| match object {
             MapObject::Text(text) => (
                 text.geometry.clone(),
@@ -670,7 +671,7 @@ fn the_layout_of_text_is_kept() {
 
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
-    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+    let Some(MapObject::Text(object)) = map.objects.values().next() else {
         panic!("no text object");
     };
     assert_eq!(object.h_align, HorizontalAlign::Justified);
@@ -974,7 +975,8 @@ fn imported_objects_keep_their_layer() {
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
-        .iter_all_objects()
+        .objects
+        .values()
         .map(|object| object.tags().get("OCAD_import_layer").map(String::as_str))
         .collect();
     assert_eq!(read, layers);
@@ -1020,7 +1022,7 @@ fn a_rectangle_keeps_its_grid_and_corners() {
 
         let (map, warnings) = through("ocd", &map);
         assert_warns(&warnings, &[]);
-        let Some(MapObject::Rectangle(read)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Rectangle(read)) = map.objects.values().next() else {
             panic!("no rectangle");
         };
         assert!(read.symbol.is_some());
@@ -1077,7 +1079,7 @@ fn a_hidden_object_becomes_visible() {
     file.bytes[file.status] = HIDDEN;
     let (map, warnings) = read_warnings(&file.bytes);
     assert_warns(&warnings, &["hidden objects became visible"]);
-    assert_eq!(map.iter_all_objects().count(), 1);
+    assert_eq!(map.objects.len(), 1);
 }
 
 #[test]
@@ -1101,7 +1103,7 @@ fn a_point_symbol_that_is_switched_off_is_left_out() {
 
 /// The marks of the vertices of the first object, a line.
 fn marks_of_first_line(map: &Omap) -> Vec<VertexMarks> {
-    match map.iter_all_objects().next() {
+    match map.objects.values().next() {
         Some(MapObject::Line(line)) => line.geometry.vertex_marks().to_vec(),
         other => panic!("not a line: {other:?}"),
     }
@@ -1205,7 +1207,7 @@ fn a_reference_to_a_removed_symbol_is_written_as_none() {
     let _removed = map.symbol_set.remove(id);
 
     let (map, _) = through("ocd", &map);
-    let object = map.iter_all_objects().next().expect("is kept");
+    let object = map.objects.values().next().expect("is kept");
     assert_eq!(object.symbol(), None);
 }
 
@@ -1280,7 +1282,7 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     assert_warns(&warnings, &["one symbol per part"]);
     let line = Code::new(101, 1, 0);
     assert_eq!(codes(&read), [Code::new(1, 0, 0), code(), line]);
-    let used = read.iter_all_objects().map(|object| {
+    let used = read.objects.values().map(|object| {
         let symbol = read.symbol_set.get(object.symbol()?)?;
         Some((symbol.code(), matches!(object, MapObject::Line(_))))
     });
@@ -1309,7 +1311,7 @@ fn nested_combined_symbols_are_written_once_per_different_part() {
     add(&mut map, LineObject::new(Some(top.into()), path));
 
     let (read, _) = through("ocd", &map);
-    assert_eq!(read.iter_all_objects().count(), 4);
+    assert_eq!(read.objects.values().count(), 4);
 }
 
 #[test]
@@ -1318,7 +1320,7 @@ fn an_area_without_geometry_is_left_out_with_a_warning() {
     add(&mut map, AreaObject::new(None, BezierPolygon::empty()));
     let (map, warnings) = through("ocd", &map);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert_eq!(map.iter_all_objects().count(), 0);
+    assert_eq!(map.objects.values().count(), 0);
 }
 
 #[test]
@@ -1334,7 +1336,7 @@ fn text_is_kept_up_to_the_length_ocad_holds() {
         add(&mut map, TextObject::new(None, anchor, given));
         let (read, warnings) = through("ocd", &map);
         assert_warns(&warnings, warns);
-        let Some(MapObject::Text(text)) = read.iter_all_objects().next() else {
+        let Some(MapObject::Text(text)) = read.objects.values().next() else {
             panic!("no text");
         };
         assert_eq!(text.text, expected);
