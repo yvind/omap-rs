@@ -1,7 +1,7 @@
 //! A Rust library for reading and writing `OpenOrienteering` Mapper (`.omap`) files.
 //!
 //! All map coordinates are given in millimetres on paper, relative to the
-//! reference point, with the positive y-axis pointing towards magnetic north.
+//! reference point, with the positive y-axis pointing towards the top of the paper.
 
 mod arena;
 /// Color definitions: color set, spot colors, mixed colors, CMYK, RGB.

@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// All objects are in map coordinates i.e given in mm of paper
-/// relative the ref point with positive y towards the magnetic north
+/// relative the ref point with positive y towards the top of the paper
 ///
 /// The Undo/Redo history and printer information is ignored
 #[derive(Debug, Clone)]

@@ -21,9 +21,11 @@ pub struct GeoRef {
     pub scale_denominator: NonZeroU32,
     /// The grid scale factor.
     pub grid_scale_factor: PositiveF64,
-    /// The scale factor for elevation.
+    /// Additional scale correction for elevation or a measured paper scale.
     pub auxiliary_scale_factor: PositiveF64,
-    /// The angle from geographic to magnetic north at the reference point.
+    /// Clockwise angle in degrees from geographic north to the top of the paper.
+    ///
+    /// This equals magnetic declination on a magnetic-north-up map.
     pub declination_deg: f64,
     /// The angle from grid north to geographic north at the reference point.
     pub convergence_deg: f64,
@@ -75,7 +77,7 @@ impl GeoRef {
         }
     }
 
-    /// Get the angle between projected north and magnetic north (map north)
+    /// Clockwise angle from projected grid north to the top of the paper.
     /// grivation = declination - convergence
     pub fn grivation_deg(&self) -> f64 {
         self.declination_deg - self.convergence_deg
