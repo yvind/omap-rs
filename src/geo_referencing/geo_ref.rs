@@ -119,37 +119,39 @@ impl GeoRef {
         meters_above_sea: f64,
         scale: NonZeroU32,
     ) -> Result<Self> {
+        let mut geo = Self::projected_reference(projected_ref_point, crs, scale)?;
+        if !matches!(geo.crs_type, CrsType::Local) {
+            geo.declination_deg =
+                Self::get_declination(geo.geographic_ref_point_deg, meters_above_sea)?;
+            geo.auxiliary_scale_factor =
+                Self::get_elevation_scale_factor(geo.geographic_ref_point_deg, meters_above_sea)
+                    .try_into()?;
+        }
+        Ok(geo)
+    }
+
+    // Set up a grid-aligned map without consulting the clock or magnetic model.
+    // Callers may supply an orientation and scale from independent observations.
+    pub(super) fn projected_reference(
+        projected_ref_point: Coord,
+        crs: CrsType,
+        scale: NonZeroU32,
+    ) -> Result<Self> {
+        let mut geo = Self::new(scale);
+        geo.projected_ref_point = projected_ref_point;
         if matches!(crs, CrsType::Local) {
-            let mut gr = Self::new(scale);
-            gr.projected_ref_point = projected_ref_point;
-            return Ok(gr);
+            return Ok(geo);
         }
 
         let local_crs = crs.to_crs_def()?;
         let geographic_crs = proj_wkt::parse_crs("EPSG:4326")?;
-
         let transform = Transform::from_horizontal_components(&local_crs, &geographic_crs)?;
-
-        let geographic_ref_point_deg = transform.convert(projected_ref_point)?;
-
-        let declination_deg = Self::get_declination(geographic_ref_point_deg, meters_above_sea)?;
-        let auxiliary_scale_factor =
-            Self::get_elevation_scale_factor(geographic_ref_point_deg, meters_above_sea);
-
-        let (convergence_deg, grid_scale_factor) =
-            Self::get_convergence_and_grid_scale_factor(&local_crs, geographic_ref_point_deg)?;
-
-        Ok(Self {
-            scale_denominator: scale,
-            grid_scale_factor,
-            auxiliary_scale_factor: auxiliary_scale_factor.try_into()?,
-            declination_deg,
-            convergence_deg,
-            crs_type: crs,
-            map_ref_point: Coord::zero(),
-            projected_ref_point,
-            geographic_ref_point_deg,
-        })
+        geo.geographic_ref_point_deg = transform.convert(projected_ref_point)?;
+        (geo.convergence_deg, geo.grid_scale_factor) =
+            Self::get_convergence_and_grid_scale_factor(&local_crs, geo.geographic_ref_point_deg)?;
+        geo.declination_deg = geo.convergence_deg;
+        geo.crs_type = crs;
+        Ok(geo)
     }
 
     #[cfg(feature = "geo_ref")]
