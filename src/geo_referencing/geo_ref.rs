@@ -9,6 +9,20 @@ use super::CrsType;
 use crate::{Error, Result};
 use crate::{PositiveF64, geo_referencing::MapTransform};
 
+/// Source of the magnetic declination at a map's reference point.
+///
+/// Only the resulting paper orientation is recorded in an OMAP file.
+#[cfg(feature = "geo_ref")]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Declination {
+    /// Use the World Magnetic Model for today's local date.
+    Today,
+    /// Use the model for this date. The bundled models cover 2020 through 2029.
+    On(chrono::NaiveDate),
+    /// Use a known declination in degrees east of true north, bypassing the model.
+    Degrees(f64),
+}
+
 /// How the map is placed in the world. Projected units are assumed to be
 /// metres.
 ///
@@ -121,14 +135,89 @@ impl GeoRef {
         meters_above_sea: f64,
         scale: NonZeroU32,
     ) -> Result<Self> {
-        let mut geo = Self::projected_reference(projected_ref_point, crs, scale)?;
-        if !matches!(geo.crs_type, CrsType::Local) {
-            geo.declination_deg =
-                Self::get_declination(geo.geographic_ref_point_deg, meters_above_sea)?;
-            geo.auxiliary_scale_factor =
-                Self::get_elevation_scale_factor(geo.geographic_ref_point_deg, meters_above_sea)
-                    .try_into()?;
+        if matches!(crs, CrsType::Local) {
+            return Self::projected_reference(projected_ref_point, crs, scale);
         }
+        Self::initialize_with_north(
+            projected_ref_point,
+            crs,
+            meters_above_sea,
+            scale,
+            Declination::Today,
+            0.,
+        )
+    }
+
+    /// Georeference an existing sheet using its magnetic north direction.
+    ///
+    /// Supply the projected position of the paper origin in metres. Measure
+    /// `magnetic_north_on_paper_deg` clockwise from paper up to the north arrow.
+    /// A sheet with magnetic north up has an angle of zero. With a declination of
+    /// 5° east and an arrow pointing 25° right, paper up points 20° west of true
+    /// north. The resulting [`Self::declination_deg`] is therefore −20°.
+    /// Grid convergence is computed independently from the CRS.
+    ///
+    /// ```
+    /// # fn main() -> omap::Result<()> {
+    /// use omap::{Omap, geo_referencing::{CrsType, Declination, GeoRef, NaiveDate}, geo_types::Coord};
+    /// let mut map = Omap::default_15_000()?;
+    /// let date = NaiveDate::from_ymd_opt(2020, 6, 1).expect("valid date");
+    /// map.geo_referencing = GeoRef::initialize_with_north(
+    ///     Coord { x: 638_845., y: 6_854_032. },
+    ///     CrsType::Epsg(25832), 600., map.geo_referencing.scale_denominator,
+    ///     Declination::On(date), 22.,
+    /// )?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a local CRS, invalid projection or reference point,
+    /// non-finite inputs, a manual declination outside ±180°, or an unsupported
+    /// model date or elevation. Use [`Declination::Degrees`] for older maps.
+    pub fn initialize_with_north(
+        projected_ref_point: Coord,
+        crs: CrsType,
+        meters_above_sea: f64,
+        scale: NonZeroU32,
+        declination: Declination,
+        magnetic_north_on_paper_deg: f64,
+    ) -> Result<Self> {
+        if matches!(crs, CrsType::Local) {
+            return Err(Error::LocalCrsHasNoDefinition);
+        }
+        if !projected_ref_point.x.is_finite()
+            || !projected_ref_point.y.is_finite()
+            || !meters_above_sea.is_finite()
+            || !magnetic_north_on_paper_deg.is_finite()
+        {
+            return Err(Error::InvalidGeoreferencing);
+        }
+        let mut geo = Self::projected_reference(projected_ref_point, crs, scale)?;
+        let location = geo.geographic_ref_point_deg;
+        let degrees = match declination {
+            Declination::Degrees(value) => value,
+            Declination::On(date) => Self::get_declination(location, meters_above_sea, date)?,
+            Declination::Today => Self::get_declination(
+                location,
+                meters_above_sea,
+                chrono::Local::now().date_naive(),
+            )?,
+        };
+        if !(-180.0..=180.0).contains(&degrees) {
+            return Err(Error::InvalidGeoreferencing);
+        }
+        let angle = degrees - magnetic_north_on_paper_deg % 360.;
+        geo.declination_deg = if angle > 180. {
+            angle - 360.
+        } else if angle < -180. {
+            angle + 360.
+        } else {
+            angle
+        };
+        geo.auxiliary_scale_factor =
+            Self::get_elevation_scale_factor(location, meters_above_sea).try_into()?;
         Ok(geo)
     }
 
@@ -224,7 +313,11 @@ impl GeoRef {
     }
 
     #[cfg(feature = "geo_ref")]
-    fn get_declination(geo_ref_point_deg: Coord, meters_above_sea_level: f64) -> Result<f64> {
+    fn get_declination(
+        geo_ref_point_deg: Coord,
+        meters_above_sea_level: f64,
+        date: chrono::NaiveDate,
+    ) -> Result<f64> {
         use chrono::Datelike as _;
         use world_magnetic_model::{
             GeomagneticField,
@@ -235,13 +328,8 @@ impl GeoRef {
             },
         };
 
-        let date = chrono::Local::now();
-        let year = date.year();
-        let day = date.ordinal() as u16;
-
-        let model_date = Date::from_ordinal_date(year, day)
-            .or_else(|_| Date::from_ordinal_date(2026, 180))
-            .map_err(|_invalid_date| Error::InvalidGeoreferencing)?;
+        let model_date = Date::from_ordinal_date(date.year(), date.ordinal() as u16)
+            .map_err(|_invalid_date| world_magnetic_model::Error::DateOutsideOfValidityRange)?;
 
         let field = GeomagneticField::new(
             Length::new::<meter>(meters_above_sea_level as f32),

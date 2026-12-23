@@ -10,6 +10,11 @@ pub use transformable::Transformable;
 pub(crate) use transformable::try_transform_all;
 
 #[cfg(feature = "geo_ref")]
+pub use chrono::NaiveDate;
+#[cfg(feature = "geo_ref")]
+pub use geo_ref::Declination;
+
+#[cfg(feature = "geo_ref")]
 use proj_core::CrsDef;
 
 use crate::Error;

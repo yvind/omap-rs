@@ -11,8 +11,14 @@ Or you can start from an already existing file with `Omap::open`, and write with
 `Omap` is the map's domain model; a file format is one way to store it. `Omap::open` and `Omap::save` choose the format by the file's extension through `omap::format`, and `omap::format::all()` lists every format compiled in, for an application's open and save dialogs. The OpenOrienteering Mapper XML format (`.omap` and `.xmap`) is `omap::xml`, whose `read` and `write` also work on any reader or writer. It is the default `xml` feature; an application that only uses the domain model, or only serde, can turn it off, which also removes the bundled standard maps.
 
 ## Geo-referencing
-With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
-It is not enabled by default because of the extra dependencies needed (Proj4rs for coordinate projections, WMM for magnetic north calcualtion and Chrono for time as the magnetic north changes over time). Without this feature the georeferencing must be done by hand.
+Enable `geo_ref` to calculate projection, magnetic north and scale factors.
+`GeoRef::initialize` uses today's declination and assumes magnetic north points up the page.
+For an older or rotated sheet use `GeoRef::initialize_with_north`. Its last two arguments
+are a declination source and the clockwise angle from the top of the page to the magnetic
+north arrow in degrees. Pass `Declination::On(date)` with a `NaiveDate` for 2020–2029 or
+`Declination::Degrees(value)` with a known east-positive declination for any year.
+`omap::geo_referencing` exports both types. OMAP stores the resulting paper orientation.
+Keep the date and original declination in your source data if you need them later.
 
 **NB!** if you change any field (or the entire thing) in the map's `geo_referencing`-field then all the map objects projected/geographic positions will change as their coordinates are given in mm-of-paper and remain untouched.
 The best practice is to set the map's geo referencing before adding any objects.
