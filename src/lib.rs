@@ -11,6 +11,7 @@ pub mod colors;
 pub mod format;
 /// Coordinate-reference-system and projection helpers.
 pub mod geo_referencing;
+mod import;
 /// Map objects: points, lines, areas, and text.
 pub mod objects;
 #[cfg(feature = "ocd")]

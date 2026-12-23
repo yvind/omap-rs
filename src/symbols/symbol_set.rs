@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use super::Symbol;
-use crate::references::{Live, Reference, References};
+use crate::references::{Live, References, own_symbols};
 use crate::{Changes, Code, Collection, Entry, Handle, Iter, Kind, Result, symbols::SymbolId};
 
 /// The map's symbols, in file order.
@@ -265,31 +265,19 @@ impl<'a> Iterator for Reached<'a> {
             let Some(symbol) = self.symbols.get(id) else {
                 continue;
             };
-            push_public_components(symbol, &mut self.pending);
+            self.pending.extend(own_symbols(symbol).into_iter().rev());
             return Some((id, symbol));
         }
         None
     }
 }
 
-/// Pushes every symbol `value` names through a public component, the first
-/// one last, as they are taken from the end.
-fn push_public_components(value: &impl References, pending: &mut Vec<SymbolId>) {
-    let start = pending.len();
-    value.references(&mut |reference| {
-        if let Reference::Symbol(id, _) = reference {
-            pending.push(id);
-        }
-    });
-    pending[start..].reverse();
-}
-
 impl SymbolSet {
     /// The symbols `value` reaches through public combined-symbol components,
     /// at any depth. See [`Reached`].
     pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
-        let mut pending = Vec::new();
-        push_public_components(value, &mut pending);
+        let mut pending = own_symbols(value);
+        pending.reverse();
         Reached {
             symbols: &self.symbols,
             pending,
@@ -303,12 +291,8 @@ impl SymbolSet {
         let components: Vec<Vec<usize>> = self
             .values()
             .map(|symbol| {
-                let mut components = Vec::new();
-                push_public_components(symbol, &mut components);
-                components
-                    .into_iter()
-                    .filter_map(|id| self.position(id))
-                    .collect()
+                let components = own_symbols(symbol).into_iter();
+                components.filter_map(|id| self.position(id)).collect()
             })
             .collect();
         if components_first(&components, |&index| index).is_some() {

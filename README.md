@@ -43,6 +43,17 @@ Reading a map and writing it again keeps everything Mapper put in the file, exce
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` and `.ocd` files and run `cargo test --all-features --test round_trip --test ocd_records`.
 
+## Undo and copying between maps
+
+Cloning an `Omap` is cheap, as clones share their contents until changed. To
+undo, keep a clone and go back to it. A handle to something added after the
+clone was taken then resolves to nothing, even once something else is added.
+
+A handle only works in the map it came from and in clones of it.
+`Omap::import_symbols` and `Omap::import_objects` copy symbols and objects from
+another map together with the colors and symbols they use, and reuse the ones
+the map already has.
+
 ## Dash-points and beziers
 
 Line and area objects store their exact mixed straight/cubic geometry as a `BezierPath` or a `BezierPolygon`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Every vertex has `VertexMarks`, which tell corner points and dash points apart, including both endpoints of an open path, and this geometry
