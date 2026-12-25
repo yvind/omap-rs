@@ -1,7 +1,7 @@
 //! The `<colors>` section: the color set in priority order.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesStart;
 
 use crate::NonNegativeF64;
 use crate::arena::Arena;
@@ -11,6 +11,7 @@ use crate::colors::{
 };
 use crate::utils::UnitF64;
 use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::rounded;
 use crate::xml::{Error, Result};
 
@@ -85,19 +86,16 @@ impl ColorSet {
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(
-            BytesStart::new("colors").with_attributes([("count", self.len().to_string().as_str())]),
-        ))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (priority, color) in self.values().enumerate() {
-            match color {
-                Color::Spot(color) => color.write(writer, priority)?,
-                Color::Mixed(color) => color.write(writer, priority, self)?,
-            }
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("colors")))?;
-        Ok(())
+        Tag::new("colors")
+            .attr("count", self.len())
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for (priority, color) in self.values().enumerate() {
+                    color.write(writer, priority, self)?;
+                    new_line(writer)?;
+                }
+                Ok(())
+            })
     }
 }
 
@@ -211,99 +209,112 @@ impl Color {
             Ok((priority, color.into(), components))
         }
     }
-}
 
-impl SpotColor {
-    pub(in crate::xml) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        priority: usize,
-    ) -> Result<()> {
-        let cmyk = self.cmyk();
-        writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
-            ("priority", priority.to_string().as_str()),
-            ("name", self.name.as_str()),
-            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
-            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
-            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
-            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
-            ("opacity", self.opacity.get().to_string().as_str()),
-        ])))?;
-        writer.write_event(Event::Start(
-            BytesStart::new("spotcolors")
-                .with_attributes([("knockout", self.knockout.to_string().as_str())]),
-        ))?;
-        writer.write_event(Event::Start(BytesStart::new("namedcolor").with_attributes(
-            [
-                ("screen_angle", self.screen_angle_deg.to_string().as_str()),
-                (
-                    "screen_frequency",
-                    self.screen_frequency.get().to_string().as_str(),
-                ),
-            ],
-        )))?;
-        writer.write_event(Event::Text(BytesText::new(&self.spotcolor_name)))?;
-        writer.write_event(Event::End(BytesEnd::new("namedcolor")))?;
-        writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
-        let (cmyk, rgb) = self.values.sides();
-        write_sides(
-            writer,
-            cmyk.map(Source::Given),
-            rgb.map(Source::Given),
-            self.rgb(),
-        )?;
-        writer.write_event(Event::End(BytesEnd::new("color")))?;
-        Ok(())
-    }
-}
-
-impl MixedColor {
-    pub(in crate::xml) fn write<W: std::io::Write>(
+    fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         priority: usize,
         color_set: &ColorSet,
     ) -> Result<()> {
         let cmyk = self.cmyk(color_set);
+        let rgb = self.rgb(color_set);
+        let (cmyk_method, rgb_method) = self.methods();
+        Tag::new("color")
+            .attr("priority", priority)
+            .attr("name", self.name())
+            .attr("c", part(cmyk.c))
+            .attr("m", part(cmyk.m))
+            .attr("y", part(cmyk.y))
+            .attr("k", part(cmyk.k))
+            .attr("opacity", self.opacity().get())
+            .content(writer, |writer| {
+                match self {
+                    Self::Spot(color) => color.write_ink(writer)?,
+                    Self::Mixed(color) => color.write_components(writer, color_set)?,
+                }
+                Tag::new("cmyk").attr("method", cmyk_method).empty(writer)?;
+                Tag::new("rgb")
+                    .attr("method", rgb_method)
+                    .attr("r", part(rgb.r))
+                    .attr("g", part(rgb.g))
+                    .attr("b", part(rgb.b))
+                    .empty(writer)
+            })
+    }
 
-        writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
-            ("priority", priority.to_string().as_str()),
-            ("name", self.name.as_str()),
-            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
-            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
-            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
-            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
-            ("opacity", self.opacity.get().to_string().as_str()),
-        ])))?;
+    /// How the file says where the CMYK and the RGB value come from. One that is
+    /// `None` is converted from the other.
+    fn methods(&self) -> (&'static str, &'static str) {
+        let (cmyk, rgb) = match self {
+            Self::Spot(color) => {
+                let (cmyk, rgb) = color.values.sides();
+                (cmyk.map(Source::Given), rgb.map(Source::Given))
+            }
+            Self::Mixed(color) => color.values.sides(),
+        };
+        let cmyk = match cmyk {
+            None => "rgb",
+            Some(Source::SpotColors) => "spotcolor",
+            Some(Source::Given(_)) => "custom",
+        };
+        let rgb = match rgb {
+            None => "cmyk",
+            Some(Source::SpotColors) => "spotcolor",
+            Some(Source::Given(_)) => "custom",
+        };
+        (cmyk, rgb)
+    }
+}
+
+/// A part of a color as it is written.
+fn part(value: UnitF64) -> f64 {
+    rounded(value.get(), 6)
+}
+
+impl SpotColor {
+    /// Writes which ink the color is printed with.
+    fn write_ink<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+        Tag::new("spotcolors")
+            .attr("knockout", self.knockout)
+            .content(writer, |writer| {
+                Tag::new("namedcolor")
+                    .attr("screen_angle", self.screen_angle_deg)
+                    .attr("screen_frequency", self.screen_frequency.get())
+                    .text(writer, &self.spotcolor_name)
+            })
+    }
+}
+
+impl MixedColor {
+    /// Writes the spot colors the color is mixed of, if any. They are named by
+    /// their priority.
+    fn write_components<W: std::io::Write>(
+        &self,
+        writer: &mut Writer<W>,
+        color_set: &ColorSet,
+    ) -> Result<()> {
         let components: Vec<_> = self
             .components
             .iter()
             .filter_map(|component| {
-                Some((
-                    component.factor,
-                    color_set.priority_of(component.color.into())?,
-                ))
+                let priority = color_set.priority_of(component.color.into())?;
+                Some((component.factor, priority))
             })
             .collect();
-        if self.knockout || !components.is_empty() {
-            writer.write_event(Event::Start(
-                BytesStart::new("spotcolors")
-                    .with_attributes([("knockout", self.knockout.to_string().as_str())]),
-            ))?;
-            for (factor, priority) in components {
-                writer.write_event(Event::Empty(BytesStart::new("component").with_attributes(
-                    [
-                        ("factor", rounded(factor.get(), 6).to_string().as_str()),
-                        ("spotcolor", priority.to_string().as_str()),
-                    ],
-                )))?;
-            }
-            writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
+        if components.is_empty() && !self.knockout {
+            return Ok(());
         }
-        let (cmyk, rgb) = self.values.sides();
-        write_sides(writer, cmyk, rgb, self.rgb(color_set))?;
-        writer.write_event(Event::End(BytesEnd::new("color")))?;
-        Ok(())
+        Tag::new("spotcolors")
+            .attr("knockout", self.knockout)
+            .content(writer, |writer| {
+                for (factor, priority) in components {
+                    Tag::new("component")
+                        .attr("factor", part(factor))
+                        .attr("spotcolor", priority)
+                        .empty(writer)?;
+                }
+                Ok(())
+            })
     }
 }
 
@@ -348,38 +359,6 @@ impl<C, R> ColorValues<C, R> {
             (None, None) => Self::RgbFromCmyk { cmyk: fallback },
         }
     }
-}
-
-/// Writes the `<cmyk>` and `<rgb>` elements, which say where each value comes
-/// from. A value is `None` when converted from the other. The CMYK value is
-/// on the `<color>` element instead, and `rgb_value` is the RGB value.
-fn write_sides<W: std::io::Write>(
-    writer: &mut Writer<W>,
-    cmyk: Option<Source<Cmyk>>,
-    rgb: Option<Source<Rgb>>,
-    rgb_value: Rgb,
-) -> Result<()> {
-    let cmyk_method = match cmyk {
-        None => "rgb",
-        Some(Source::SpotColors) => "spotcolor",
-        Some(Source::Given(_)) => "custom",
-    };
-    writer.write_event(Event::Empty(
-        BytesStart::new("cmyk").with_attributes([("method", cmyk_method)]),
-    ))?;
-
-    let rgb_method = match rgb {
-        None => "cmyk",
-        Some(Source::SpotColors) => "spotcolor",
-        Some(Source::Given(_)) => "custom",
-    };
-    writer.write_event(Event::Empty(BytesStart::new("rgb").with_attributes([
-        ("method", rgb_method),
-        ("r", rounded(rgb_value.r.get(), 6).to_string().as_str()),
-        ("g", rounded(rgb_value.g.get(), 6).to_string().as_str()),
-        ("b", rounded(rgb_value.b.get(), 6).to_string().as_str()),
-    ])))?;
-    Ok(())
 }
 
 #[cfg(test)]
