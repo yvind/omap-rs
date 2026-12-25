@@ -2,6 +2,8 @@
 
 #![cfg(feature = "xml")]
 
+use std::io::ErrorKind;
+
 use omap::format;
 
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
@@ -63,4 +65,52 @@ fn a_format_reads_what_it_wrote() {
 
     assert_eq!(again.symbol_set.len(), map.symbol_set.len());
     assert_eq!(again.color_set.len(), map.color_set.len());
+}
+
+/// Fails every read and write, as a disk does when it is full or unreadable.
+struct BrokenDisk;
+
+impl std::io::Read for BrokenDisk {
+    fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+        Err(ErrorKind::PermissionDenied.into())
+    }
+}
+
+impl std::io::Write for BrokenDisk {
+    fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+        Err(ErrorKind::StorageFull.into())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_failing_reader_or_writer_is_an_io_error() {
+    let format = format::for_path("map.omap").expect("the xml format");
+    let map = format
+        .read(&mut { ISOM_15000 })
+        .expect("the bundled map reads");
+
+    let read = format.read(&mut BrokenDisk);
+    assert!(
+        matches!(&read, Err(format::Error::Io(error)) if error.kind() == ErrorKind::PermissionDenied),
+        "{:?}",
+        read.err()
+    );
+    let written = format.write(&map, &mut BrokenDisk);
+    assert!(
+        matches!(&written, Err(format::Error::Io(error)) if error.kind() == ErrorKind::StorageFull),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_malformed_file_is_a_format_error() {
+    let format = format::for_path("map.omap").expect("the xml format");
+    assert!(matches!(
+        format.read(&mut b"<map".as_slice()),
+        Err(format::Error::Xml(_))
+    ));
 }

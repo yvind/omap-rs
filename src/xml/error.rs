@@ -1,6 +1,7 @@
 //! What can go wrong reading or writing the XML format.
 
 use std::io::BufWriter;
+use std::sync::Arc;
 
 use thiserror::Error;
 
@@ -270,4 +271,21 @@ pub enum Error {
     /// as a combined symbol that contains itself.
     #[error(transparent)]
     Domain(#[from] crate::Error),
+}
+
+/// Failures of the underlying reader or writer become
+/// [`format::Error::Io`](crate::format::Error::Io), as for every format.
+impl From<Error> for crate::format::Error {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::IoError(error) => Self::Io(error),
+            Error::IntoInnerError(error) => Self::Io(error.into_error()),
+            // Unwrapping keeps the OS error code, which a new error would lose.
+            Error::XmlError(quick_xml::Error::Io(error)) => Self::Io(
+                Arc::try_unwrap(error)
+                    .unwrap_or_else(|shared| std::io::Error::new(shared.kind(), shared)),
+            ),
+            error => Self::Xml(error),
+        }
+    }
 }

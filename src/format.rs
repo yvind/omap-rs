@@ -52,9 +52,14 @@ pub fn for_path(path: impl AsRef<Path>) -> Option<&'static dyn Format> {
 }
 
 /// Why reading or writing a map file failed.
+///
+/// The variants depend on which formats are compiled in, so a `match` needs a
+/// wildcard arm.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
-    /// The `OpenOrienteering` Mapper XML format.
+    /// The `OpenOrienteering` Mapper XML format. A failure of the underlying
+    /// reader or writer is [`Error::Io`] instead.
     #[cfg(feature = "xml")]
     #[error(transparent)]
     Xml(crate::xml::Error),
