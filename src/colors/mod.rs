@@ -98,24 +98,42 @@ pub struct Rgb {
     pub b: UnitF64,
 }
 
+/// The parts of a color written as two hexadecimal digits each, after a `#`.
+fn from_hex<const PARTS: usize>(text: &str) -> Result<[UnitF64; PARTS]> {
+    let (_, digits) = text.split_once('#').ok_or(Error::ColorError)?;
+    if digits.len() != 2 * PARTS {
+        return Err(Error::ColorError);
+    }
+    let mut parts = [UnitF64::zero(); PARTS];
+    for (index, part) in parts.iter_mut().enumerate() {
+        let digits = digits.get(2 * index..2 * index + 2);
+        let value = u8::from_str_radix(digits.ok_or(Error::ColorError)?, 16)?;
+        *part = UnitF64::clamped_from(f64::from(value) / 255.);
+    }
+    Ok(parts)
+}
+
+/// Writes the parts of a color as [`from_hex`] reads them.
+fn write_hex(parts: &[UnitF64], f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    write!(f, "#")?;
+    parts.iter().try_for_each(|part| {
+        let value = (part.get() * 255.).round() as u8;
+        write!(f, "{value:02x}")
+    })
+}
+
 impl FromStr for Rgb {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::from_hexstring(s)
+        let [r, g, b] = from_hex(s)?;
+        Ok(Self { r, g, b })
     }
 }
 
 impl std::fmt::Display for Rgb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn to_hex(value: UnitF64, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            let value = (value.get() * 255.).round() as u32;
-            write!(f, "{value:02x}")
-        }
-        write!(f, "#")?;
-        to_hex(self.r, f)?;
-        to_hex(self.g, f)?;
-        to_hex(self.b, f)
+        write_hex(&[self.r, self.g, self.b], f)
     }
 }
 
@@ -126,25 +144,6 @@ impl From<Argb> for Rgb {
             g: value.g,
             b: value.b,
         }
-    }
-}
-
-impl Rgb {
-    fn from_hexstring(s: &str) -> Result<Self> {
-        let (_, s) = s.split_once('#').ok_or(Error::ColorError)?;
-        if s.len() != 6 {
-            return Err(Error::ColorError);
-        }
-        let mut pieces = s.as_bytes().chunks(2).map(|b| str::from_utf8(b));
-        let r = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-        let g = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-        let b = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-
-        Ok(Self {
-            r: UnitF64::clamped_from(r as f64 / 255.),
-            g: UnitF64::clamped_from(g as f64 / 255.),
-            b: UnitF64::clamped_from(b as f64 / 255.),
-        })
     }
 }
 
@@ -246,33 +245,26 @@ pub struct Argb {
     pub b: UnitF64,
 }
 
+/// Without an alpha part, the color is opaque.
 impl FromStr for Argb {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let (_, split) = s.split_once('#').ok_or(Error::ColorError)?;
-        if split.len() < 8 {
-            Ok(Rgb::from_hexstring(s)?.into())
-        } else {
-            Self::from_hexstring(s)
+        if s.len() <= "#rrggbb".len() {
+            return Ok(s.parse::<Rgb>()?.into());
         }
+        let [a, r, g, b] = from_hex(s)?;
+        Ok(Self { a, r, g, b })
     }
 }
 
 impl std::fmt::Display for Argb {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn to_hex(value: UnitF64, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            let value = (value.get() * 255.).round() as u32;
-            write!(f, "{value:02x}")
+        if self.a == UnitF64::one() {
+            write_hex(&[self.r, self.g, self.b], f)
+        } else {
+            write_hex(&[self.a, self.r, self.g, self.b], f)
         }
-
-        write!(f, "#")?;
-        if self.a != UnitF64::one() {
-            to_hex(self.a, f)?;
-        }
-        to_hex(self.r, f)?;
-        to_hex(self.g, f)?;
-        to_hex(self.b, f)
     }
 }
 
@@ -295,26 +287,5 @@ impl Default for Argb {
             g: UnitF64::zero(),
             b: UnitF64::zero(),
         }
-    }
-}
-
-impl Argb {
-    fn from_hexstring(s: &str) -> Result<Self> {
-        let (_, s) = s.split_once('#').ok_or(Error::ColorError)?;
-        if s.len() != 8 {
-            return Err(Error::ColorError);
-        }
-        let mut pieces = s.as_bytes().chunks(2).map(|b| str::from_utf8(b));
-        let a = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-        let r = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-        let g = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-        let b = u8::from_str_radix(pieces.next().ok_or(Error::ColorError)??, 16)?;
-
-        Ok(Self {
-            a: UnitF64::clamped_from(a as f64 / 255.),
-            r: UnitF64::clamped_from(r as f64 / 255.),
-            g: UnitF64::clamped_from(g as f64 / 255.),
-            b: UnitF64::clamped_from(b as f64 / 255.),
-        })
     }
 }
