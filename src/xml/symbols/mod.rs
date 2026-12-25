@@ -13,7 +13,7 @@ use crate::Code;
 use crate::colors::ColorSet;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol,
-    PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
+    PublicOrPrivateSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet, TextSymbol,
 };
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::{Error, Result, Section};
@@ -164,6 +164,13 @@ impl Symbol {
 }
 
 impl SymbolSet {
+    /// The integer the format stores for a symbol reference. No symbol,
+    /// or a removed one, is the format's `-1` sentinel.
+    pub(in crate::xml) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
+        id.and_then(|id| self.index_of(id.into()))
+            .map_or(-1, |index| index as i32)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "symbol-set parsing also resolves combined-symbol references"

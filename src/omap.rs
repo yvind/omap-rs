@@ -211,7 +211,7 @@ impl Omap {
 
 /// Reading and writing files. Not on wasm32-unknown-unknown, which has no
 /// file system: there, read and write through a [`crate::format::Format`], such as
-/// [`crate::xml::read`] and [`crate::xml::write`].
+/// `omap::xml::Xml` with the `xml` feature.
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl Omap {
     /// Reads the map at `path`, in the format its extension names; see

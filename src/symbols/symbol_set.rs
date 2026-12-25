@@ -233,13 +233,6 @@ impl SymbolSet {
         self.symbols.position(id.0)
     }
 
-    /// The integer the `.omap` format stores for a symbol reference. No symbol,
-    /// or a removed one, is the format's `-1` sentinel.
-    pub fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
-        id.and_then(|id| self.index_of(id.into()))
-            .map_or(-1, |index| index as i32)
-    }
-
     /// Iterate over the symbols and their handles, in file order.
     pub fn iter(&self) -> impl Iterator<Item = SymbolRef<'_>> {
         self.symbols
