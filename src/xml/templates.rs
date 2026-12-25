@@ -3,9 +3,10 @@
 use std::path::PathBuf;
 
 use geo_types::Coord;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
+use crate::NonNegativeF64;
 use crate::geo_referencing::GeoRef;
 use crate::templates::{
     GdalTemplate, ImageTemplate, MapTemplate, Matrix3x3, OgrTemplate, PassPoint, Template,
@@ -13,39 +14,22 @@ use crate::templates::{
     Templates, TrackTemplate, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
-use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
-use crate::xml::read_text;
-use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr, attr_or, coord, coord_or_zero};
+use crate::xml::units::to_file_coords;
+use crate::xml::{Error, Result};
 
 impl TemplateDefaults {
-    fn parse_attrs(bs: &BytesStart<'_>) -> Self {
-        let mut d = Self {
-            use_meters_per_pixel: false,
-            ..Self::default()
+    fn parse_attrs(element: &BytesStart<'_>) -> Self {
+        let default = Self::default();
+        let value = |name, default: NonNegativeF64| {
+            NonNegativeF64::try_from(attr_or(element, name, default.get())).unwrap_or_default()
         };
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "use_meters_per_pixel" => {
-                    d.use_meters_per_pixel = attr.as_bool().unwrap_or(d.use_meters_per_pixel);
-                }
-                "meters_per_pixel" => {
-                    d.meters_per_pixel = parse_attr_raw(attr.value)
-                        .unwrap_or_else(|_| d.meters_per_pixel.get())
-                        .try_into()
-                        .unwrap_or_default();
-                }
-                "dpi" => {
-                    d.dpi = parse_attr_raw(attr.value)
-                        .unwrap_or_else(|_| d.dpi.get())
-                        .try_into()
-                        .unwrap_or_default();
-                }
-                "scale" => d.scale = parse_attr_raw(attr.value).unwrap_or(d.scale),
-                _ => {}
-            }
+        Self {
+            use_meters_per_pixel: attr_or(element, "use_meters_per_pixel", false),
+            meters_per_pixel: value("meters_per_pixel", default.meters_per_pixel),
+            dpi: value("dpi", default.dpi),
+            scale: attr_or(element, "scale", default.scale),
         }
-        d
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -74,41 +58,27 @@ impl TemplateEntry {
 
 impl Templates {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        event: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
     ) -> Result<Self> {
-        let first_in_front: usize = try_get_attr_raw(event, "first_front_template")?.unwrap_or(0);
-
-        let mut templates = Vec::new();
+        let mut entries = Vec::new();
         let mut defaults = TemplateDefaults::default();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bs) => match bs.local_name().as_ref() {
-                    "template" => {
-                        templates.push(TemplateEntry {
-                            template: Template::parse(reader, &bs)?,
-                            visibility: TemplateVisibility::default(),
-                        });
-                    }
-                    "defaults" => {
-                        defaults = TemplateDefaults::parse_attrs(&bs);
-                    }
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "templates" => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Templates));
-                }
-                _ => {}
+        reader.children("templates", |reader, name, element| {
+            match name {
+                "template" => entries.push(TemplateEntry {
+                    template: Template::parse(reader, element)?,
+                    visibility: TemplateVisibility::default(),
+                }),
+                "defaults" => defaults = TemplateDefaults::parse_attrs(element),
+                _ => (),
             }
-        }
+            Ok(())
+        })?;
 
-        let in_front = templates.split_off(first_in_front.min(templates.len()));
+        let first_in_front = attr(element, "first_front_template")?.unwrap_or(0);
         Ok(Self {
-            behind: templates,
-            in_front,
+            in_front: entries.split_off(first_in_front.min(entries.len())),
+            behind: entries,
             defaults,
         })
     }
@@ -176,71 +146,38 @@ fn write_spec<W: std::io::Write>(
 
 impl Template {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        bs: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
     ) -> Result<Self> {
-        let mut template_type = String::new();
-        let mut is_open = false;
-        let mut name = String::new();
-        let mut path = PathBuf::new();
-        let mut relpath = PathBuf::new();
-        let mut is_georeferenced = false;
-        let mut group = None;
-
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "type" => template_type = parse_attr_raw(attr.value).unwrap_or(template_type),
-                "open" => is_open = attr.as_bool().unwrap_or(false),
-                "name" => name = parse_attr(attr).unwrap_or(name),
-                "path" => path = parse_attr(attr).unwrap_or(path),
-                "relpath" => relpath = parse_attr(attr).unwrap_or(relpath),
-                "georef" => is_georeferenced = attr.as_bool().unwrap_or(false),
-                // Mapper can have -1 for no group.
-                "group" => group = parse_attr_raw(attr.value).ok(),
-                _ => {}
-            }
-        }
-
         let mut transformations = None;
         let mut georeferencing = VectorGeoreferencing::default();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(child) => match child.local_name().as_ref() {
-                    "transformations" => {
-                        transformations = Some(TemplateTransformations::parse(reader, &child)?);
-                    }
-                    // Older versions of this crate wrote the latter.
-                    "crs_spec" | "track_crs_spec" => {
-                        georeferencing.crs_spec = Some(read_text(reader)?);
-                    }
-                    "projected_crs_spec" => {
-                        georeferencing.projected_crs_spec = Some(read_text(reader)?);
-                    }
-                    "georeferencing" => {
-                        georeferencing.explicit = Some(Box::new(GeoRef::parse(reader, &child)?));
-                    }
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "template" => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Template));
+        reader.children("template", |reader, name, element| {
+            match name {
+                "transformations" => {
+                    transformations = Some(TemplateTransformations::parse(reader, element)?);
                 }
-                _ => {}
+                // Older versions of this crate wrote the latter.
+                "crs_spec" | "track_crs_spec" => georeferencing.crs_spec = Some(reader.text()?),
+                "projected_crs_spec" => georeferencing.projected_crs_spec = Some(reader.text()?),
+                "georeferencing" => {
+                    georeferencing.explicit = Some(Box::new(GeoRef::parse(reader, element)?));
+                }
+                _ => (),
             }
-        }
+            Ok(())
+        })?;
 
         let common = TemplateCommon {
-            is_open,
-            name,
-            path,
-            relpath,
-            is_georeferenced,
-            group,
+            is_open: attr_or(element, "open", false),
+            name: attr_or(element, "name", String::new()),
+            path: attr_or(element, "path", PathBuf::new()),
+            relpath: attr_or(element, "relpath", PathBuf::new()),
+            is_georeferenced: attr_or(element, "georef", false),
+            group: attr(element, "group").ok().flatten(),
             transformations,
         };
 
+        let template_type = attr_or(element, "type", String::new());
         let template = match template_type.as_str() {
             "TemplateTrack" => Self::Track(TrackTemplate {
                 common,
@@ -336,12 +273,11 @@ impl TemplateTransformations {
 
 impl TemplateTransformations {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        bs: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
     ) -> Result<Self> {
-        let flag = |name| try_get_attr_raw(bs, name).ok().flatten().unwrap_or(false);
-        let is_adjusted = flag("adjusted");
-        let is_adjustment_dirty = flag("adjustment_dirty");
+        let is_adjusted = attr_or(element, "adjusted", false);
+        let is_adjustment_dirty = attr_or(element, "adjustment_dirty", false);
 
         let mut active_transform = TemplateTransform::default();
         let mut other_transform = None;
@@ -349,53 +285,24 @@ impl TemplateTransformations {
         let mut map_to_template = None;
         let mut template_to_map = None;
         let mut template_to_map_other = None;
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(child) => match child.local_name().as_ref() {
-                    "transformation" => {
-                        let t = TemplateTransform::parse(&child);
-                        if let Some(role) = child
-                            .attributes()
-                            .filter_map(Result::ok)
-                            .find(|a| a.key.local_name().as_ref() == "role")
-                        {
-                            match role.value.as_ref() {
-                                "other" => other_transform = Some(t),
-                                _ => active_transform = t,
-                            }
-                        }
-                    }
-                    "passpoint" => {
-                        passpoints.push(PassPoint::parse(reader, &child)?);
-                    }
-                    "matrix" => {
-                        let m = Matrix3x3::parse(reader)?;
-                        if let Some(role) = child
-                            .attributes()
-                            .filter_map(Result::ok)
-                            .find(|a| a.key.local_name().as_ref() == "role")
-                        {
-                            match role.value.as_ref() {
-                                "map_to_template" => map_to_template = m,
-                                "template_to_map" => template_to_map = m,
-                                "template_to_map_other" => template_to_map_other = m,
-                                _ => {}
-                            }
-                        }
-                    }
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "transformations" => {
-                    break;
+        reader.children("transformations", |reader, name, element| {
+            let role = attr_or(element, "role", String::new());
+            match (name, role.as_str()) {
+                ("transformation", "") => (),
+                ("transformation", "other") => {
+                    other_transform = Some(TemplateTransform::parse(element));
                 }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::TemplateTransformations));
+                ("transformation", _) => active_transform = TemplateTransform::parse(element),
+                ("passpoint", _) => passpoints.push(PassPoint::parse(reader, element)?),
+                ("matrix", "map_to_template") => map_to_template = Matrix3x3::parse(reader)?,
+                ("matrix", "template_to_map") => template_to_map = Matrix3x3::parse(reader)?,
+                ("matrix", "template_to_map_other") => {
+                    template_to_map_other = Matrix3x3::parse(reader)?;
                 }
-                _ => {}
+                _ => (),
             }
-        }
+            Ok(())
+        })?;
 
         Ok(Self {
             is_adjusted,
@@ -411,22 +318,16 @@ impl TemplateTransformations {
 }
 
 impl TemplateTransform {
-    pub(in crate::xml) fn parse(bs: &BytesStart<'_>) -> Self {
-        let mut t = Self::default();
-        let mut pos = Coord::default();
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "x" => pos.x = parse_attr_raw::<i32>(attr.value).unwrap_or(0),
-                "y" => pos.y = parse_attr_raw::<i32>(attr.value).unwrap_or(0),
-                "rotation" => t.template_rotation = parse_attr_raw(attr.value).unwrap_or(0.),
-                "scale_x" => t.template_scale.x = parse_attr_raw(attr.value).unwrap_or(1.),
-                "scale_y" => t.template_scale.y = parse_attr_raw(attr.value).unwrap_or(1.),
-                "shear" => t.template_shear = parse_attr_raw(attr.value).unwrap_or(0.),
-                _ => {}
-            }
+    fn parse(element: &BytesStart<'_>) -> Self {
+        Self {
+            template_pos: coord_or_zero(element, "x", "y"),
+            template_rotation: attr_or(element, "rotation", 0.),
+            template_scale: Coord {
+                x: attr_or(element, "scale_x", 1.),
+                y: attr_or(element, "scale_y", 1.),
+            },
+            template_shear: attr_or(element, "shear", 0.),
         }
-        t.template_pos = from_file_coords(pos);
-        t
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -453,50 +354,33 @@ impl TemplateTransform {
 
 impl PassPoint {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        start: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
     ) -> Result<Self> {
-        // Mapper writes a negative error for a point it has not calculated, or
-        // that was dragged since.
-        let error: Option<f64> = try_get_attr_raw(start, "error").ok().flatten();
         let mut src = None;
         let mut dest = None;
         let mut calc = None;
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(child) => match child.local_name().as_ref() {
-                    "source" => src = parse_inner_coord(reader, "source").ok(),
-                    "destination" => dest = parse_inner_coord(reader, "destination").ok(),
-                    "calculated" => calc = parse_inner_coord(reader, "calculated").ok(),
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "passpoint" => {
-                    break;
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::PassPoint));
-                }
-                _ => {}
+        reader.children("passpoint", |reader, name, _| {
+            match name {
+                "source" => src = Some(parse_inner_coord(reader, "source")?),
+                "destination" => dest = Some(parse_inner_coord(reader, "destination")?),
+                "calculated" => calc = Some(parse_inner_coord(reader, "calculated")?),
+                _ => (),
             }
-        }
+            Ok(())
+        })?;
 
-        if let Some(src_coord) = src
-            && let Some(dest_coord) = dest
-            && let Some(calculated_coord) = calc
-        {
-            let is_calculated =
-                error.map_or_else(|| calculated_coord != Coord::zero(), |e| e >= 0.);
-            Ok(Self {
-                src_coord,
-                dest_coord,
-                calculated_coord,
-                is_calculated,
-            })
-        } else {
-            Err(Error::TemplateError)
-        }
+        let calculated_coord = calc.ok_or(Error::MissingElement("calculated"))?;
+        // Mapper writes a negative error for a point it has not calculated, or
+        // that was dragged since.
+        let error: Option<f64> = attr(element, "error").ok().flatten();
+        Ok(Self {
+            src_coord: src.ok_or(Error::MissingElement("source"))?,
+            dest_coord: dest.ok_or(Error::MissingElement("destination"))?,
+            calculated_coord,
+            is_calculated: error
+                .map_or_else(|| calculated_coord != Coord::zero(), |error| error >= 0.),
+        })
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -515,29 +399,22 @@ impl PassPoint {
 impl Matrix3x3 {
     /// Reads a `<matrix>`. A template that has not been placed has empty ones.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
     ) -> Result<Option<Self>> {
         let mut values = Vec::new();
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(child) if child.local_name().as_ref() == "element" => {
-                    values.push(try_get_attr_raw(&child, "value")?.unwrap_or(0.));
-                }
-                Event::End(be) if be.local_name().as_ref() == "matrix" => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Matrix));
-                }
-                _ => {}
+        reader.children("matrix", |_, name, element| {
+            if name == "element" {
+                values.push(attr(element, "value")?.unwrap_or(0.));
             }
-        }
+            Ok(())
+        })?;
 
         if values.is_empty() {
             return Ok(None);
         }
-        let values = values
-            .try_into()
-            .map_err(|_not_nine: Vec<f64>| Error::TemplateError)?;
+        let values = values.try_into().map_err(|_not_nine: Vec<f64>| {
+            Error::Malformed("a <matrix> does not have nine elements".to_owned())
+        })?;
         Ok(Some(Self(values)))
     }
 
@@ -578,23 +455,17 @@ fn write_coord_wrapper<W: std::io::Write>(
     Ok(())
 }
 
-fn parse_inner_coord<R: std::io::BufRead>(reader: &mut Reader<R>, wrapper: &str) -> Result<Coord> {
-    let mut coord = Coord::<i32>::zero();
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf)? {
-            Event::Start(bs) if bs.local_name().as_ref() == "coord" => {
-                coord = Coord {
-                    x: try_get_attr_raw(&bs, "x")?.unwrap_or(0),
-                    y: try_get_attr_raw(&bs, "y")?.unwrap_or(0),
-                };
-            }
-            Event::End(end) if end.local_name().as_ref() == wrapper => break,
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::CoordinateWrapper));
-            }
-            _ => {}
+/// Reads the `<coord>` in an element that has only that.
+fn parse_inner_coord<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+    parent: &'static str,
+) -> Result<Coord> {
+    let mut position = Coord::zero();
+    reader.children(parent, |_, name, element| {
+        if name == "coord" {
+            position = coord(element, "x", "y")?;
         }
-    }
-    Ok(from_file_coords(coord))
+        Ok(())
+    })?;
+    Ok(position)
 }

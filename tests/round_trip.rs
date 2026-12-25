@@ -23,7 +23,7 @@ use std::{
     fmt::Write as _,
 };
 
-use omap::xml::{Error, Section};
+use omap::xml::Error;
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -372,6 +372,19 @@ fn writing_what_was_written_gives_the_same_bytes() {
     }
 }
 
+#[test]
+fn values_that_cannot_be_read_do_not_take_others_with_them() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let before = omap::xml::read(file.as_bytes()).expect("reads");
+    let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
+    let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
+    assert_ne!(damaged, file);
+    let read = omap::xml::read(damaged.as_bytes()).expect("reads");
+    let (x, y) = read.view.view_centre.x_y();
+    assert_eq!((x, y), (0., before.view.view_centre.y));
+    assert_eq!(read.color_set.len(), before.color_set.len());
+}
+
 /// Reading them as defaults would lose them when the map is written.
 #[test]
 fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
@@ -384,13 +397,13 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
         Err(Error::UnknownTemplateType(name)) if name == "NewTemplate"
     ));
     let short_matrix = file.replacen("<element ", "<x ", 1);
-    assert!(matches!(read(&short_matrix), Err(Error::TemplateError)));
+    assert!(matches!(read(&short_matrix), Err(Error::Malformed(_))));
     for (cut_at, section) in [
-        ("<templates count=\"5\"", Section::Map),
-        ("<defaults", Section::Templates),
-        ("<grid", Section::View),
-        ("<map opacity", Section::View),
-        ("<ref template", Section::View),
+        ("<templates count=\"5\"", "map"),
+        ("<defaults", "templates"),
+        ("<grid", "view"),
+        ("<map opacity", "view"),
+        ("<ref template", "view"),
     ] {
         let (cut, _) = file.split_once(cut_at).expect("is in the file");
         assert!(
@@ -413,6 +426,39 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
 
     let without = file.replace("<notes>", "<x>").replace("</notes>", "</x>");
     assert!(read(&without).is_ok(), "notes can be left out");
+}
+
+#[test]
+fn an_indented_file_reads_as_one_that_is_not() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    // Not between a start tag and its end tag, where it would be text.
+    let indented = file.replace("><", ">\n\t<").replace(">\n\t</", "></");
+    let written = |file: &str| {
+        let mut written = Vec::new();
+        let map = omap::xml::read(file.as_bytes()).expect("reads");
+        omap::xml::write(&map, &mut written).expect("writes");
+        written
+    };
+    assert!(written(&indented) == written(file));
+}
+
+#[test]
+fn symbols_nested_without_end_are_an_error() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let (before, _) = file.split_once("<symbol ").expect("has symbols");
+    for level in [
+        r#"<symbol type="1"><element>"#,
+        r#"<symbol type="1"><element><symbol type="2"><mid_symbol>"#,
+        r#"<symbol type="1"><element><symbol type="4"><pattern type="2">"#,
+        r#"<symbol type="16"><part private="true">"#,
+    ] {
+        let first = level.replacen("<symbol", r#"<symbol id="0""#, 1);
+        let nested = format!("{before}{first}{}", level.repeat(50_000));
+        assert!(matches!(
+            omap::xml::read(nested.as_bytes()),
+            Err(Error::TooDeep(_))
+        ));
+    }
 }
 
 /// A count is a hint, so a wrong one neither fails nor takes any memory.

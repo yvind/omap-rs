@@ -1,7 +1,7 @@
 //! The `<colors>` section: the color set in priority order.
 
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
 use crate::NonNegativeF64;
 use crate::arena::Arena;
@@ -10,10 +10,9 @@ use crate::colors::{
     MixedColorValues, Rgb, Source, SpotColor, SpotColorValues, SymbolColor,
 };
 use crate::utils::UnitF64;
-use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
-use crate::xml::read_text;
+use crate::xml::reader::{XmlReader, attr, attr_or};
 use crate::xml::units::rounded;
-use crate::xml::{Error, Result, Section};
+use crate::xml::{Error, Result};
 
 /// The colors read from a file, in the order of the file. Symbols refer to a
 /// color by its place there, whatever its priority.
@@ -31,29 +30,15 @@ impl ColorSet {
     /// Reads the colors, which the set orders by priority, and their order in
     /// the file. The two are the same unless the file's priorities are unusual.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
     ) -> Result<(Self, FileColors)> {
         let mut colors_and_components = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "color") {
-                        colors_and_components.push(Color::parse(reader, &bytes_start)?);
-                    }
-                }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "colors") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::ColorSet));
-                }
-                _ => (),
+        reader.children("colors", |reader, name, element| {
+            if name == "color" {
+                colors_and_components.push(Color::parse(reader, element)?);
             }
-        }
+            Ok(())
+        })?;
 
         let mut colors_and_components: Vec<_> =
             colors_and_components.into_iter().enumerate().collect();
@@ -123,181 +108,66 @@ impl Color {
     /// The color's priority, the color, and its components as (priority,
     /// factor). Components may name colors not yet read, so the set resolves
     /// them once it is read.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "color parsing follows the nested OMAP XML structure"
-    )]
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
     ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
-        let mut name = String::new();
-        let mut cmyk = Cmyk::default();
-        let mut id = usize::MAX;
-        let mut opacity = UnitF64::one();
+        let part = |element: &BytesStart<'_>, name: &str| {
+            UnitF64::clamped_from(attr_or(element, name, 0.))
+        };
+        let cmyk = Cmyk {
+            c: part(element, "c"),
+            m: part(element, "m"),
+            y: part(element, "y"),
+            k: part(element, "k"),
+        };
+        let name = attr_or(element, "name", String::new());
+        let opacity = UnitF64::clamped_from(attr_or(element, "opacity", 1.));
+        let priority = attr(element, "priority")?.ok_or(Error::MissingColorId)?;
 
-        for attr in element.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "name" => {
-                    if let Ok(n) = parse_attr::<String>(attr) {
-                        name.push_str(&n);
-                    }
-                }
-                "c" => {
-                    cmyk.c = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.c.get()),
-                    );
-                }
-                "m" => {
-                    cmyk.m = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.m.get()),
-                    );
-                }
-                "y" => {
-                    cmyk.y = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.y.get()),
-                    );
-                }
-                "k" => {
-                    cmyk.k = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.k.get()),
-                    );
-                }
-                "opacity" => {
-                    opacity = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| opacity.get()),
-                    );
-                }
-                "priority" => id = parse_attr_raw(attr.value).unwrap_or(id),
-                _ => (),
-            }
-        }
-
-        let mut is_spotcolor = false;
         // Where each value comes from; `None` if converted from the other.
         // Without `<cmyk>` or `<rgb>`, CMYK is given and RGB converted.
         let mut cmyk_side = Some(Source::Given(cmyk));
         let mut rgb_side = None;
 
-        let mut spot_angle = 0.;
-        let mut spot_frequency = 0.;
-        let mut spotcolor_name = String::new();
-        let mut spotcolor_components = Vec::new();
+        let mut screen_angle_deg = 0.;
+        let mut screen_frequency = 0.;
+        // Only a spot color has one.
+        let mut spotcolor_name = None;
+        let mut components = Vec::new();
         let mut knockout = false;
 
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
-                    "cmyk" => {
-                        if let Some(side) = bytes_start
-                            .try_get_attribute("method")
-                            .ok()
-                            .flatten()
-                            .and_then(|s| match s.value.as_ref() {
-                                "custom" => Some(Some(Source::Given(cmyk))),
-                                "spotcolor" => Some(Some(Source::SpotColors)),
-                                "rgb" => Some(None),
-                                _ => None,
-                            })
-                        {
-                            cmyk_side = side;
-                        }
-                    }
-                    "rgb" => {
-                        if let Some(side) = bytes_start
-                            .try_get_attribute("method")?
-                            .map(|s| -> Result<Option<Option<Source<Rgb>>>> {
-                                match s.value.as_ref() {
-                                    "custom" => {
-                                        let r = UnitF64::clamped_from(
-                                            try_get_attr_raw(&bytes_start, "r")?.unwrap_or(0.),
-                                        );
-                                        let g = UnitF64::clamped_from(
-                                            try_get_attr_raw(&bytes_start, "g")?.unwrap_or(0.),
-                                        );
-                                        let b = UnitF64::clamped_from(
-                                            try_get_attr_raw(&bytes_start, "b")?.unwrap_or(0.),
-                                        );
-                                        Ok(Some(Some(Source::Given(Rgb { r, g, b }))))
-                                    }
-                                    "spotcolor" => Ok(Some(Some(Source::SpotColors))),
-                                    "cmyk" => Ok(Some(None)),
-                                    _ => Ok(None),
-                                }
-                            })
-                            .transpose()?
-                            .flatten()
-                        {
-                            rgb_side = side;
-                        }
-                    }
-                    "spotcolors" => {
-                        knockout = try_get_attr_raw(&bytes_start, "knockout")
-                            .ok()
-                            .flatten()
-                            .unwrap_or(false);
-
-                        loop {
-                            match reader.read_event_into(&mut buf)? {
-                                Event::Start(bytes_start) => {
-                                    // if the next event is called namedcolor we've got a new spotcolor
-                                    match bytes_start.local_name().as_ref() {
-                                        "namedcolor" => {
-                                            is_spotcolor = true;
-                                            spot_angle =
-                                                try_get_attr_raw(&bytes_start, "screen_angle")
-                                                    .ok()
-                                                    .flatten()
-                                                    .unwrap_or(0.);
-                                            spot_frequency =
-                                                try_get_attr_raw(&bytes_start, "screen_frequency")
-                                                    .ok()
-                                                    .flatten()
-                                                    .unwrap_or(0.);
-                                            spotcolor_name = read_text(reader)?;
-                                        }
-                                        // Components may reference colors not yet read, so
-                                        // they are resolved once the whole set is parsed.
-                                        "component" => {
-                                            let factor = try_get_attr_raw(&bytes_start, "factor")?
-                                                .unwrap_or(0.);
-
-                                            let spotcolor_id =
-                                                try_get_attr_raw(&bytes_start, "spotcolor")?
-                                                    .unwrap_or(-1);
-                                            spotcolor_components.push((spotcolor_id, factor));
-                                        }
-                                        _ => (),
-                                    }
-                                }
-                                Event::End(bytes_end)
-                                    if bytes_end.local_name().as_ref() == "spotcolors" =>
-                                {
-                                    break;
-                                }
-                                Event::Eof => {
-                                    return Err(Error::UnexpectedEof(Section::Color));
-                                }
-                                _ => (),
-                            }
-                        }
-                    }
-                    _ => (),
-                },
-                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "color" => {
-                    break;
+        reader.children("color", |reader, name, element| {
+            let method = attr_or(element, "method", String::new());
+            match (name, method.as_str()) {
+                ("cmyk", "custom") => cmyk_side = Some(Source::Given(cmyk)),
+                ("cmyk", "spotcolor") => cmyk_side = Some(Source::SpotColors),
+                ("cmyk", "rgb") => cmyk_side = None,
+                ("rgb", "custom") => {
+                    rgb_side = Some(Source::Given(Rgb {
+                        r: part(element, "r"),
+                        g: part(element, "g"),
+                        b: part(element, "b"),
+                    }));
                 }
-                Event::Eof => return Err(Error::UnexpectedEof(Section::Color)),
+                ("rgb", "spotcolor") => rgb_side = Some(Source::SpotColors),
+                ("rgb", "cmyk") => rgb_side = None,
+                ("spotcolors", _) => knockout = attr_or(element, "knockout", false),
+                ("namedcolor", _) => {
+                    screen_angle_deg = attr_or(element, "screen_angle", 0.);
+                    screen_frequency = attr_or(element, "screen_frequency", 0.);
+                    spotcolor_name = Some(reader.text()?);
+                }
+                ("component", _) => components.push((
+                    attr(element, "spotcolor")?.unwrap_or(-1),
+                    attr(element, "factor")?.unwrap_or(0.),
+                )),
                 _ => (),
             }
-        }
+            Ok(())
+        })?;
 
-        if id == usize::MAX {
-            return Err(Error::MissingColorId);
-        }
-
-        if is_spotcolor {
+        if let Some(spotcolor_name) = spotcolor_name {
             // A spot color has no components. Use the file's CMYK value, and
             // convert RGB from it.
             let cmyk_side = cmyk_side.map(|side| match side {
@@ -316,13 +186,13 @@ impl Color {
                 blend_mode: BlendMode::Normal,
                 values: SpotColorValues::from_sides(cmyk_side, rgb_side, cmyk),
                 spotcolor_name,
-                screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
-                screen_angle_deg: spot_angle,
+                screen_frequency: NonNegativeF64::clamped_from(screen_frequency),
+                screen_angle_deg,
             };
-            Ok((id, color.into(), Vec::new()))
+            Ok((priority, color.into(), Vec::new()))
         } else {
             // Without components, handle it as a spot color.
-            let no_components = spotcolor_components.is_empty();
+            let no_components = components.is_empty();
             let cmyk_side = cmyk_side.map(|side| match side {
                 Source::SpotColors if no_components => Source::Given(cmyk),
                 side => side,
@@ -338,7 +208,7 @@ impl Color {
                 values: MixedColorValues::from_sides(cmyk_side, rgb_side, Source::Given(cmyk)),
                 components: Vec::new(),
             };
-            Ok((id, color.into(), spotcolor_components))
+            Ok((priority, color.into(), components))
         }
     }
 }
@@ -514,13 +384,14 @@ fn write_sides<W: std::io::Write>(
 
 #[cfg(test)]
 mod tests {
-    use quick_xml::{Reader, Writer, events::Event};
+    use quick_xml::Writer;
 
     use super::{Color, ColorComponent, MixedColor, SpotColor, SymbolColor};
     use crate::colors::ColorId;
     use crate::{
         colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
         utils::UnitF64,
+        xml::reader::XmlReader,
     };
 
     /// What a test returns: any error fails it.
@@ -540,9 +411,7 @@ mod tests {
 
     fn parse_set(colors: &str) -> TestResult<ColorSet> {
         let xml = format!(r#"<colors count="2">{colors}</colors>"#);
-        let mut reader = Reader::from_str(&xml);
-        reader.config_mut().expand_empty_elements = true;
-        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let (mut reader, _) = XmlReader::open(xml.as_bytes())?;
         Ok(ColorSet::parse(&mut reader)?.0)
     }
 
@@ -600,9 +469,7 @@ mod tests {
             color(0, "A", named),
             color(7, "Mixed", r#"<component factor="1" spotcolor="5"/>"#),
         );
-        let mut reader = Reader::from_str(&xml);
-        reader.config_mut().expand_empty_elements = true;
-        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let (mut reader, _) = XmlReader::open(xml.as_bytes())?;
         let (set, file_colors) = ColorSet::parse(&mut reader)?;
         let names: Vec<_> = set.values().map(Color::name).collect();
         assert_eq!(names, ["A", "B", "Mixed"], "ordered by priority");
@@ -787,9 +654,7 @@ mod tests {
         let mut writer = Writer::new(Vec::new());
         colors.write(&mut writer)?;
         let xml = String::from_utf8(writer.into_inner())?;
-        let mut reader = Reader::from_str(&xml);
-        reader.config_mut().expand_empty_elements = true;
-        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let (mut reader, _) = XmlReader::open(xml.as_bytes())?;
         let (parsed, _) = ColorSet::parse(&mut reader)?;
 
         assert_eq!(parsed.len(), colors.len());

@@ -1,6 +1,6 @@
 //! The XML declaration and the root `<map>` element's version.
 
-use crate::xml::attrs::try_get_attr_raw;
+use crate::xml::reader::attr;
 use crate::xml::{Error, Result};
 use quick_xml::events::{BytesDecl, BytesStart, Event};
 use quick_xml::{Writer, XmlVersion};
@@ -12,8 +12,8 @@ pub(in crate::xml) struct OmapVersion;
 
 impl<'writer> OmapVersion {
     pub(in crate::xml) fn parse(element: &BytesStart<'_>) -> Result<()> {
-        let xmlns = try_get_attr_raw(element, "xmlns")?;
-        let version = try_get_attr_raw::<u8>(element, "version")?;
+        let xmlns = attr(element, "xmlns")?;
+        let version = attr::<u8>(element, "version")?;
 
         if xmlns != Some("http://openorienteering.org/apps/mapper/xml/v2".to_owned()) {
             return Err(Error::UnsupportedOmapNamespace);

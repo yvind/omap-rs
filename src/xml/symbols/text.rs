@@ -1,151 +1,87 @@
 //! Text symbols.
 
-use geo_types::Coord;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
-use crate::colors::{ColorSet, SymbolColor};
+use crate::colors::ColorSet;
 use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, TextSymbol};
-use crate::xml::attrs::{try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
-use crate::xml::read_text;
-use crate::xml::units::{from_file_coords, from_file_value, to_file_coords, to_file_value};
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr, color, coord, length};
+use crate::xml::units::{from_file_value, to_file_coords, to_file_value};
+use crate::xml::{Error, Result};
 use crate::{Code, NonNegativeF64};
 
 impl TextSymbol {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "text-symbol parsing maps a large file-format record"
-    )]
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        color_set: &FileColors,
-        attributes: SymbolCommon,
+        reader: &mut XmlReader<R>,
+        colors: &FileColors,
+        common: SymbolCommon,
     ) -> Result<Self> {
-        let mut common = attributes;
-        let mut icon_text = String::new();
-        let mut is_rotatable = false;
-        let mut font_family = String::from("Arial");
-        let mut font_size = NonNegativeF64::clamped_from(4.0);
-        let mut weight = Self::NORMAL;
-        let mut italic = false;
-        let mut underline = false;
-        let mut color = SymbolColor::NoColor;
-        let mut line_spacing = NonNegativeF64::one();
-        let mut paragraph_spacing = 0.0;
-        let mut character_spacing = 0.0;
-        let mut kerning = true;
-        let mut framing = None;
-        let mut line_below = None;
-        let mut custom_tabs = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(e) => match e.local_name().as_ref() {
-                    "description" => common.description = read_text(reader)?,
-                    "text_symbol" => {
-                        icon_text = try_get_attr(&e, "icon_text")?.unwrap_or_default();
-                        is_rotatable = try_get_attr_raw(&e, "rotatable")?.unwrap_or(false);
-                    }
-                    "font" => {
-                        font_family =
-                            try_get_attr(&e, "family")?.unwrap_or_else(|| String::from("Arial"));
-                        let fs = try_get_attr_raw(&e, "size")?.unwrap_or(4000);
-                        font_size = NonNegativeF64::from_file_value(fs);
-                        if try_get_attr_raw(&e, "bold")?.unwrap_or(false) {
-                            weight = Self::BOLD;
-                        }
-                        italic = try_get_attr_raw(&e, "italic")?.unwrap_or(false);
-                        underline = try_get_attr_raw(&e, "underline")?.unwrap_or(false);
-                    }
-                    "text" => {
-                        let ci = try_get_attr_raw(&e, "color")?.unwrap_or(-1);
-                        color = SymbolColor::from_index(ci, color_set);
-                        let ls = try_get_attr_raw(&e, "line_spacing")?.unwrap_or(1.0);
-                        line_spacing = NonNegativeF64::clamped_from(ls);
-                        paragraph_spacing = from_file_value(
-                            try_get_attr_raw(&e, "paragraph_spacing")?.unwrap_or(0),
-                        );
-                        character_spacing =
-                            try_get_attr_raw(&e, "character_spacing")?.unwrap_or(0.0);
-                        kerning = try_get_attr_raw(&e, "kerning")?.unwrap_or(false);
-                    }
-                    "framing" => {
-                        let fc = try_get_attr_raw(&e, "color")?.unwrap_or(-1);
-                        let framing_color = SymbolColor::from_index(fc, color_set);
-                        let mode = try_get_attr_raw(&e, "mode")?.unwrap_or(0);
-                        let mode = match mode {
-                            1 => Some(FramingMode::Line),
-                            2 => Some(FramingMode::Shadow),
-                            _ => None,
-                        };
-                        let line_half_width = NonNegativeF64::from_file_value(
-                            try_get_attr_raw(&e, "line_half_width")?.unwrap_or(0),
-                        );
-                        let shadow_offset = from_file_coords(Coord {
-                            x: try_get_attr_raw(&e, "shadow_x_offset")?.unwrap_or(0),
-                            y: try_get_attr_raw(&e, "shadow_y_offset")?.unwrap_or(0),
-                        });
-                        framing = mode.map(|mode| Framing {
-                            mode,
-                            color: framing_color,
-                            line_half_width,
-                            shadow_offset,
-                            ..Framing::default()
-                        });
-                    }
-                    "line_below" => {
-                        let lc = try_get_attr_raw(&e, "color")?.unwrap_or(-1);
-                        let lb_color = SymbolColor::from_index(lc, color_set);
-                        let w = try_get_attr_raw(&e, "width")?.unwrap_or(0);
-                        let d = try_get_attr_raw(&e, "distance")?.unwrap_or(0);
-                        line_below = Some(LineBelow {
-                            color: lb_color,
-                            width: NonNegativeF64::from_file_value(w),
-                            distance: NonNegativeF64::from_file_value(d),
-                        });
-                    }
-                    "icon" => common.custom_icon = try_get_attr_raw(&e, "src")?,
-                    "tabs" => {}
-                    "tab" => {}
-                    _ => {}
-                },
-                Event::Text(text) => {
-                    if let Ok(v) = text.as_ref().parse() {
-                        custom_tabs.push(NonNegativeF64::from_file_value(v));
-                    }
-                }
-                Event::End(e) if e.local_name().as_ref() == "symbol" => {
-                    break;
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::TextSymbol));
-                }
-                _ => {}
-            }
-        }
-
-        Ok(Self {
+        let mut symbol = Self {
             common,
-            font_family,
-            icon_text,
-            color,
-            custom_tabs,
-            line_below,
-            line_spacing,
-            character_spacing,
-            font_size,
-            paragraph_spacing,
-            framing,
-            is_rotatable,
-            weight,
-            italic,
-            underline,
-            kerning,
             ..Self::new(Code::default(), "")
-        })
+        };
+        reader.children("symbol", |reader, name, element| {
+            let flag = |name| Ok::<_, Error>(attr(element, name)?.unwrap_or(false));
+            match name {
+                "description" => symbol.common.description = reader.text()?,
+                "text_symbol" => {
+                    symbol.icon_text = attr(element, "icon_text")?.unwrap_or_default();
+                    symbol.is_rotatable = flag("rotatable")?;
+                }
+                "font" => {
+                    if let Some(family) = attr(element, "family")? {
+                        symbol.font_family = family;
+                    }
+                    symbol.font_size = length(element, "size", 4000)?;
+                    if flag("bold")? {
+                        symbol.weight = Self::BOLD;
+                    }
+                    symbol.italic = flag("italic")?;
+                    symbol.underline = flag("underline")?;
+                }
+                "text" => {
+                    symbol.color = color(element, "color", colors)?;
+                    symbol.line_spacing =
+                        NonNegativeF64::clamped_from(attr(element, "line_spacing")?.unwrap_or(1.));
+                    symbol.paragraph_spacing =
+                        from_file_value(attr(element, "paragraph_spacing")?.unwrap_or(0));
+                    symbol.character_spacing = attr(element, "character_spacing")?.unwrap_or(0.);
+                    symbol.kerning = flag("kerning")?;
+                }
+                "framing" => {
+                    let mode = match attr(element, "mode")?.unwrap_or(0) {
+                        1 => Some(FramingMode::Line),
+                        2 => Some(FramingMode::Shadow),
+                        _ => None,
+                    };
+                    let framing = Framing {
+                        color: color(element, "color", colors)?,
+                        line_half_width: length(element, "line_half_width", 0)?,
+                        shadow_offset: coord(element, "shadow_x_offset", "shadow_y_offset")?,
+                        ..Framing::default()
+                    };
+                    symbol.framing = mode.map(|mode| Framing { mode, ..framing });
+                }
+                "line_below" => {
+                    symbol.line_below = Some(LineBelow {
+                        color: color(element, "color", colors)?,
+                        width: length(element, "width", 0)?,
+                        distance: length(element, "distance", 0)?,
+                    });
+                }
+                "tab" => {
+                    if let Ok(position) = reader.text()?.trim().parse() {
+                        let position = NonNegativeF64::from_file_value(position);
+                        symbol.custom_tabs.push(position);
+                    }
+                }
+                "icon" => symbol.common.custom_icon = attr(element, "src")?,
+                _ => (),
+            }
+            Ok(())
+        })?;
+        Ok(symbol)
     }
 
     /// Write the type-specific body, between the halves of the shared

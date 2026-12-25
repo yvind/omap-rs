@@ -1,51 +1,34 @@
 //! The `<parts>` section: the map parts and the objects in them.
 
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
-use quick_xml::{Reader, Writer};
 
 use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
 use crate::symbols::SymbolSet;
-use crate::xml::attrs::try_get_attr;
+use crate::xml::Result;
 use crate::xml::objects::geometry_is_empty;
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr_or};
 
 impl MapPart {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         symbols: &SymbolSet,
     ) -> Result<Self> {
-        let name = try_get_attr(element, "name")
-            .ok()
-            .flatten()
-            .unwrap_or(String::new());
-
         let mut objects = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "object") {
-                        MapObject::parse(reader, &bytes_start, symbols, &mut objects)?;
-                        // Only the last can be empty, as it is the only one then.
-                        objects.pop_if(|object| geometry_is_empty(object));
-                    }
-                }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "part") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::MapPart));
-                }
-                _ => (),
+        reader.children("part", |reader, name, element| {
+            if name == "object" {
+                MapObject::parse(reader, element, symbols, &mut objects)?;
+                // Only the last can be empty, as it is the only one then.
+                objects.pop_if(|object| geometry_is_empty(object));
             }
-        }
-
-        Ok(Self { name, objects })
+            Ok(())
+        })?;
+        Ok(Self {
+            name: attr_or(element, "name", String::new()),
+            objects,
+        })
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -102,27 +85,16 @@ impl MapParts {
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         symbols: &SymbolSet,
     ) -> Result<Self> {
         let mut parts = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "part") {
-                        parts.push(MapPart::parse(reader, &bytes_start, symbols)?);
-                    }
-                }
-                Event::End(bytes_end) if bytes_end.local_name().as_ref() == "parts" => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Parts));
-                }
-                _ => (),
+        reader.children("parts", |reader, name, element| {
+            if name == "part" {
+                parts.push(MapPart::parse(reader, element, symbols)?);
             }
-        }
-
+            Ok(())
+        })?;
         Ok(Self(parts))
     }
 }
@@ -131,12 +103,13 @@ impl MapParts {
 mod tests {
 
     use geo_types::{LineString, coord};
-    use quick_xml::{Reader, Writer, events::Event};
+    use quick_xml::Writer;
 
     use super::MapPart;
     use crate::{
         objects::{LineObject, MapObject},
         symbols::SymbolSet,
+        xml::reader::XmlReader,
     };
 
     /// What a test returns: any error fails it.
@@ -148,12 +121,9 @@ mod tests {
 
     #[test]
     fn parsed_objects_without_geometry_are_ignored() -> TestResult {
-        let mut reader = Reader::from_str(
-            r#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#,
-        );
-        let Event::Start(start) = reader.read_event()? else {
-            panic!("expected part start");
-        };
+        let (mut reader, start) = XmlReader::open(
+            br#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#.as_slice(),
+        )?;
 
         let part = MapPart::parse(&mut reader, &start, &empty_symbol_set())?;
 

@@ -1,16 +1,13 @@
 //! The `<georeferencing>` section.
 
-use std::str::FromStr as _;
-
 use geo_types::Coord;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
 use crate::geo_referencing::{CrsType, GeoRef};
-use crate::xml::attrs::try_get_attr_raw;
-use crate::xml::read_text;
+use crate::xml::reader::{XmlReader, attr, attr_or};
 use crate::xml::units::rounded;
-use crate::xml::{Error, Result, Section};
+use crate::xml::{Error, Result};
 
 impl GeoRef {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -81,59 +78,40 @@ impl GeoRef {
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        event: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
     ) -> Result<Self> {
-        let scale = try_get_attr_raw(event, "scale")?.ok_or(Error::MissingMapScale)?;
-        let auxiliary_scale_factor = try_get_attr_raw(event, "auxiliary_scale_factor")
-            .ok()
-            .flatten()
-            .unwrap_or(1.);
-        let grid_scale_factor = try_get_attr_raw(event, "grid_scale_factor")
-            .ok()
-            .flatten()
-            .unwrap_or(1.)
-            / auxiliary_scale_factor;
-        let declination_deg = try_get_attr_raw(event, "declination")?.unwrap_or(0.);
-        let convergence_deg = declination_deg - try_get_attr_raw(event, "grivation")?.unwrap_or(0.);
+        let scale = attr(element, "scale")?.ok_or(Error::MissingMapScale)?;
+        let auxiliary_scale_factor = attr_or(element, "auxiliary_scale_factor", 1.);
+        let grid_scale_factor = attr_or(element, "grid_scale_factor", 1.) / auxiliary_scale_factor;
+        let declination_deg = attr(element, "declination")?.unwrap_or(0.);
+        let convergence_deg = declination_deg - attr(element, "grivation")?.unwrap_or(0.);
 
         let mut crs_type = CrsType::Local;
         let mut map_ref_point = Coord::zero();
         let mut projected_ref_point = Coord::zero();
         let mut geographic_ref_point_deg = Coord::zero();
-
-        let mut buf = Vec::new();
-        loop {
-            let event = reader.read_event_into(&mut buf)?;
-
-            match event {
-                Event::Start(bs) => match bs.local_name().as_ref() {
-                    "projected_crs" => {
-                        (crs_type, projected_ref_point) = parse_projected_crs(reader, &bs)?;
-                    }
-                    "geographic_crs" => geographic_ref_point_deg = parse_geographic_crs(reader)?,
-                    "ref_point" => {
-                        // for some reason in mm and not µm, but y is flipped
-                        map_ref_point = Coord {
-                            x: try_get_attr_raw(&bs, "x")?.unwrap_or(map_ref_point.x),
-                            y: try_get_attr_raw(&bs, "y")?
-                                .map(|y: f64| -y)
-                                .unwrap_or(map_ref_point.y),
-                        }
-                    }
-                    _ => (),
-                },
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "georeferencing") {
-                        break;
-                    }
+        reader.children("georeferencing", |reader, name, element| {
+            match name {
+                "projected_crs" => {
+                    (crs_type, projected_ref_point) = parse_projected_crs(reader, element)?;
                 }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Georeferencing));
+                // Older files also have a `<ref_point>` in it, in radians.
+                "geographic_crs" => reader.children("geographic_crs", |_, name, element| {
+                    if name == "ref_point_deg" {
+                        geographic_ref_point_deg = point(element, "lon", "lat")?;
+                    }
+                    Ok(())
+                })?,
+                "ref_point" => {
+                    // for some reason in mm and not µm, but y is flipped
+                    map_ref_point = point(element, "x", "y")?;
+                    map_ref_point.y = -map_ref_point.y;
                 }
                 _ => (),
             }
-        }
+            Ok(())
+        })?;
 
         Ok(Self {
             scale_denominator: scale,
@@ -149,110 +127,40 @@ impl GeoRef {
     }
 }
 
+/// A point in the units of the file.
+fn point(element: &BytesStart<'_>, x: &str, y: &str) -> Result<Coord> {
+    Ok(Coord {
+        x: attr(element, x)?.unwrap_or(0.),
+        y: attr(element, y)?.unwrap_or(0.),
+    })
+}
+
 fn parse_projected_crs<R: std::io::BufRead>(
-    reader: &mut Reader<R>,
-    bytes_start: &BytesStart<'_>,
+    reader: &mut XmlReader<R>,
+    element: &BytesStart<'_>,
 ) -> Result<(CrsType, Coord)> {
-    let mut buf = Vec::new();
-
-    let crs_type = if let Some(attr) = bytes_start.try_get_attribute("id")? {
-        match attr.value.as_ref() {
-            "Gauss-Krueger, datum: Potsdam" => {
-                let param_string = get_projected_crs_spec(reader, "parameter")?;
-                CrsType::GaussKrueger(param_string.parse()?)
-            }
-            "EPSG" => {
-                let param_string = get_projected_crs_spec(reader, "parameter")?;
-                CrsType::Epsg(u16::from_str(param_string.as_str())?)
-            }
-            "UTM" => {
-                let param_string = get_projected_crs_spec(reader, "parameter")?;
-                CrsType::Utm(param_string.parse()?)
-            }
-            "Local" => CrsType::Local,
-            _ => {
-                let spec_string = get_projected_crs_spec(reader, "spec")?;
-                CrsType::Proj4(spec_string)
-            }
+    let mut spec = None;
+    let mut parameter = None;
+    let mut ref_point = Coord::zero();
+    reader.children("projected_crs", |reader, name, element| {
+        match name {
+            "spec" => spec = Some(reader.text()?),
+            "parameter" => parameter = Some(reader.text()?),
+            "ref_point" => ref_point = point(element, "x", "y")?,
+            _ => (),
         }
-    } else {
-        let spec_string = get_projected_crs_spec(reader, "spec")?;
-        CrsType::Proj4(spec_string)
+        Ok(())
+    })?;
+
+    let parameter = parameter.ok_or(Error::MissingElement("parameter"));
+    let crs_type = match attr::<String>(element, "id")?.as_deref() {
+        Some("Gauss-Krueger, datum: Potsdam") => CrsType::GaussKrueger(parameter?.parse()?),
+        Some("EPSG") => CrsType::Epsg(parameter?.parse()?),
+        Some("UTM") => CrsType::Utm(parameter?.parse()?),
+        Some("Local") => CrsType::Local,
+        _ => CrsType::Proj4(spec.ok_or(Error::MissingElement("spec"))?),
     };
-
-    let mut proj_ref_point = Coord::zero();
-    loop {
-        let event = reader.read_event_into(&mut buf)?;
-
-        match event {
-            Event::Start(bs) => {
-                if matches!(bs.local_name().as_ref(), "ref_point") {
-                    proj_ref_point = Coord {
-                        x: try_get_attr_raw(&bs, "x")?.unwrap_or(proj_ref_point.x),
-                        y: try_get_attr_raw(&bs, "y")?.unwrap_or(proj_ref_point.y),
-                    }
-                }
-            }
-            Event::End(bytes_end) => {
-                if matches!(bytes_end.local_name().as_ref(), "projected_crs") {
-                    break;
-                }
-            }
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::Georeferencing));
-            }
-            _ => (),
-        }
-    }
-    Ok((crs_type, proj_ref_point))
-}
-
-fn parse_geographic_crs<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Coord> {
-    let mut buf = Vec::new();
-
-    let mut geo_ref_point = Coord::zero();
-    loop {
-        let event = reader.read_event_into(&mut buf)?;
-
-        match event {
-            Event::Start(bs) => {
-                if matches!(bs.local_name().as_ref(), "ref_point_deg") {
-                    geo_ref_point = Coord {
-                        x: try_get_attr_raw(&bs, "lon")?.unwrap_or(geo_ref_point.x),
-                        y: try_get_attr_raw(&bs, "lat")?.unwrap_or(geo_ref_point.y),
-                    }
-                }
-            }
-            Event::End(bytes_end) => {
-                if matches!(bytes_end.local_name().as_ref(), "geographic_crs") {
-                    break;
-                }
-            }
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::Georeferencing));
-            }
-            _ => (),
-        }
-    }
-    Ok(geo_ref_point)
-}
-
-fn get_projected_crs_spec<R: std::io::BufRead>(
-    reader: &mut Reader<R>,
-    event_name: &str,
-) -> Result<String> {
-    let mut buf = Vec::new();
-    loop {
-        match reader.read_event_into(&mut buf)? {
-            Event::Start(bytes_start) if bytes_start.local_name().as_ref() == event_name => {
-                return read_text(reader);
-            }
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::Georeferencing));
-            }
-            _ => (),
-        }
-    }
+    Ok((crs_type, ref_point))
 }
 
 impl CrsType {
@@ -313,27 +221,17 @@ mod tests {
     use std::num::NonZeroU32;
 
     use geo_types::Coord;
-    use quick_xml::Reader;
 
     use super::{CrsType, GeoRef};
-    use crate::{PositiveF64, geo_referencing::UtmCode};
+    use crate::{PositiveF64, geo_referencing::UtmCode, xml::reader::XmlReader};
 
     #[test]
     fn parse_utm() {
         let geo_tag = "<georeferencing scale=\"10000\" auxiliary_scale_factor=\"1.000352\" declination=\"3.29\" grivation=\"2.16\"><projected_crs id=\"UTM\"><spec language=\"PROJ.4\">+proj=utm +datum=WGS84 +zone=32</spec><parameter>32</parameter><ref_point x=\"563000\" y=\"7032000\"/></projected_crs><geographic_crs id=\"Geographic coordinates\"><spec language=\"PROJ.4\">+proj=latlong +datum=WGS84</spec><ref_point_deg lat=\"63.41097085\" lon=\"10.26159582\"/></geographic_crs></georeferencing>";
 
-        let mut reader = Reader::from_str(geo_tag);
-        reader.config_mut().expand_empty_elements = true;
-
-        let actual = match reader
-            .read_event()
-            .expect("read the georeferencing start tag")
-        {
-            quick_xml::events::Event::Start(bytes_start) => {
-                GeoRef::parse(&mut reader, &bytes_start).expect("Test failed")
-            }
-            _ => unreachable!("Should not be reached"),
-        };
+        let (mut reader, start) =
+            XmlReader::open(geo_tag.as_bytes()).expect("read the georeferencing start tag");
+        let actual = GeoRef::parse(&mut reader, &start).expect("Test failed");
         let expected = GeoRef {
             scale_denominator: NonZeroU32::new(10_000).expect("the scale is nonzero"),
             grid_scale_factor: PositiveF64::try_from(1. / 1.000352)
@@ -367,5 +265,33 @@ mod tests {
         georef.write(&mut writer).expect("writes");
         let written = String::from_utf8(writer.into_inner()).expect("is UTF-8");
         assert!(!written.contains("grivation"), "{written}");
+    }
+
+    #[test]
+    fn a_projected_crs_does_not_take_what_comes_after_it() {
+        let read = |projected: &str| {
+            let xml = format!(
+                r#"<georeferencing scale="10000"><projected_crs id="PROJ.4">{projected}</projected_crs><geographic_crs><spec>+proj=latlong</spec></geographic_crs></georeferencing>"#
+            );
+            let (mut reader, start) = XmlReader::open(xml.as_bytes()).expect("opens");
+            GeoRef::parse(&mut reader, &start)
+        };
+        let point = r#"<ref_point x="1" y="2"/>"#;
+        assert!(matches!(
+            read(point),
+            Err(crate::xml::Error::MissingElement("spec"))
+        ));
+        let map = read(&format!("{point}<spec>+proj=utm</spec>")).expect("reads");
+        assert_eq!(map.crs_type, CrsType::Proj4("+proj=utm".to_owned()));
+        assert_eq!(map.projected_ref_point, Coord { x: 1., y: 2. });
+    }
+
+    #[test]
+    fn a_geographic_point_in_radians_is_not_the_point_on_the_map() {
+        let xml = r#"<georeferencing scale="10000"><ref_point x="12.5" y="7"/><geographic_crs><ref_point lat="1.1" lon="0.17"/><ref_point_deg lat="63" lon="10"/></geographic_crs></georeferencing>"#;
+        let (mut reader, start) = XmlReader::open(xml.as_bytes()).expect("opens");
+        let read = GeoRef::parse(&mut reader, &start).expect("reads");
+        assert_eq!(read.map_ref_point, Coord { x: 12.5, y: -7. });
+        assert_eq!(read.geographic_ref_point_deg, Coord { x: 10., y: 63. });
     }
 }

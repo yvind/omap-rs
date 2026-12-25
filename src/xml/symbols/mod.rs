@@ -8,18 +8,19 @@ mod text;
 
 use std::collections::BTreeMap;
 
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
+use crate::Code;
 use crate::colors::ColorSet;
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
     PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
     TextSymbol,
 };
-use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr, try_get_attr_raw};
 use crate::xml::colors::FileColors;
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::{Error, Result};
 
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
@@ -34,18 +35,14 @@ pub(in crate::xml) struct UnresolvedComponent {
 impl SymbolCommon {
     /// The properties a `<symbol>` opening tag has. The rest are elements in it.
     pub(in crate::xml) fn parse(element: &BytesStart<'_>) -> Self {
-        let mut common = Self::default();
-        for attr in element.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "name" => common.name = parse_attr(attr).unwrap_or_default(),
-                "code" => common.code = parse_attr_raw(attr.value).unwrap_or_default(),
-                "is_helper_symbol" => common.is_helper_symbol = attr.as_bool().unwrap_or(false),
-                "is_hidden" => common.is_hidden = attr.as_bool().unwrap_or(false),
-                "is_protected" => common.is_protected = attr.as_bool().unwrap_or(false),
-                _ => {}
-            }
+        Self {
+            name: attr_or(element, "name", String::new()),
+            code: attr_or(element, "code", Code::default()),
+            is_helper_symbol: attr_or(element, "is_helper_symbol", false),
+            is_hidden: attr_or(element, "is_hidden", false),
+            is_protected: attr_or(element, "is_protected", false),
+            ..Self::default()
         }
-        common
     }
 
     /// Write the `<symbol>` opening tag and the `<description>` that follows it.
@@ -100,18 +97,11 @@ impl SymbolCommon {
 
 impl Symbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         color_set: &FileColors,
-    ) -> Result<(usize, Self, Vec<UnresolvedComponent>)> {
-        let id = try_get_attr_raw(element, "id")
-            .ok()
-            .flatten()
-            .ok_or(Error::MissingSymbolId)?;
-        let symbol_type = try_get_attr_raw(element, "type")
-            .ok()
-            .flatten()
-            .unwrap_or(u8::MAX);
+    ) -> Result<(Self, Vec<UnresolvedComponent>)> {
+        let symbol_type = attr(element, "type")?.unwrap_or(u8::MAX);
         let common = SymbolCommon::parse(element);
 
         // Components can only be resolved once every symbol is parsed.
@@ -133,7 +123,7 @@ impl Symbol {
             }
         };
 
-        Ok((id, symbol, unresolved))
+        Ok((symbol, unresolved))
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -167,40 +157,24 @@ impl SymbolSet {
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         colors: &FileColors,
     ) -> Result<Self> {
-        let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
+        let name = attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
+
         // By id. The file can have the symbols in any order.
         let mut read = BTreeMap::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "symbol") {
-                        let (symbol_id, symbol, combined_components) =
-                            Symbol::parse(reader, &bytes_start, colors)?;
-                        if read
-                            .insert(symbol_id, (symbol, combined_components))
-                            .is_some()
-                        {
-                            return Err(Error::DuplicateSymbolId(symbol_id));
-                        }
-                    }
+        reader.children("symbols", |reader, name, element| {
+            if name == "symbol" {
+                let id = attr(element, "id")?.ok_or(Error::MissingSymbolId)?;
+                let symbol = Symbol::parse(reader, element, colors)?;
+                if read.insert(id, symbol).is_some() {
+                    return Err(Error::DuplicateSymbolId(id));
                 }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "symbols") {
-                        break;
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Symbols));
-                }
-                _ => (),
             }
-        }
+            Ok(())
+        })?;
         if let Some((position, _)) = read.keys().enumerate().find(|(i, id)| i != *id) {
             return Err(Error::UnknownSymbol(position));
         }
@@ -215,10 +189,7 @@ impl SymbolSet {
                 symbol => symbol,
             })
             .collect();
-        let mut symbol_set = Self {
-            symbols,
-            name: symbol_set_name,
-        };
+        let mut symbol_set = Self { symbols, name };
         symbol_set.resolve_components(components)?;
         if symbol_set.has_cycle() {
             return Err(crate::Error::CyclicSymbolDefinition.into());

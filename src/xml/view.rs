@@ -2,33 +2,23 @@
 
 use std::str::FromStr;
 
-use geo_types::Coord;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
-use quick_xml::{Reader, Writer};
 
 use crate::NonNegativeF64;
 use crate::templates::Templates;
 use crate::utils::UnitF64;
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
-use crate::xml::attrs::{parse_attr_raw, try_get_attr_raw};
-use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr_or, coord_or_zero};
+use crate::xml::units::to_file_coords;
+use crate::xml::{Error, Result};
 
 impl TemplateVisibility {
-    fn parse_map_attrs(bs: &BytesStart<'_>) -> Self {
-        let mut tv = Self::default();
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "opacity" => {
-                    tv.opacity = UnitF64::clamped_from(
-                        parse_attr_raw(attr.value).unwrap_or_else(|_| tv.opacity.get()),
-                    );
-                }
-                "visible" => tv.visible = attr.as_bool().unwrap_or(tv.visible),
-                _ => (),
-            }
+    fn parse_attrs(element: &BytesStart<'_>) -> Self {
+        Self {
+            opacity: UnitF64::clamped_from(attr_or(element, "opacity", 1.)),
+            visible: attr_or(element, "visible", false),
         }
-        tv
     }
 }
 
@@ -135,29 +125,20 @@ impl AsRef<str> for GridUnit {
 }
 
 impl Grid {
-    fn parse_attrs(bs: &BytesStart<'_>) -> Self {
-        let mut g = Self::default();
-        for attr in bs.attributes().filter_map(Result::ok) {
-            match attr.key.local_name().as_ref() {
-                "color" => g.color = parse_attr_raw(attr.value).unwrap_or(g.color),
-                "display" => g.display = parse_attr_raw(attr.value).unwrap_or(g.display),
-                "alignment" => g.alignment = parse_attr_raw(attr.value).unwrap_or(g.alignment),
-                "unit" => g.unit = parse_attr_raw(attr.value).unwrap_or(g.unit),
-                "additional_rotation" => {
-                    g.additional_rotation =
-                        parse_attr_raw(attr.value).unwrap_or(g.additional_rotation);
-                }
-                "h_spacing" => g.h_spacing = parse_attr_raw(attr.value).unwrap_or(g.h_spacing),
-                "v_spacing" => g.v_spacing = parse_attr_raw(attr.value).unwrap_or(g.v_spacing),
-                "h_offset" => g.h_offset = parse_attr_raw(attr.value).unwrap_or(g.h_offset),
-                "v_offset" => g.v_offset = parse_attr_raw(attr.value).unwrap_or(g.v_offset),
-                "snapping_enabled" => {
-                    g.snapping_enabled = attr.as_bool().unwrap_or(g.snapping_enabled);
-                }
-                _ => (),
-            }
+    fn parse_attrs(element: &BytesStart<'_>) -> Self {
+        let default = Self::default();
+        Self {
+            color: attr_or(element, "color", default.color),
+            display: attr_or(element, "display", default.display),
+            alignment: attr_or(element, "alignment", default.alignment),
+            additional_rotation: attr_or(element, "additional_rotation", 0.),
+            unit: attr_or(element, "unit", default.unit),
+            h_spacing: attr_or(element, "h_spacing", default.h_spacing),
+            v_spacing: attr_or(element, "v_spacing", default.v_spacing),
+            h_offset: attr_or(element, "h_offset", 0.),
+            v_offset: attr_or(element, "v_offset", 0.),
+            snapping_enabled: attr_or(element, "snapping_enabled", false),
         }
-        g
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -184,112 +165,44 @@ impl Grid {
 }
 
 impl View {
+    /// Reads the view, and the visibility of each of the `templates`.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        bs: &BytesStart<'_>,
+        reader: &mut XmlReader<R>,
+        element: &BytesStart<'_>,
         templates: &mut Templates,
     ) -> Result<Self> {
-        let mut view = Self::default();
-        let mut buf = Vec::new();
-
-        view.area_hatching_enabled = try_get_attr_raw(bs, "area_hatching_enabled")
-            .ok()
-            .flatten()
-            .unwrap_or(false);
-        view.baseline_view_enabled = try_get_attr_raw(bs, "baseline_view_enabled")
-            .ok()
-            .flatten()
-            .unwrap_or(false);
-
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bs) => match bs.local_name().as_ref() {
-                    "grid" => view.grid = Grid::parse_attrs(&bs),
-                    "map_view" => view.parse_map_view(reader, &bs, templates)?,
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "view" => break,
-                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
-                _ => {}
-            }
-        }
-
-        Ok(view)
-    }
-
-    fn parse_map_view<R: std::io::BufRead>(
-        &mut self,
-        reader: &mut Reader<R>,
-        bs: &BytesStart<'_>,
-        templates: &mut Templates,
-    ) -> Result<()> {
-        let flag = |name| try_get_attr_raw(bs, name).ok().flatten().unwrap_or(false);
-        self.grid_visible = flag("grid");
-        self.overprinting_simulation_enabled = flag("overprinting_simulation_enabled");
-        self.zoom = NonNegativeF64::clamped_from(
-            try_get_attr_raw(bs, "zoom").ok().flatten().unwrap_or(1.0),
-        );
-        self.rotation = try_get_attr_raw(bs, "rotation")
-            .ok()
-            .flatten()
-            .unwrap_or(0.0);
-        // y down in the file, like the objects' coordinates.
-        self.view_centre = from_file_coords(Coord {
-            x: try_get_attr_raw(bs, "position_x")
-                .ok()
-                .flatten()
-                .unwrap_or(0),
-            y: try_get_attr_raw(bs, "position_y")
-                .ok()
-                .flatten()
-                .unwrap_or(0),
-        });
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bs) => match bs.local_name().as_ref() {
-                    "map" => {
-                        self.map_visibility = TemplateVisibility::parse_map_attrs(&bs);
-                    }
-                    "templates" => {
-                        self.all_templates_hidden = try_get_attr_raw(&bs, "hidden")
-                            .ok()
-                            .flatten()
-                            .unwrap_or(false);
-                        Self::parse_template_visibilities(reader, templates)?;
-                    }
-                    _ => {}
-                },
-                Event::End(be) if be.local_name().as_ref() == "map_view" => break,
-                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
-                _ => {}
-            }
-        }
-
-        Ok(())
-    }
-
-    fn parse_template_visibilities<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        templates: &mut Templates,
-    ) -> Result<()> {
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bs) if bs.local_name().as_ref() == "ref" => {
-                    if let Ok(Some(index)) = try_get_attr_raw::<usize>(&bs, "template")
-                        && let Some(entry) = templates.iter_mut().nth(index)
+        let mut view = Self {
+            area_hatching_enabled: attr_or(element, "area_hatching_enabled", false),
+            baseline_view_enabled: attr_or(element, "baseline_view_enabled", false),
+            ..Self::default()
+        };
+        reader.children("view", |_, name, element| {
+            match name {
+                "grid" => view.grid = Grid::parse_attrs(element),
+                "map_view" => {
+                    view.grid_visible = attr_or(element, "grid", false);
+                    view.overprinting_simulation_enabled =
+                        attr_or(element, "overprinting_simulation_enabled", false);
+                    view.zoom = NonNegativeF64::clamped_from(attr_or(element, "zoom", 1.));
+                    view.rotation = attr_or(element, "rotation", 0.);
+                    view.view_centre = coord_or_zero(element, "position_x", "position_y");
+                }
+                "map" => view.map_visibility = TemplateVisibility::parse_attrs(element),
+                "templates" => view.all_templates_hidden = attr_or(element, "hidden", false),
+                "ref" => {
+                    if let Some(entry) =
+                        templates
+                            .iter_mut()
+                            .nth(attr_or(element, "template", usize::MAX))
                     {
-                        entry.visibility = TemplateVisibility::parse_map_attrs(&bs);
+                        entry.visibility = TemplateVisibility::parse_attrs(element);
                     }
                 }
-                Event::End(be) if be.local_name().as_ref() == "templates" => break,
-                Event::Eof => return Err(Error::UnexpectedEof(Section::View)),
-                _ => {}
+                _ => (),
             }
-        }
-        Ok(())
+            Ok(())
+        })?;
+        Ok(view)
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(

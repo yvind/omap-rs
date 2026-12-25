@@ -1,15 +1,15 @@
 //! Point objects.
 
-use crate::xml::ObjectKind;
-use geo_types::{Coord, Point};
+use geo_types::Point;
+use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
 
-use super::{parse_tags, write_tags};
+use super::{parse_file_coords, parse_tags, write_tags};
 use crate::objects::{PointObject, Tags};
 use crate::symbols::{PointSymbolId, SymbolSet};
+use crate::xml::reader::XmlReader;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, Error, Result, Section};
+use crate::xml::{Error, Result};
 
 impl PointObject {
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -57,56 +57,28 @@ impl PointObject {
         Ok(())
     }
 
-    /// Parse a point object. The reader should be positioned right after
-    /// the `<coords>` start event. Reads through `</object>`.
+    /// Parse a point object through its closing `object` element.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         symbol: Option<PointSymbolId>,
         rotation: f64,
     ) -> Result<Self> {
         let mut tags = Tags::default();
-        let mut point = None;
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "object") {
-                        break;
-                    }
-                }
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "tags") {
-                        parse_tags(reader, &mut tags)?;
-                    }
-                }
-                Event::Text(bytes_text) => {
-                    let raw_xml = bytes_text.as_ref();
-
-                    for vertex in raw_xml.split_terminator(';') {
-                        let mut split = vertex.split_whitespace();
-
-                        let x: i32 = split
-                            .next()
-                            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::X))?
-                            .parse()?;
-                        let y: i32 = split
-                            .next()
-                            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::Y))?
-                            .parse()?;
-                        point = Some(Point::from(from_file_coords(Coord { x, y })));
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::PointObject));
-                }
+        let mut coords = Vec::new();
+        reader.children("object", |reader, name, _| {
+            match name {
+                "tags" => parse_tags(reader, &mut tags)?,
+                "coords" => parse_file_coords(&reader.text()?, &mut coords)?,
                 _ => (),
             }
-        }
+            Ok(())
+        })?;
+        let &(position, _) = coords.last().ok_or(Error::MissingElement("coords"))?;
         Ok(Self {
             tags,
             rotation,
             symbol,
-            geometry: point.ok_or(Error::MissingObjectGeometry(ObjectKind::Point))?,
+            geometry: Point(from_file_coords(position)),
         })
     }
 }
