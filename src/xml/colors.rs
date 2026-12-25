@@ -32,10 +32,8 @@ impl ColorSet {
     /// the file. The two are the same unless the file's priorities are unusual.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
-        element: &BytesStart<'_>,
     ) -> Result<(Self, FileColors)> {
-        let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
-        let mut colors_and_components = Vec::with_capacity(num_colors);
+        let mut colors_and_components = Vec::new();
 
         let mut buf = Vec::new();
         loop {
@@ -544,10 +542,8 @@ mod tests {
         let xml = format!(r#"<colors count="2">{colors}</colors>"#);
         let mut reader = Reader::from_str(&xml);
         reader.config_mut().expand_empty_elements = true;
-        let Event::Start(start) = reader.read_event()? else {
-            panic!("expected colors start");
-        };
-        Ok(ColorSet::parse(&mut reader, &start)?.0)
+        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        Ok(ColorSet::parse(&mut reader)?.0)
     }
 
     fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
@@ -606,10 +602,8 @@ mod tests {
         );
         let mut reader = Reader::from_str(&xml);
         reader.config_mut().expand_empty_elements = true;
-        let Event::Start(start) = reader.read_event()? else {
-            panic!("expected colors start");
-        };
-        let (set, file_colors) = ColorSet::parse(&mut reader, &start)?;
+        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let (set, file_colors) = ColorSet::parse(&mut reader)?;
         let names: Vec<_> = set.values().map(Color::name).collect();
         assert_eq!(names, ["A", "B", "Mixed"], "ordered by priority");
         let id = |name| {
@@ -795,10 +789,8 @@ mod tests {
         let xml = String::from_utf8(writer.into_inner())?;
         let mut reader = Reader::from_str(&xml);
         reader.config_mut().expand_empty_elements = true;
-        let Event::Start(start) = reader.read_event()? else {
-            panic!("expected colors start");
-        };
-        let (parsed, _) = ColorSet::parse(&mut reader, &start)?;
+        assert!(matches!(reader.read_event()?, Event::Start(_)));
+        let (parsed, _) = ColorSet::parse(&mut reader)?;
 
         assert_eq!(parsed.len(), colors.len());
         for (written, read) in colors.values().zip(parsed.values()) {

@@ -85,13 +85,6 @@ impl AreaObject {
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(start) => match start.local_name().as_ref() {
-                    "coords" => {
-                        let count = try_get_attr_raw(&start, "count")
-                            .ok()
-                            .flatten()
-                            .unwrap_or(0);
-                        file_coords.reserve(count);
-                    }
                     "tags" => parse_tags(reader, &mut tags)?,
                     "pattern" => {
                         pattern_rotation.rotation = try_get_attr_raw(&start, "rotation")

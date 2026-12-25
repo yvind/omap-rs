@@ -415,6 +415,18 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
     assert!(read(&without).is_ok(), "notes can be left out");
 }
 
+/// A count is a hint, so a wrong one neither fails nor takes any memory.
+#[test]
+fn counts_in_the_file_are_not_trusted() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    for (counted, count) in [("colors", 4), ("symbols", 7), ("coords", 7)] {
+        let count = format!("<{counted} count=\"{count}\"");
+        let huge = format!("<{counted} count=\"{}\"", usize::MAX);
+        assert!(file.contains(&count), "{count}");
+        assert!(omap::xml::read(file.replace(&count, &huge).as_bytes()).is_ok());
+    }
+}
+
 /// Real maps, which cannot be checked in.
 #[test]
 fn local_maps() {

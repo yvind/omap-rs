@@ -203,15 +203,12 @@ pub enum Error {
     /// A point-symbol element is missing a required point symbol.
     #[error("point-symbol element is missing a point symbol part")]
     MissingPointSymbolElementPart,
-    /// A symbol id is outside the declared symbol count.
-    #[error("symbol id {0} is outside the declared symbol count")]
-    SymbolIdOutOfRange(usize),
     /// A symbol id appears more than once.
     #[error("duplicate symbol id {0}")]
     DuplicateSymbolId(usize),
-    /// The declared symbol count does not match the parsed symbols.
-    #[error("symbol count does not match parsed symbols")]
-    SymbolCountMismatch,
+    /// A symbol is missing: one after it is there.
+    #[error("no <symbol> has the id {0}")]
+    UnknownSymbol(usize),
     /// A fill pattern has an unknown type value.
     #[error("unknown fill pattern type {0}")]
     UnknownFillPatternType(u8),
@@ -227,9 +224,6 @@ pub enum Error {
     /// A color definition is missing its id.
     #[error("missing color id")]
     MissingColorId,
-    /// An invalid color definition.
-    #[error("Color definition error")]
-    ColorError,
     /// A combined symbol references a symbol outside the symbol set.
     #[error("symbol set index {0} out of range")]
     SymbolSetIndexOutOfRange(usize),

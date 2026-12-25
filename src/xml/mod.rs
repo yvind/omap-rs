@@ -95,7 +95,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                 "map" => OmapVersion::parse(&bytes_start)?,
                 "notes" => notes = read_text(&mut reader)?,
                 "georeferencing" => georef = Some(GeoRef::parse(&mut reader, &bytes_start)?),
-                "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
+                "colors" => colors = Some(ColorSet::parse(&mut reader)?),
                 "symbols" => {
                     if let Some(colors) = &colors {
                         symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);

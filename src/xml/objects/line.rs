@@ -9,7 +9,6 @@ use super::{
 };
 use crate::objects::{BezierPath, LineObject, Tags};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
-use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::{Error, Result, Section};
 
 impl LineObject {
@@ -65,17 +64,11 @@ impl LineObject {
 
         loop {
             match reader.read_event_into(&mut buf)? {
-                Event::Start(start) => match start.local_name().as_ref() {
-                    "coords" => {
-                        let count = try_get_attr_raw(&start, "count")
-                            .ok()
-                            .flatten()
-                            .unwrap_or(0);
-                        file_coords.reserve(count);
+                Event::Start(start) => {
+                    if start.local_name().as_ref() == "tags" {
+                        parse_tags(reader, &mut tags)?;
                     }
-                    "tags" => parse_tags(reader, &mut tags)?,
-                    _ => (),
-                },
+                }
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
                 Event::Text(text) => parse_file_coords(text.as_ref(), &mut file_coords)?,
                 Event::Eof => return Err(Error::UnexpectedEof(Section::LineObject)),

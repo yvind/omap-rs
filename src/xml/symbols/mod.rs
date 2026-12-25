@@ -6,6 +6,8 @@ mod line;
 mod point;
 mod text;
 
+use std::collections::BTreeMap;
+
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
@@ -170,13 +172,8 @@ impl SymbolSet {
         colors: &FileColors,
     ) -> Result<Self> {
         let symbol_set_name = try_get_attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
-        let count = try_get_attr_raw(element, "count")
-            .ok()
-            .flatten()
-            .unwrap_or(1);
-
-        let mut symbols = vec![None; count];
-        let mut components = vec![Vec::new(); count];
+        // By id. The file can have the symbols in any order.
+        let mut read = BTreeMap::new();
 
         let mut buf = Vec::new();
         loop {
@@ -185,14 +182,12 @@ impl SymbolSet {
                     if matches!(bytes_start.local_name().as_ref(), "symbol") {
                         let (symbol_id, symbol, combined_components) =
                             Symbol::parse(reader, &bytes_start, colors)?;
-                        if symbol_id >= symbols.len() {
-                            return Err(Error::SymbolIdOutOfRange(symbol_id));
-                        }
-                        if symbols[symbol_id].is_some() {
+                        if read
+                            .insert(symbol_id, (symbol, combined_components))
+                            .is_some()
+                        {
                             return Err(Error::DuplicateSymbolId(symbol_id));
                         }
-                        components[symbol_id] = combined_components;
-                        symbols[symbol_id] = Some(symbol);
                     }
                 }
                 Event::End(bytes_end) => {
@@ -206,10 +201,10 @@ impl SymbolSet {
                 _ => (),
             }
         }
-        let symbols: Vec<Symbol> = symbols
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .ok_or(Error::SymbolCountMismatch)?;
+        if let Some((position, _)) = read.keys().enumerate().find(|(i, id)| i != *id) {
+            return Err(Error::UnknownSymbol(position));
+        }
+        let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
 
         let lines = combined_lines(&symbols, &components);
         let symbols = symbols
