@@ -1,27 +1,36 @@
 //! Each set serializes as its slot-keyed values plus the order those slots
 //! appear in, so a handle carries its own generation and round-trips verbatim.
-//! The checks that matter are that a map survives a serde round trip well
-//! enough to still write the same `.omap` bytes, and that a handle taken
-//! beforehand still resolves against the restored map.
+//! The checks that matter are that every reference in a map survives a serde
+//! round trip, and that a handle taken beforehand still resolves against the
+//! restored map.
 
-#![cfg(feature = "xml")]
 #![cfg(feature = "serde")]
 
+mod common;
+
+use common::{TestResult, sample_map};
 use omap::Omap;
 
-/// What a test returns: any error fails it.
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
-const ISSPROM_4000: &[u8] = include_bytes!("../src/default_maps/issprom_4000.omap");
-const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
-
-fn corpus() -> [(&'static str, &'static [u8]); 3] {
-    [
-        ("isom_15000", ISOM_15000),
-        ("issprom_4000", ISSPROM_4000),
-        ("from_path", FROM_PATH),
-    ]
+/// The sample map, and the bundled files when their format is compiled in.
+fn corpus() -> TestResult<Vec<(&'static str, Omap)>> {
+    Ok(vec![
+        ("sample", sample_map()?),
+        #[cfg(feature = "xml")]
+        (
+            "isom_15000",
+            omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?,
+        ),
+        #[cfg(feature = "xml")]
+        (
+            "issprom_4000",
+            omap::xml::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?,
+        ),
+        #[cfg(feature = "xml")]
+        (
+            "from_path",
+            omap::xml::read(include_bytes!("../example_data/from_path.omap").as_slice())?,
+        ),
+    ])
 }
 
 /// The whole index-based reference graph, expressed the way the file format
@@ -121,11 +130,7 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
 
 #[test]
 fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
-    for (name, bytes) in corpus() {
-        let map = omap::xml::read(bytes)?;
-        // Sorting happens on write, so do it first to compare like with like.
-        let mut sink = Vec::new();
-        omap::xml::write(&map, &mut sink)?;
+    for (name, map) in corpus()? {
         let before = reference_graph(&map);
 
         let json = serde_json::to_string(&map).expect("serialize");
@@ -149,26 +154,27 @@ fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
 /// same index.
 #[test]
 fn handles_resolve_to_the_same_symbols_after_a_round_trip() -> TestResult {
-    let map = omap::xml::read(ISOM_15000)?;
-    let json = serde_json::to_string(&map).expect("serialize");
-    let restored: Omap = serde_json::from_str(&json).expect("deserialize");
+    for (name, map) in corpus()? {
+        let json = serde_json::to_string(&map).expect("serialize");
+        let restored: Omap = serde_json::from_str(&json).expect("deserialize");
 
-    for (index, symbol) in map.symbol_set.iter().enumerate() {
-        let id = symbol.id();
-        assert_eq!(map.symbol_set.index_of(id), Some(index));
+        for (index, symbol) in map.symbol_set.iter().enumerate() {
+            let id = symbol.id();
+            assert_eq!(map.symbol_set.index_of(id), Some(index));
 
-        // The original handle, used verbatim against the restored map.
-        let restored_symbol = restored
-            .symbol_set
-            .get(id)
-            .expect("the old handle resolves");
-        assert_eq!(restored_symbol.name(), symbol.name());
-        assert_eq!(restored_symbol.common().code, symbol.common().code);
-        assert_eq!(
-            restored.symbol_set.index_of(id),
-            Some(index),
-            "a handle must keep its position across a round trip"
-        );
+            // The original handle, used verbatim against the restored map.
+            let restored_symbol = restored
+                .symbol_set
+                .get(id)
+                .expect("the old handle resolves");
+            assert_eq!(restored_symbol.name(), symbol.name());
+            assert_eq!(restored_symbol.common().code, symbol.common().code);
+            assert_eq!(
+                restored.symbol_set.index_of(id),
+                Some(index),
+                "{name}: a handle must keep its position across a round trip"
+            );
+        }
     }
     Ok(())
 }
@@ -178,7 +184,7 @@ fn handles_resolve_to_the_same_symbols_after_a_round_trip() -> TestResult {
 /// stays removed.
 #[test]
 fn a_removal_survives_a_round_trip_without_pruning() -> TestResult {
-    let mut map = omap::xml::read(ISOM_15000)?;
+    let mut map = sample_map()?;
     let doomed = map.symbol_set.ids().nth(3).expect("a fourth symbol");
     let survivor = map.symbol_set.ids().nth(4).expect("a fifth symbol");
 

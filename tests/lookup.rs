@@ -1,32 +1,20 @@
 //! Every lookup hands back a `SymbolRef`: the symbol for reading, the handle
 //! for storing, and narrowing through `TryFrom` or the `as_*` helpers.
 
-#![cfg(feature = "xml")]
+mod common;
 
+use common::{TestResult, erosion_gully, sample_map};
 use omap::{
-    Code, Omap,
+    Code,
     colors::{ColorId, ColorKind, ColorRef, MixedColorId, SpotColorId},
     symbols::{
         LinePathSymbolId, LineSymbolId, PathSymbolId, PointSymbolId, Symbol, SymbolId, SymbolKind,
     },
 };
 
-/// What a test returns: any error fails it.
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-fn erosion_gully() -> Code {
-    Code::new(107, 0, 0)
-}
-
-fn isom() -> TestResult<Omap> {
-    Ok(omap::xml::read(
-        include_bytes!("../src/default_maps/isom_15000.omap").as_slice(),
-    )?)
-}
-
 #[test]
 fn a_lookup_reads_the_symbol_and_yields_the_handle() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let found = map
         .symbol_set
         .find_by_code(erosion_gully())
@@ -44,7 +32,7 @@ fn a_lookup_reads_the_symbol_and_yields_the_handle() -> TestResult {
 
 #[test]
 fn narrowing_composes_with_every_lookup_key() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
 
     let by_code = map
         .symbol_set
@@ -81,7 +69,7 @@ fn narrowing_composes_with_every_lookup_key() -> TestResult {
 
 #[test]
 fn narrowing_to_the_wrong_kind_is_none() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let found = map
         .symbol_set
         .find_by_code(erosion_gully())
@@ -100,7 +88,7 @@ fn narrowing_to_the_wrong_kind_is_none() -> TestResult {
 
 #[test]
 fn narrowing_uses_try_from() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let found = map
         .symbol_set
         .find_by_code(erosion_gully())
@@ -128,7 +116,7 @@ fn narrowing_uses_try_from() -> TestResult {
 
 #[test]
 fn narrowing_from_a_bare_handle_goes_through_get() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let id = map
         .symbol_set
         .find_by_code(erosion_gully())
@@ -150,7 +138,7 @@ fn narrowing_from_a_bare_handle_goes_through_get() -> TestResult {
 
 #[test]
 fn a_missing_symbol_is_none() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
 
     assert!(map.symbol_set.find_by_code(Code::new(9999, 0, 0)).is_none());
     assert!(map.symbol_set.find_by_name("no such symbol").is_none());
@@ -162,7 +150,7 @@ fn a_missing_symbol_is_none() -> TestResult {
 /// be mutated once it has been extracted.
 #[test]
 fn the_handle_outlives_the_borrow() -> TestResult {
-    let mut map = isom()?;
+    let mut map = sample_map()?;
     let id = map
         .symbol_set
         .find_by_code(erosion_gully())
@@ -180,7 +168,7 @@ fn the_handle_outlives_the_borrow() -> TestResult {
 
 #[test]
 fn a_color_lookup_yields_the_handle_and_the_color() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let name = map
         .color_set
         .values()
@@ -205,7 +193,7 @@ fn a_color_lookup_yields_the_handle_and_the_color() -> TestResult {
 
 #[test]
 fn color_narrowing_uses_try_from() -> TestResult {
-    let map = isom()?;
+    let map = sample_map()?;
     let spot = map
         .color_set
         .iter()
