@@ -5,7 +5,7 @@ use quick_xml::Writer;
 use crate::colors::ColorSet;
 use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, TextSymbol};
 use crate::xml::colors::FileColors;
-use crate::xml::reader::{XmlReader, attr, color, coord, length};
+use crate::xml::reader::{XmlReader, attr, color, coord, length, parse_text};
 use crate::xml::tag::Tag;
 use crate::xml::units::{from_file_value, to_file_coords, to_file_value};
 use crate::xml::{Error, Result};
@@ -71,7 +71,7 @@ impl TextSymbol {
                     });
                 }
                 "tab" => {
-                    if let Ok(position) = reader.text()?.trim().parse() {
+                    if let Ok(position) = parse_text(&reader.text()?, "tab") {
                         let position = NonNegativeF64::from_file_value(position);
                         symbol.custom_tabs.push(position);
                     }

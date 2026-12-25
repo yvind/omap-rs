@@ -10,10 +10,10 @@ use crate::colors::{
     MixedColorValues, Rgb, Source, SpotColor, SpotColorValues, SymbolColor,
 };
 use crate::utils::UnitF64;
-use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::Result;
+use crate::xml::reader::{XmlReader, attr, attr_or, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::rounded;
-use crate::xml::{Error, Result};
 
 /// The colors read from a file, in the order of the file. Symbols refer to a
 /// color by its place there, whatever its priority.
@@ -121,7 +121,7 @@ impl Color {
         };
         let name = attr_or(element, "name", String::new());
         let opacity = UnitF64::clamped_from(attr_or(element, "opacity", 1.));
-        let priority = attr(element, "priority")?.ok_or(Error::MissingColorId)?;
+        let priority = required(element, "priority")?;
 
         // Where each value comes from; `None` if converted from the other.
         // Without `<cmyk>` or `<rgb>`, CMYK is given and RGB converted.

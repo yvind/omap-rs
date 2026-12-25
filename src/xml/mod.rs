@@ -21,7 +21,7 @@ mod units;
 mod view;
 
 pub use defaults::Standard;
-pub use error::{CoordinateComponent, Error, Result};
+pub use error::{Error, Result};
 
 use std::io::{BufReader, Read, Write};
 

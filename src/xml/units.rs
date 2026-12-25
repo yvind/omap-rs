@@ -44,7 +44,7 @@ pub(in crate::xml) fn from_file_coords(file_coord: Coord<i32>) -> Coord {
 impl NonNegativeF64 {
     /// The files uses 1/1000 mm as the unit
     pub(in crate::xml) fn to_file_value(self) -> Result<u32> {
-        Ok(to_file_value(self.get())?.try_into()?)
+        Ok(to_file_value(self.get())?.unsigned_abs())
     }
 
     /// Create from file value (1/1000 mm integer) to mm

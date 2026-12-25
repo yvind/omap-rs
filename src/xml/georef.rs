@@ -5,7 +5,7 @@ use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
 use crate::geo_referencing::{CrsType, GeoRef};
-use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::reader::{XmlReader, attr, attr_or, parse_text, required};
 use crate::xml::tag::Tag;
 use crate::xml::units::rounded;
 use crate::xml::{Error, Result};
@@ -78,7 +78,7 @@ impl GeoRef {
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
     ) -> Result<Self> {
-        let scale = attr(element, "scale")?.ok_or(Error::MissingMapScale)?;
+        let scale = required(element, "scale")?;
         let auxiliary_scale_factor = attr_or(element, "auxiliary_scale_factor", 1.);
         let grid_scale_factor = attr_or(element, "grid_scale_factor", 1.) / auxiliary_scale_factor;
         let declination_deg = attr(element, "declination")?.unwrap_or(0.);
@@ -151,9 +151,11 @@ fn parse_projected_crs<R: std::io::BufRead>(
 
     let parameter = parameter.ok_or(Error::MissingElement("parameter"));
     let crs_type = match attr::<String>(element, "id")?.as_deref() {
-        Some("Gauss-Krueger, datum: Potsdam") => CrsType::GaussKrueger(parameter?.parse()?),
-        Some("EPSG") => CrsType::Epsg(parameter?.parse()?),
-        Some("UTM") => CrsType::Utm(parameter?.parse()?),
+        Some("Gauss-Krueger, datum: Potsdam") => {
+            CrsType::GaussKrueger(parse_text(&parameter?, "parameter")?)
+        }
+        Some("EPSG") => CrsType::Epsg(parse_text(&parameter?, "parameter")?),
+        Some("UTM") => CrsType::Utm(parse_text(&parameter?, "parameter")?),
         Some("Local") => CrsType::Local,
         _ => CrsType::Proj4(spec.ok_or(Error::MissingElement("spec"))?),
     };

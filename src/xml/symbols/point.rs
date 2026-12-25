@@ -64,7 +64,10 @@ impl Element {
                             symbol,
                             object: Box::new(AreaObject::parse(reader, None)?),
                         }],
-                        _ => return Err(Error::ElementSymbolObjectMismatch),
+                        _ => {
+                            let message = "an <object> in an <element> does not come after a <symbol> that can draw it";
+                            return Err(Error::Malformed(message.to_owned()));
+                        }
                     });
                 }
                 _ => (),

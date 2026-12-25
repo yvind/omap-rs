@@ -13,10 +13,10 @@ use quick_xml::Writer;
 use crate::objects::{
     BezierPath, BezierSegment, BezierString, MapObject, PatternRotation, Tags, VertexMarks,
 };
-use crate::xml::reader::{XmlReader, attr};
+use crate::xml::Result;
+use crate::xml::reader::{XmlReader, attr, parse_text};
 use crate::xml::tag::Tag;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, Error, Result};
 
 type FileCoord = (Coord<i32>, u8);
 
@@ -135,15 +135,9 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
 /// Adds `path` to the coordinates of an object, unless it is empty.
 fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()> {
     path.validate()?;
-    if path.is_empty() {
+    let Some(last) = path.geometry.segments().last() else {
         return Ok(());
-    }
-    let final_vertex = path
-        .geometry
-        .segments()
-        .last()
-        .map(BezierSegment::end)
-        .ok_or(Error::ObjectError)?;
+    };
 
     coords.reserve(path.geometry.num_points());
     for (index, segment) in path.geometry.segments().enumerate() {
@@ -169,7 +163,7 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
         0
     };
     coords.push((
-        to_file_coords(final_vertex)?,
+        to_file_coords(last.end())?,
         COORD_FLAG_HOLE_POINT | close_flag | final_dash_flag,
     ));
     Ok(())
@@ -178,15 +172,11 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
 fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     for vertex in text.split_terminator(';') {
         let mut parts = vertex.split_whitespace();
-        let x = parts
+        let x = parse_text(parts.next().unwrap_or_default(), "coords")?;
+        let y = parse_text(parts.next().unwrap_or_default(), "coords")?;
+        let flags = parts
             .next()
-            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::X))?
-            .parse()?;
-        let y = parts
-            .next()
-            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::Y))?
-            .parse()?;
-        let flags = parts.next().map(str::parse).transpose()?.unwrap_or(0);
+            .map_or(Ok(0), |flags| parse_text(flags, "coords"))?;
         coords.push((Coord { x, y }, flags));
     }
     Ok(())

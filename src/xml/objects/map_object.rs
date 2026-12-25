@@ -9,7 +9,7 @@ use crate::objects::{
 use crate::symbols::{
     AreaPathSymbolId, LinePathSymbolId, PointSymbolId, SymbolRef, SymbolSet, TextSymbolId,
 };
-use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::reader::{XmlReader, attr_or, bad_attribute, required};
 use crate::xml::{Error, Result};
 
 /// Narrow the handle an object names to the kind that object can render.
@@ -49,7 +49,7 @@ impl MapObject {
             .transpose()?;
         let rotation = attr_or(element, "rotation", 0.);
 
-        let object = match attr(element, "type")?.unwrap_or(u8::MAX) {
+        let object = match required::<u8>(element, "type")? {
             0 => PointObject::parse(reader, narrow::<PointSymbolId>(symbol)?, rotation)?.into(),
             // Mapper does not distinguish area from line objects; the symbol does.
             1 if symbol.is_some_and(|symbol| LinePathSymbolId::try_from(symbol).is_ok()) => {
@@ -67,7 +67,7 @@ impl MapObject {
                 rotation,
             )?
             .into(),
-            _ => return Err(Error::MissingObjectType),
+            unknown => return Err(bad_attribute(element, "type", unknown)),
         };
         objects.push(object);
         Ok(())

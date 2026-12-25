@@ -24,7 +24,9 @@ impl FromStr for HorizontalAlign {
             "0" => Ok(Self::Left),
             "1" => Ok(Self::HCenter),
             "2" => Ok(Self::Right),
-            _ => Err(Error::ObjectError),
+            _ => Err(Error::Malformed(format!(
+                "unknown horizontal alignment {s:?}"
+            ))),
         }
     }
 }
@@ -38,7 +40,9 @@ impl FromStr for VerticalAlign {
             "1" => Ok(Self::Top),
             "2" => Ok(Self::VCenter),
             "3" => Ok(Self::Bottom),
-            _ => Err(Error::ObjectError),
+            _ => Err(Error::Malformed(format!(
+                "unknown vertical alignment {s:?}"
+            ))),
         }
     }
 }

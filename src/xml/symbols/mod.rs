@@ -19,7 +19,7 @@ use crate::symbols::{
     TextSymbol,
 };
 use crate::xml::colors::FileColors;
-use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::{Error, Result};
 
@@ -82,12 +82,11 @@ impl Symbol {
         element: &BytesStart<'_>,
         color_set: &FileColors,
     ) -> Result<(Self, Vec<UnresolvedComponent>)> {
-        let symbol_type = attr(element, "type")?.unwrap_or(u8::MAX);
         let common = SymbolCommon::parse(element);
 
         // Components can only be resolved once every symbol is parsed.
         let mut unresolved = Vec::new();
-        let symbol = match symbol_type {
+        let symbol = match required::<u8>(element, "type")? {
             1 => Self::Point(Box::new(PointSymbol::parse(reader, color_set, common)?)),
             2 => Self::Line(Box::new(LineSymbol::parse(reader, color_set, common)?)),
             4 => Self::Area(Box::new(AreaSymbol::parse(reader, color_set, common)?)),
@@ -99,9 +98,7 @@ impl Symbol {
 
                 Self::CombinedArea(Box::new(symbol))
             }
-            _ => {
-                return Err(Error::UnknownSymbolType(symbol_type));
-            }
+            unknown => return Err(bad_attribute(element, "type", unknown)),
         };
 
         Ok((symbol, unresolved))
@@ -153,10 +150,10 @@ impl SymbolSet {
         let mut read = BTreeMap::new();
         reader.children("symbols", |reader, name, element| {
             if name == "symbol" {
-                let id = attr(element, "id")?.ok_or(Error::MissingSymbolId)?;
+                let id = required::<usize>(element, "id")?;
                 let symbol = Symbol::parse(reader, element, colors)?;
                 if read.insert(id, symbol).is_some() {
-                    return Err(Error::DuplicateSymbolId(id));
+                    return Err(Error::Malformed(format!("two symbols have the id {id}")));
                 }
             }
             Ok(())
@@ -217,21 +214,17 @@ impl SymbolSet {
             {
                 let component = self
                     .find_at(file_index)
-                    .ok_or(Error::SymbolSetIndexOutOfRange(file_index))?;
+                    .ok_or(Error::UnknownSymbol(file_index))?;
                 let kind = component.kind();
                 let path = component.as_path();
                 let line = component.as_line_path();
                 match self.symbols.get_at_mut(index) {
-                    Some(Symbol::CombinedArea(combined)) => set_public(
-                        combined,
-                        position,
-                        path.ok_or(Error::CombinedSymbolContainsPointOrText(kind))?,
-                    ),
-                    Some(Symbol::CombinedLine(combined)) => set_public(
-                        combined,
-                        position,
-                        line.ok_or(Error::CombinedLineSymbolContainsNonLine(kind))?,
-                    ),
+                    Some(Symbol::CombinedArea(combined)) => {
+                        set_public(combined, position, path.ok_or(Error::ComponentKind(kind))?);
+                    }
+                    Some(Symbol::CombinedLine(combined)) => {
+                        set_public(combined, position, line.ok_or(Error::ComponentKind(kind))?);
+                    }
                     // No other symbol has components.
                     _ => (),
                 }

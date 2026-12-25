@@ -38,7 +38,7 @@ impl FromStr for GridDisplay {
             "1" => Ok(Self::AllLines),
             "2" => Ok(Self::HorizontalLines),
             "3" => Ok(Self::VerticalLines),
-            _ => Err(Error::ViewError),
+            _ => Err(Error::Malformed(format!("unknown grid display {s:?}"))),
         }
     }
 }
@@ -73,7 +73,7 @@ impl FromStr for GridAlignment {
             "0" => Ok(Self::MagneticNorth),
             "1" => Ok(Self::GridNorth),
             "2" => Ok(Self::TrueNorth),
-            _ => Err(Error::ViewError),
+            _ => Err(Error::Malformed(format!("unknown grid alignment {s:?}"))),
         }
     }
 }
@@ -106,7 +106,7 @@ impl FromStr for GridUnit {
             "0" => Ok(Self::MetersOnGround),
             "1" => Ok(Self::MillimetresOnMap),
             "2" => Ok(Self::PixelsOnScreen),
-            _ => Err(Error::ViewError),
+            _ => Err(Error::Malformed(format!("unknown grid unit {s:?}"))),
         }
     }
 }

@@ -11,7 +11,7 @@ use crate::symbols::{
     AreaSymbol, ClippingOption, FillPattern, Irregularity, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::colors::FileColors;
-use crate::xml::reader::{XmlReader, attr, color, length};
+use crate::xml::reader::{XmlReader, attr, bad_attribute, color, length, required};
 use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
@@ -24,7 +24,7 @@ impl FromStr for ClippingOption {
             "1" => Ok(Self::NoClippingIfCompletelyInside),
             "2" => Ok(Self::NoClippingIfCenterInside),
             "3" => Ok(Self::NoClippingIfPartiallyInside),
-            _ => Err(Error::UnknownClippingOption),
+            _ => Err(Error::Malformed(format!("unknown clipping option {s:?}"))),
         }
     }
 }
@@ -43,7 +43,7 @@ impl FillPattern {
         let offset_along_line = length(element, "offset_along_line", 0)?;
         let point = PointSymbol::parse_in(reader, "pattern", colors)?;
 
-        match attr(element, "type")?.unwrap_or(0) {
+        match required::<u8>(element, "type")? {
             1 => Ok(Self::LinePattern {
                 angle,
                 line_spacing,
@@ -63,7 +63,7 @@ impl FillPattern {
                 irregularity: Irregularity::default(),
                 rotatable,
             }),
-            unknown => Err(Error::UnknownFillPatternType(unknown)),
+            unknown => Err(bad_attribute(element, "type", unknown)),
         }
     }
 

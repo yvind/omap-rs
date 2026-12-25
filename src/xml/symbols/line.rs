@@ -26,7 +26,7 @@ impl FromStr for CapStyle {
             "1" => Ok(Self::Round),
             "2" => Ok(Self::Square),
             "3" => Ok(Self::Pointed),
-            _ => Err(Error::UnknownCapStyle),
+            _ => Err(Error::Malformed(format!("unknown line cap style {s:?}"))),
         }
     }
 }
@@ -39,7 +39,7 @@ impl FromStr for JoinStyle {
             "0" => Ok(Self::Bevel),
             "1" => Ok(Self::Miter),
             "2" => Ok(Self::Round),
-            _ => Err(Error::UnknownJoinStyle),
+            _ => Err(Error::Malformed(format!("unknown line join style {s:?}"))),
         }
     }
 }
@@ -52,7 +52,9 @@ impl FromStr for MidSymbolPlacement {
             "0" => Ok(Self::CenterOfDash),
             "1" => Ok(Self::CenterOfDashGroup),
             "2" => Ok(Self::CenterOfGap),
-            _ => Err(Error::UnknownMidSymbolPlacement),
+            _ => Err(Error::Malformed(format!(
+                "unknown mid symbol placement {s:?}"
+            ))),
         }
     }
 }
