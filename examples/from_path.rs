@@ -35,7 +35,7 @@ use omap::{
 fn main() {}
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> omap::Result<()> {
     let mut map = Omap::open("./example_data/from_path.omap")?;
 
     #[cfg(feature = "geo_ref")]

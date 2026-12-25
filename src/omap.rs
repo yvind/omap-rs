@@ -221,9 +221,7 @@ impl Omap {
     ///
     /// Returns an error if no format claims the file's extension, the file
     /// cannot be opened, or it is not a valid file of its format.
-    pub fn open(
-        path: impl AsRef<std::path::Path>,
-    ) -> std::result::Result<Self, crate::format::Error> {
+    pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
         let file = std::fs::File::open(path)?;
@@ -241,10 +239,7 @@ impl Omap {
     ///
     /// Returns an error if no format claims the file's extension, or if
     /// writing or renaming fails. The temporary file is then removed.
-    pub fn save(
-        &self,
-        path: impl AsRef<std::path::Path>,
-    ) -> std::result::Result<(), crate::format::Error> {
+    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
 
@@ -279,7 +274,7 @@ impl Omap {
         &self,
         format: &dyn crate::format::Format,
         path: &std::path::Path,
-    ) -> std::result::Result<(), crate::format::Error> {
+    ) -> Result<(), crate::format::Error> {
         let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
         format.write(self, &mut writer)?;
         let file = writer.into_inner().map_err(|error| error.into_error())?;
@@ -292,7 +287,7 @@ impl Omap {
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 fn format_for(
     path: &std::path::Path,
-) -> std::result::Result<&'static dyn crate::format::Format, crate::format::Error> {
+) -> Result<&'static dyn crate::format::Format, crate::format::Error> {
     crate::format::for_path(path).ok_or_else(|| {
         crate::format::Error::UnsupportedExtension(
             path.extension()

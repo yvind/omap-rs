@@ -45,11 +45,11 @@ impl format::Format for Xml {
         &["omap", "xmap"]
     }
 
-    fn read(&self, reader: &mut dyn Read) -> std::result::Result<Omap, format::Error> {
+    fn read(&self, reader: &mut dyn Read) -> Result<Omap, format::Error> {
         Ok(read(reader)?)
     }
 
-    fn write(&self, map: &Omap, writer: &mut dyn Write) -> std::result::Result<(), format::Error> {
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<(), format::Error> {
         Ok(write(map, writer)?)
     }
 }

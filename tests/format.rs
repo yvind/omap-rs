@@ -106,6 +106,21 @@ fn a_failing_reader_or_writer_is_an_io_error() {
     );
 }
 
+/// So `?` takes both in a function that opens a map and changes it.
+#[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
+#[test]
+fn a_format_error_converts_to_the_crate_error() {
+    fn open() -> omap::Result<omap::Omap> {
+        Ok(omap::Omap::open("map.unknown")?)
+    }
+
+    assert!(matches!(
+        open(),
+        Err(omap::Error::Format(error))
+            if matches!(*error, format::Error::UnsupportedExtension(_))
+    ));
+}
+
 #[test]
 fn a_malformed_file_is_a_format_error() {
     let format = format::for_path("map.omap").expect("the xml format");

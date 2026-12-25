@@ -32,7 +32,7 @@ use omap::{
 fn main() {}
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> omap::Result<()> {
     #[cfg(feature = "geo_ref")]
     let mut map = {
         let proj_center = Coord {

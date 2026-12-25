@@ -69,7 +69,7 @@ use omap::{
     symbols::LinePathSymbolId,
 };
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> omap::Result<()> {
     let proj_center = Coord {
         x: 463_575.5,
         y: 6_833_849.6,

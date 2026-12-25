@@ -148,6 +148,16 @@ pub enum Error {
     NoWGS84TransformAvailable,
     #[error(transparent)]
     ValidationError(#[from] ValidationError),
+    /// Reading or writing a map file failed. Boxed because a format's error can
+    /// hold an [`enum@Error`].
+    #[error(transparent)]
+    Format(Box<format::Error>),
+}
+
+impl From<format::Error> for Error {
+    fn from(error: format::Error) -> Self {
+        Self::Format(Box::new(error))
+    }
 }
 
 /// The reason an [`Omap`] cannot be safely serialized without losing references.
