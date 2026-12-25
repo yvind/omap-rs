@@ -13,18 +13,20 @@ use crate::xml::{Error, Result};
 
 impl Element {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
+        // Objects in a point symbol do not name a symbol: theirs is written before
+        // them.
         Tag::new("element").content(writer, |writer| match self {
             Self::Point { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
             Self::Line { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
             Self::Area { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)
+                object.write(writer, None)
             }
         })
     }

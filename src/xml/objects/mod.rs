@@ -9,12 +9,12 @@ mod text;
 
 use geo_types::Coord;
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
 use crate::objects::{
     BezierPath, BezierSegment, BezierString, MapObject, PatternRotation, Tags, VertexMarks,
 };
 use crate::xml::reader::{XmlReader, attr};
+use crate::xml::tag::Tag;
 use crate::xml::units::{from_file_coords, to_file_coords};
 use crate::xml::{CoordinateComponent, Error, Result};
 
@@ -226,16 +226,34 @@ fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<
     if tags.is_empty() {
         return Ok(());
     }
-    writer.write_event(Event::Start(BytesStart::new("tags")))?;
-    for (key, value) in tags.iter() {
-        writer.write_event(Event::Start(
-            BytesStart::new("t").with_attributes([("k", key.as_str())]),
-        ))?;
-        writer.write_event(Event::Text(BytesText::new(value)))?;
-        writer.write_event(Event::End(BytesEnd::new("t")))?;
+    Tag::new("tags").content(writer, |writer| {
+        for (key, value) in tags.iter() {
+            Tag::new("t").attr("k", key).text(writer, value)?;
+        }
+        Ok(())
+    })
+}
+
+/// Writes a line or an area. Only an object in the map names its `symbol`.
+fn write_path_object<'a, W: std::io::Write>(
+    writer: &mut Writer<W>,
+    symbol: Option<i32>,
+    tags: &Tags,
+    paths: impl IntoIterator<Item = &'a BezierPath>,
+    pattern_rotation: Option<&PatternRotation>,
+) -> Result<()> {
+    let mut coords = Vec::new();
+    for path in paths {
+        add_file_coords(path, &mut coords)?;
     }
-    writer.write_event(Event::End(BytesEnd::new("tags")))?;
-    Ok(())
+    Tag::new("object")
+        .attr("type", 1)
+        .optional("symbol", symbol)
+        .content(writer, |writer| {
+            write_tags(writer, tags)?;
+            write_file_coords(writer, &coords)?;
+            pattern_rotation.map_or(Ok(()), |pattern| pattern.write(writer))
+        })
 }
 
 /// Write file coordinates as the content of a `<coords>` element.
@@ -243,9 +261,6 @@ fn write_file_coords<W: std::io::Write>(
     writer: &mut Writer<W>,
     coords: &[FileCoord],
 ) -> Result<()> {
-    let bs =
-        BytesStart::new("coords").with_attributes([("count", coords.len().to_string().as_str())]);
-    writer.write_event(Event::Start(bs))?;
     let mut content = String::new();
     for (coord, flag) in coords {
         content.push_str(&coord.x.to_string());
@@ -257,9 +272,9 @@ fn write_file_coords<W: std::io::Write>(
         }
         content.push(';');
     }
-    writer.write_event(Event::Text(BytesText::new(&content)))?;
-    writer.write_event(Event::End(BytesEnd::new("coords")))?;
-    Ok(())
+    Tag::new("coords")
+        .attr("count", coords.len())
+        .text(writer, &content)
 }
 
 #[cfg(test)]

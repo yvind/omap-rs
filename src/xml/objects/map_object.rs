@@ -26,18 +26,13 @@ impl MapObject {
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        if super::geometry_is_empty(self) {
-            return Ok(());
-        }
-
         match self {
-            Self::Point(point_object) => point_object.write(writer, symbol_set)?,
-            Self::Line(line_object) => line_object.write(writer, symbol_set)?,
-            Self::Area(area_object) => area_object.write(writer, symbol_set)?,
-            Self::Text(text_object) => text_object.write(writer, symbol_set)?,
-            Self::Rectangle(rectangle) => rectangle.write(writer, symbol_set)?,
+            Self::Point(point) => point.write(writer, Some(symbol_set.file_index(point.symbol))),
+            Self::Line(line) => line.write(writer, Some(symbol_set.file_index(line.symbol))),
+            Self::Area(area) => area.write(writer, Some(symbol_set.file_index(area.symbol))),
+            Self::Text(text) => text.write(writer, symbol_set.file_index(text.symbol)),
+            Self::Rectangle(rectangle) => rectangle.write(writer, symbol_set),
         }
-        Ok(())
     }
 
     /// Parse an object into `objects`. A line of several paths becomes one for each.

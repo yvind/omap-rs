@@ -1,13 +1,14 @@
 //! Area objects.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
-use super::{add_file_coords, parse_path_object, write_file_coords, write_tags};
+use super::{parse_path_object, write_path_object};
 use crate::objects::{AreaObject, BezierPolygon, PatternRotation};
-use crate::symbols::{AreaPathSymbolId, SymbolSet};
+use crate::symbols::AreaPathSymbolId;
 use crate::xml::Result;
 use crate::xml::reader::{XmlReader, attr_or, coord};
+use crate::xml::tag::Tag;
 use crate::xml::units::to_file_coords;
 
 impl PatternRotation {
@@ -22,60 +23,32 @@ impl PatternRotation {
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(
-            BytesStart::new("pattern")
-                .with_attributes([("rotation", self.rotation.to_string().as_str())]),
-        ))?;
-        let coord = to_file_coords(self.coord)?;
-        writer.write_event(Event::Empty(BytesStart::new("coord").with_attributes([
-            ("x", coord.x.to_string().as_str()),
-            ("y", coord.y.to_string().as_str()),
-        ])))?;
-        writer.write_event(Event::End(BytesEnd::new("pattern")))?;
-        Ok(())
+        let position = to_file_coords(self.coord)?;
+        Tag::new("pattern")
+            .attr("rotation", self.rotation)
+            .content(writer, |writer| {
+                Tag::new("coord")
+                    .attr("x", position.x)
+                    .attr("y", position.y)
+                    .empty(writer)
+            })
     }
 }
 
 impl AreaObject {
+    /// Writes the object. Only one in the map names its `symbol`.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_set: &SymbolSet,
+        symbol: Option<i32>,
     ) -> Result<()> {
-        let index = symbol_set.file_index(self.symbol);
-
-        self.write_content(writer, Some(index))
-    }
-
-    /// Write a full object element for use inside a point symbol.
-    pub(in crate::xml) fn write_as_element<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-    ) -> Result<()> {
-        self.write_content(writer, None)
-    }
-
-    fn write_content<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        symbol_index: Option<i32>,
-    ) -> Result<()> {
-        let mut start = BytesStart::new("object").with_attributes([("type", "1")]);
-        if let Some(symbol_index) = symbol_index {
-            start.push_attribute(("symbol", symbol_index.to_string().as_str()));
-        }
-        writer.write_event(Event::Start(start))?;
-
-        write_tags(writer, &self.tags)?;
-
-        let mut coords = Vec::new();
-        for ring in self.geometry.rings() {
-            add_file_coords(ring, &mut coords)?;
-        }
-        write_file_coords(writer, &coords)?;
-        self.pattern_rotation.write(writer)?;
-        writer.write_event(Event::End(BytesEnd::new("object")))?;
-        Ok(())
+        write_path_object(
+            writer,
+            symbol,
+            &self.tags,
+            self.geometry.rings(),
+            Some(&self.pattern_rotation),
+        )
     }
 
     /// Parse an area object through its closing `object` element.
@@ -133,7 +106,7 @@ mod tests {
         );
 
         let mut writer = Writer::new(Vec::new());
-        area.write_content(&mut writer, None)?;
+        area.write(&mut writer, None)?;
         let output = String::from_utf8(writer.into_inner())?;
         assert!(output.contains("0 0 32;2000 0;1000 1000;0 0 50;"));
         assert!(output.contains("500 250 32;1000 250;750 750;500 250 50;"));
@@ -152,7 +125,7 @@ mod tests {
 
         area.geometry = area.geometry.flatten(NonNegativeF64::one())?;
         let mut writer = Writer::new(Vec::new());
-        area.write_content(&mut writer, None)?;
+        area.write(&mut writer, None)?;
         let output = String::from_utf8(writer.into_inner())?;
         assert!(
             output.contains(">0 0;2000 0;1000 1000 16;5 5;7 5;5 5 16;<"),

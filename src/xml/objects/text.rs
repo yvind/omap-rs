@@ -2,17 +2,18 @@
 
 use std::str::FromStr;
 
+use geo_types::Coord;
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 
-use super::{parse_file_coords, parse_tags, write_tags};
+use super::{parse_file_coords, parse_tags, write_file_coords, write_tags};
 use crate::NonNegativeF64;
 use crate::objects::{
     BezierPath, HorizontalAlign, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
-use crate::symbols::{SymbolSet, TextSymbolId};
+use crate::symbols::TextSymbolId;
 use crate::xml::reader::{XmlReader, length};
-use crate::xml::units::{from_file_coords, from_file_value, to_file_coords};
+use crate::xml::tag::Tag;
+use crate::xml::units::{from_file_coords, from_file_value, to_file_coords, to_file_value};
 use crate::xml::{Error, Result};
 
 impl FromStr for HorizontalAlign {
@@ -46,65 +47,42 @@ impl TextObject {
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_set: &SymbolSet,
+        symbol: i32,
     ) -> Result<()> {
-        let index = symbol_set.file_index(self.symbol);
-
-        if let TextGeometry::Path(path) = &self.geometry {
-            return self.beside(path)?.write(writer, symbol_set);
-        }
+        let mut size = None;
+        let coords = match &self.geometry {
+            TextGeometry::Path(path) => return self.beside(path)?.write(writer, symbol),
+            TextGeometry::SingleAnchor(anchor) => vec![(to_file_coords(*anchor)?, 0)],
+            TextGeometry::WrapBox(wrap_box) => {
+                let width = to_file_value(wrap_box.width.get())?;
+                let height = to_file_value(wrap_box.height.get())?;
+                size = Some(Tag::new("size").attr("width", width).attr("height", height));
+                let second = Coord {
+                    x: width,
+                    y: height,
+                };
+                vec![(to_file_coords(wrap_box.anchor)?, 0), (second, 0)]
+            }
+        };
         let h_align = match self.h_align {
             // Mapper cannot justify text. Its last lines are to the left.
             HorizontalAlign::Justified => HorizontalAlign::Left,
             other => other,
-        } as u8;
-        let mut bs = BytesStart::new("object").with_attributes([
-            ("type", "4"),
-            ("symbol", index.to_string().as_str()),
-            ("h_align", h_align.to_string().as_str()),
-            ("v_align", (self.v_align as u8).to_string().as_str()),
-        ]);
-
-        if self.rotation != 0. {
-            bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
-        }
-        writer.write_event(Event::Start(bs))?;
-        write_tags(writer, &self.tags)?;
-
-        match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => {
-                writer.write_event(Event::Start(
-                    BytesStart::new("coords").with_attributes([("count", "1")]),
-                ))?;
-                let fc = to_file_coords(*coord)?;
-                writer.write_event(Event::Text(BytesText::new(&format!("{} {};", fc.x, fc.y))))?;
-                writer.write_event(Event::End(BytesEnd::new("coords")))?;
-            }
-            // Replaced above.
-            TextGeometry::Path(_) => (),
-            TextGeometry::WrapBox(wb) => {
-                writer.write_event(Event::Start(
-                    BytesStart::new("coords").with_attributes([("count", "2")]),
-                ))?;
-                let fc = to_file_coords(wb.anchor)?;
-                let width = wb.width.to_file_value()?;
-                let height = wb.height.to_file_value()?;
-                writer.write_event(Event::Text(BytesText::new(&format!(
-                    "{} {};{} {};",
-                    fc.x, fc.y, width, height
-                ))))?;
-                writer.write_event(Event::End(BytesEnd::new("coords")))?;
-                writer.write_event(Event::Empty(BytesStart::new("size").with_attributes([
-                    ("width", width.to_string().as_str()),
-                    ("height", height.to_string().as_str()),
-                ])))?;
-            }
-        }
-        writer.write_event(Event::Start(BytesStart::new("text")))?;
-        writer.write_event(Event::Text(BytesText::new(&self.text)))?;
-        writer.write_event(Event::End(BytesEnd::new("text")))?;
-        writer.write_event(Event::End(BytesEnd::new("object")))?;
-        Ok(())
+        };
+        Tag::new("object")
+            .attr("type", 4)
+            .attr("symbol", symbol)
+            .attr("h_align", h_align as u8)
+            .attr("v_align", self.v_align as u8)
+            .nonzero("rotation", self.rotation)
+            .content(writer, |writer| {
+                write_tags(writer, &self.tags)?;
+                write_file_coords(writer, &coords)?;
+                if let Some(size) = size {
+                    size.empty(writer)?;
+                }
+                Tag::new("text").text(writer, &self.text)
+            })
     }
 
     /// This text, which runs along `path`, as a straight one beside it: at the
