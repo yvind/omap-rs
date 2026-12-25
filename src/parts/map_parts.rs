@@ -1,15 +1,10 @@
-use quick_xml::{
-    Reader, Writer,
-    events::{BytesEnd, BytesStart, Event},
-};
-
 use super::MapPart;
-use crate::{Error, OmapSection, Result, symbols::SymbolSet};
+use crate::{Error, Result};
 
 /// An ordered collection of map parts (layers).
 #[derive(Debug, Default, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MapParts(Vec<MapPart>);
+pub struct MapParts(pub(crate) Vec<MapPart>);
 
 impl MapParts {
     /// Create a new empty [`MapParts`] object
@@ -155,52 +150,5 @@ impl<'a> IntoIterator for &'a mut MapParts {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter_mut()
-    }
-}
-
-impl MapParts {
-    pub(crate) fn write<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        symbols: &SymbolSet,
-    ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("parts").with_attributes([
-            ("count", self.0.len().to_string().as_str()),
-            ("current", "0"),
-        ])))?;
-        writer.get_mut().write_all(b"\n")?;
-
-        for part in &self.0 {
-            part.write(writer, symbols)?;
-            writer.get_mut().write_all(b"\n")?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("parts")))?;
-        Ok(())
-    }
-
-    pub(crate) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        symbols: &SymbolSet,
-    ) -> Result<Self> {
-        let mut parts = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    if matches!(bytes_start.local_name().as_ref(), "part") {
-                        parts.push(MapPart::parse(reader, &bytes_start, symbols)?);
-                    }
-                }
-                Event::End(_) => break,
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(OmapSection::Parts));
-                }
-                _ => (),
-            }
-        }
-
-        Ok(Self(parts))
     }
 }

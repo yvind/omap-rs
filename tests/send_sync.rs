@@ -1,13 +1,16 @@
 //! Make sure that the `Omap` type and its components are `Send`, `Sync` and `Clone`.
 
-use omap::{Omap, Result};
+mod common;
+
+use common::{TestResult, sample_map};
+use omap::Omap;
 
 fn assert_send<T: Send>() {}
 fn assert_sync<T: Sync>() {}
 fn assert_clone<T: Clone>() {}
 
 #[test]
-fn a_parsed_map_is_send_sync_and_clone() {
+fn a_map_is_send_sync_and_clone() {
     assert_send::<Omap>();
     assert_sync::<Omap>();
     assert_clone::<Omap>();
@@ -34,8 +37,8 @@ fn handles_are_copy_and_hashable() {
 }
 
 #[test]
-fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
-    let map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+fn a_map_can_be_moved_to_a_worker_thread() -> TestResult {
+    let map = sample_map()?;
     let symbols = map.symbol_set.len();
 
     let counted = std::thread::spawn(move || map.symbol_set.len())
@@ -49,8 +52,8 @@ fn a_map_can_be_moved_to_a_worker_thread() -> Result<()> {
 /// Cloning preserves slot indices and generations, so handles taken from the
 /// original still resolve against the clone.
 #[test]
-fn handles_survive_a_clone() -> Result<()> {
-    let map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+fn handles_survive_a_clone() -> TestResult {
+    let map = sample_map()?;
     let id = map
         .symbol_set
         .ids()
@@ -75,8 +78,8 @@ fn handles_survive_a_clone() -> Result<()> {
 /// A handle to a removed symbol stops resolving rather than naming whatever
 /// reused the slot.
 #[test]
-fn a_removed_symbol_stops_resolving() -> Result<()> {
-    let mut map = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
+fn a_removed_symbol_stops_resolving() -> TestResult {
+    let mut map = sample_map()?;
     let id = map
         .symbol_set
         .ids()
@@ -97,9 +100,13 @@ fn a_removed_symbol_stops_resolving() -> Result<()> {
 /// Documented on [`omap::symbols::SymbolSet`]; pinned here so the day it stops
 /// being true is a deliberate change rather than a silent one.
 #[test]
-fn a_handle_does_not_know_which_map_it_came_from() -> Result<()> {
-    let a = Omap::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?;
-    let b = Omap::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?;
+fn a_handle_does_not_know_which_map_it_came_from() -> TestResult {
+    let a = sample_map()?;
+    let mut b = Omap::new(a.geo_referencing.scale_denominator);
+    b.symbol_set.add_symbol(omap::symbols::PointSymbol::new(
+        omap::Code::new(1, 0, 0),
+        "unrelated",
+    ));
 
     let id = a.symbol_set.ids().next().ok_or(omap::Error::ObjectError)?;
 

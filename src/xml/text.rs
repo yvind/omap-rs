@@ -1,11 +1,14 @@
+//! Element text content.
+
 use quick_xml::{
     Reader, Writer, XmlVersion,
     events::{BytesEnd, BytesStart, BytesText, Event},
 };
 
-use crate::Result;
+use crate::xml::Result;
 
-pub(super) fn parse<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<String> {
+/// Reads the text up to the end of the element it is in.
+pub(in crate::xml) fn read_text<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<String> {
     let mut notes = String::new();
 
     let mut buf = Vec::new();
@@ -26,7 +29,10 @@ pub(super) fn parse<R: std::io::BufRead>(reader: &mut Reader<R>) -> Result<Strin
     Ok(notes)
 }
 
-pub(super) fn write<W: std::io::Write>(notes: &str, writer: &mut Writer<W>) -> Result<()> {
+pub(in crate::xml) fn write_notes<W: std::io::Write>(
+    notes: &str,
+    writer: &mut Writer<W>,
+) -> Result<()> {
     writer.write_event(Event::Start(BytesStart::new("notes")))?;
     writer.write_event(Event::Text(BytesText::new(notes)))?;
     writer.write_event(Event::End(BytesEnd::new("notes")))?;

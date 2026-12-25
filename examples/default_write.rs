@@ -21,7 +21,7 @@ use geo_types::{Coord, LineString};
 #[cfg(feature = "geo_ref")]
 use omap::geo_referencing::CrsType;
 use omap::{
-    Code, Error, Omap, Standard,
+    Code, Omap, Standard,
     colors::Color,
     objects::LineObject,
     symbols::{PublicOrPrivateSymbol, Symbol},
@@ -32,7 +32,7 @@ use omap::{
 fn main() {}
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn main() -> Result<(), Error> {
+fn main() -> omap::Result<()> {
     #[cfg(feature = "geo_ref")]
     let mut map = {
         let proj_center = Coord {
@@ -128,5 +128,6 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.save("./test_write.omap")
+    map.save("./test_write.omap")?;
+    Ok(())
 }

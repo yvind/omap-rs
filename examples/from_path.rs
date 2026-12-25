@@ -25,7 +25,7 @@ use omap::geo_referencing::GeoRef;
 #[cfg(feature = "geo_ref")]
 use omap::objects::MapObject;
 use omap::{
-    Code, Error, Omap,
+    Code, Omap,
     colors::Color,
     objects::{LineObject, TextGeometry, TextObject},
 };
@@ -35,7 +35,7 @@ use omap::{
 fn main() {}
 
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
-fn main() -> Result<(), Error> {
+fn main() -> omap::Result<()> {
     let mut map = Omap::open("./example_data/from_path.omap")?;
 
     #[cfg(feature = "geo_ref")]
@@ -152,5 +152,6 @@ fn main() -> Result<(), Error> {
 
     println!("Does the map pass validation: {:?}", map.validate());
 
-    map.save("./from_path_out.omap")
+    map.save("./from_path_out.omap")?;
+    Ok(())
 }

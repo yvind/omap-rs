@@ -5,7 +5,10 @@
 A library for working with OpenOrienteering Mapper's .omap files.
 
 For writing new files you can either start with a completely empty map `Omap::new` or with the complete symbol set and color order of a bundled standard: `Omap::from_standard(Standard::Isom15000)`, `Standard::Isom10000` or `Standard::Issprom4000`. With the `geo_ref`-feature, `Omap::from_standard_georeferenced` also georeferences it.
-Or you can start from an already existing file with `Omap::open`, or read one from any `Read` with `Omap::read`. Write with `Omap::save` or `Omap::write`.
+Or you can start from an already existing file with `Omap::open`, and write with `Omap::save`.
+
+## File formats
+`Omap` is the map's domain model; a file format is one way to store it. `Omap::open` and `Omap::save` choose the format by the file's extension through `omap::format`, and `omap::format::all()` lists every format compiled in, for an application's open and save dialogs. The OpenOrienteering Mapper XML format (`.omap` and `.xmap`) is `omap::xml`, whose `read` and `write` also work on any reader or writer. It is the default `xml` feature; an application that only uses the domain model, or only serde, can turn it off, which also removes the bundled standard maps.
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \
@@ -59,14 +62,14 @@ writing and reading a map removes empty line and area objects.
 ```rust
 use geo_types::{Coord, LineString};
 use omap::{
-    Code, Error, Omap, Standard,
+    Code, Omap, Standard,
     colors::Color,
     geo_referencing::CrsType,
     objects::LineObject,
     symbols::LinePathSymbolId,
 };
 
-fn main() -> Result<(), Error> {
+fn main() -> omap::Result<()> {
     let proj_center = Coord {
         x: 463_575.5,
         y: 6_833_849.6,
