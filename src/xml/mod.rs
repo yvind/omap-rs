@@ -15,20 +15,19 @@ mod objects;
 mod parts;
 mod reader;
 mod symbols;
+mod tag;
 mod templates;
-mod text;
 mod units;
 mod view;
 
 pub use defaults::Standard;
 pub use error::{CoordinateComponent, Error, Result};
-pub(in crate::xml) use text::write_notes;
 
 use std::io::{BufReader, Read, Write};
 
 use quick_xml::{
     Writer,
-    events::{BytesEnd, BytesStart, Event},
+    events::{BytesDecl, Event},
 };
 
 use crate::{
@@ -36,8 +35,8 @@ use crate::{
     templates::Templates, view::View,
 };
 use format::{Reading, Warning};
-use format_info::{OmapVersion, XmlDeclaration};
 use reader::XmlReader;
+use tag::{Tag, new_line};
 
 /// The `OpenOrienteering` Mapper XML format: `.omap` and `.xmap` files.
 #[derive(Debug, Clone, Copy, Default)]
@@ -78,7 +77,7 @@ impl format::Format for Xml {
 /// parsed, or the file ends too early.
 pub fn read(reader: impl Read) -> Result<Omap> {
     let (mut reader, root) = XmlReader::open(BufReader::new(reader))?;
-    OmapVersion::parse(&root)?;
+    format_info::check_root(&root)?;
 
     let mut georef = None;
     let mut colors = None;
@@ -132,40 +131,33 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 /// Returns an error if any of the map data cannot be serialized.
 pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
     let mut writer = Writer::new(writer);
-
-    XmlDeclaration::write(&mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    OmapVersion::write(&mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-
-    write_notes(map.notes.as_str(), &mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-
-    map.geo_referencing.write(&mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-
-    // write colors
-    map.color_set.write(&mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    // Keeps versions of Mapper before 0.6 from reading what they cannot.
-    writer.write_event(Event::Start(
-        BytesStart::new("barrier").with_attributes([("version", "6"), ("required", "0.6.0")]),
-    ))?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    map.symbol_set.write(&mut writer, &map.color_set)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    // write objects
-    map.parts.write(&mut writer, &map.symbol_set)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    // write templates
-    let vis = map.templates.write(&mut writer)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    // write view
-    map.view.write(&mut writer, vis)?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    writer.write_event(Event::End(BytesEnd::new("barrier")))?;
-    writer.get_mut().write_all(b"\n".as_slice())?;
-    writer.write_event(Event::End(BytesEnd::new("map")))?;
+    writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
+    new_line(&mut writer)?;
+    format_info::root().content(&mut writer, |writer| {
+        new_line(writer)?;
+        Tag::new("notes").text(writer, &map.notes)?;
+        new_line(writer)?;
+        map.geo_referencing.write(writer)?;
+        new_line(writer)?;
+        map.color_set.write(writer)?;
+        new_line(writer)?;
+        // Keeps versions of Mapper before 0.6 from reading what they cannot.
+        let barrier = Tag::new("barrier")
+            .attr("version", 6)
+            .attr("required", "0.6.0");
+        barrier.content(writer, |writer| {
+            new_line(writer)?;
+            map.symbol_set.write(writer, &map.color_set)?;
+            new_line(writer)?;
+            map.parts.write(writer, &map.symbol_set)?;
+            new_line(writer)?;
+            let visibilities = map.templates.write(writer)?;
+            new_line(writer)?;
+            map.view.write(writer, visibilities)?;
+            new_line(writer)
+        })?;
+        new_line(writer)
+    })?;
     writer.get_mut().flush()?;
     Ok(losses::of(map))
 }

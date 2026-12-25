@@ -1,75 +1,40 @@
-//! The XML declaration and the root `<map>` element's version.
+//! The XML declaration and the root `<map>` element.
+
+use quick_xml::XmlVersion;
+use quick_xml::events::{BytesDecl, BytesStart};
 
 use crate::xml::reader::attr;
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
-use quick_xml::events::{BytesDecl, BytesStart, Event};
-use quick_xml::{Writer, XmlVersion};
-use std::str::FromStr;
 
-/// The OMAP file format version.
-#[derive(Debug, Clone)]
-pub(in crate::xml) struct OmapVersion;
+const NAMESPACE: &str = "http://openorienteering.org/apps/mapper/xml/v2";
 
-impl<'writer> OmapVersion {
-    pub(in crate::xml) fn parse(element: &BytesStart<'_>) -> Result<()> {
-        let xmlns = attr(element, "xmlns")?;
-        let version = attr::<u8>(element, "version")?;
+/// The version of the format.
+const VERSION: u8 = 9;
 
-        if xmlns != Some("http://openorienteering.org/apps/mapper/xml/v2".to_owned()) {
-            return Err(Error::UnsupportedOmapNamespace);
-        }
-        let version = version.ok_or(Error::MissingOmapVersion)?;
-        if version != 9_u8 {
-            return Err(Error::UnsupportedOmapVersion(version));
-        }
-        Ok(())
+pub(in crate::xml) fn check_declaration(declaration: &BytesDecl<'_>) -> Result<()> {
+    if declaration.xml_version()? != XmlVersion::Explicit1_0 {
+        return Err(Error::UnsupportedXmlVersion);
     }
+    let encoding = declaration.encoding().ok_or(Error::MissingXmlEncoding)??;
+    if !encoding.eq_ignore_ascii_case("UTF-8") {
+        return Err(Error::UnsupportedXmlEncoding);
+    }
+    Ok(())
+}
 
-    pub(in crate::xml) fn write<W: std::io::Write>(writer: &'writer mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("map").with_attributes([
-            ("xmlns", "http://openorienteering.org/apps/mapper/xml/v2"),
-            ("version", "9"),
-        ])))?;
-        Ok(())
+pub(in crate::xml) fn check_root(element: &BytesStart<'_>) -> Result<()> {
+    if attr::<String>(element, "xmlns")?.as_deref() != Some(NAMESPACE) {
+        return Err(Error::UnsupportedOmapNamespace);
+    }
+    match attr(element, "version")?.ok_or(Error::MissingOmapVersion)? {
+        VERSION => Ok(()),
+        version => Err(Error::UnsupportedOmapVersion(version)),
     }
 }
 
-/// The XML declaration (version and encoding).
-#[derive(Debug, Clone)]
-pub(in crate::xml) struct XmlDeclaration;
-
-impl XmlDeclaration {
-    pub(in crate::xml) fn parse(decl: BytesDecl<'_>) -> Result<()> {
-        let version = decl.xml_version()?;
-        if version != XmlVersion::Explicit1_0 {
-            return Err(Error::UnsupportedXmlVersion);
-        }
-
-        let encoding = decl.encoding().ok_or(Error::MissingXmlEncoding)??;
-        let _ = Encoding::from_str(encoding.as_ref())?;
-        Ok(())
-    }
-
-    pub(in crate::xml) fn write<W: std::io::Write>(writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-        Ok(())
-    }
-}
-
-/// Supported XML encodings.
-#[derive(Debug, Clone, Copy)]
-enum Encoding {
-    /// UTF-8 encoding.
-    Utf8,
-}
-
-impl FromStr for Encoding {
-    type Err = Error;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "UTF-8" | "utf-8" | "Utf-8" => Ok(Self::Utf8),
-            _ => Err(Error::UnsupportedXmlEncoding),
-        }
-    }
+pub(in crate::xml) fn root() -> Tag {
+    Tag::new("map")
+        .attr("xmlns", NAMESPACE)
+        .attr("version", VERSION)
 }

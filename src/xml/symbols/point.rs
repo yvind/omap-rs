@@ -1,7 +1,6 @@
 //! Point symbols and their elements.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use crate::Code;
 use crate::colors::ColorSet;
@@ -9,27 +8,25 @@ use crate::objects::{AreaObject, LineObject, PointObject};
 use crate::symbols::{Element, PointSymbol, Symbol, SymbolCommon, SymbolKind};
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, attr_or, color, length};
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
 impl Element {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("element")))?;
-        match self {
+        Tag::new("element").content(writer, |writer| match self {
             Self::Point { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write_as_element(writer)
             }
             Self::Line { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write_as_element(writer)
             }
             Self::Area { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write_as_element(writer)
             }
-        }
-        writer.write_event(Event::End(BytesEnd::new("element")))?;
-        Ok(())
+        })
     }
 
     /// Reads a symbol and the object it draws, in that order. A line of several paths
@@ -132,48 +129,29 @@ impl PointSymbol {
         color_set: &ColorSet,
     ) -> Result<()> {
         self.common
-            .write_open(writer, SymbolKind::Point.type_id(), None)?;
-        self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+            .write(writer, SymbolKind::Point, None, |writer| {
+                self.write_body(writer, color_set)
+            })
     }
 
-    /// Write the type-specific body, between the halves of the shared
-    /// `<symbol>` frame written by [`Symbol::write`].
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("point_symbol");
-        if self.is_rotatable {
-            bs.push_attribute(("rotatable", "true"));
-        }
-        bs.push_attribute((
-            "inner_radius",
-            self.inner_radius.to_file_value()?.to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "inner_color",
-            self.inner_color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "outer_width",
-            self.outer_width.to_file_value()?.to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "outer_color",
-            self.outer_color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute(("elements", self.elements.len().to_string().as_str()));
-        writer.write_event(Event::Start(bs))?;
-
-        for element in &self.elements {
-            element.write(writer, color_set)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("point_symbol")))?;
-
-        Ok(())
+        Tag::new("point_symbol")
+            .flag("rotatable", self.is_rotatable)
+            .length("inner_radius", self.inner_radius)?
+            .attr("inner_color", self.inner_color.to_index(color_set))
+            .length("outer_width", self.outer_width)?
+            .attr("outer_color", self.outer_color.to_index(color_set))
+            .attr("elements", self.elements.len())
+            .content(writer, |writer| {
+                for element in &self.elements {
+                    element.write(writer, color_set)?;
+                }
+                Ok(())
+            })
     }
 }
 

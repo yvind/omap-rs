@@ -12,6 +12,7 @@ use crate::symbols::{
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, color, length};
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
 impl FromStr for ClippingOption {
@@ -180,40 +181,26 @@ impl AreaSymbol {
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        self.common
-            .write_open(writer, SymbolKind::Area.type_id(), None)?;
-        self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+        self.common.write(writer, SymbolKind::Area, None, |writer| {
+            self.write_body(writer, color_set)
+        })
     }
 
-    /// Write the type-specific body, between the halves of the shared
-    /// `<symbol>` frame written by [`Symbol::write`].
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("area_symbol");
-        bs.push_attribute((
-            "inner_color",
-            self.color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "min_area",
-            self.minimum_area.to_file_value()?.to_string().as_str(),
-        ));
-        if self.is_rotatable {
-            bs.push_attribute(("rotatable", "true"));
-        }
-        bs.push_attribute(("patterns", self.patterns.len().to_string().as_str()));
-        writer.write_event(Event::Start(bs))?;
-
-        for pattern in &self.patterns {
-            pattern.write(writer, color_set)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("area_symbol")))?;
-
-        Ok(())
+        Tag::new("area_symbol")
+            .attr("inner_color", self.color.to_index(color_set))
+            .length("min_area", self.minimum_area)?
+            .flag("rotatable", self.is_rotatable)
+            .attr("patterns", self.patterns.len())
+            .content(writer, |writer| {
+                for pattern in &self.patterns {
+                    pattern.write(writer, color_set)?;
+                }
+                Ok(())
+            })
     }
 }

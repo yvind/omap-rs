@@ -1,86 +1,40 @@
 //! Combined symbols and their components.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
 
 use super::UnresolvedComponent;
-use crate::colors::ColorSet;
 use crate::references::References;
 use crate::symbols::{
     AreaOrLineSymbol, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component,
-    LineSymbol, PathSymbolId, Symbol, SymbolCommon, SymbolId, SymbolSet,
+    PathSymbolId, Symbol, SymbolCommon, SymbolId, SymbolSet,
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr};
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
-
-/// A private component, as the format writes it.
-pub(in crate::xml) trait PrivatePart {
-    fn write_part<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        color_set: &ColorSet,
-    ) -> Result<()>;
-}
-
-impl PrivatePart for AreaOrLineSymbol {
-    fn write_part<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        color_set: &ColorSet,
-    ) -> Result<()> {
-        match self {
-            Self::Area(symbol) => symbol.write(writer, color_set),
-            Self::Line(symbol) => symbol.write(writer, color_set),
-        }
-    }
-}
-
-impl PrivatePart for LineSymbol {
-    fn write_part<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-        color_set: &ColorSet,
-    ) -> Result<()> {
-        self.write(writer, color_set)
-    }
-}
 
 impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
-        color_set: &ColorSet,
-    ) -> Result<()>
-    where
-        Private: PrivatePart,
-    {
-        let mut cs = BytesStart::new("combined_symbol");
-        cs.push_attribute(("parts", self.num_components().to_string().as_str()));
-        writer.write_event(Event::Start(cs))?;
-
-        for component in self.components() {
-            match component {
-                Component::Public(id) => {
-                    let sym_index = symbol_set.file_index(*id);
-                    writer.write_event(Event::Empty(
-                        BytesStart::new("part")
-                            .with_attributes([("symbol", sym_index.to_string().as_str())]),
-                    ))?;
+        write_private: impl Fn(&Private, &mut Writer<W>) -> Result<()>,
+    ) -> Result<()> {
+        Tag::new("combined_symbol")
+            .attr("parts", self.num_components())
+            .content(writer, |writer| {
+                for component in self.components() {
+                    match component {
+                        Component::Public(id) => Tag::new("part")
+                            .attr("symbol", symbol_set.file_index(*id))
+                            .empty(writer)?,
+                        Component::Private(symbol) => Tag::new("part")
+                            .attr("private", true)
+                            .content(writer, |writer| write_private(symbol, writer))?,
+                    }
                 }
-                Component::Private(symbol) => {
-                    writer.write_event(Event::Start(
-                        BytesStart::new("part").with_attributes([("private", "true")]),
-                    ))?;
-                    symbol.write_part(writer, color_set)?;
-                    writer.write_event(Event::End(BytesEnd::new("part")))?;
-                }
-            }
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("combined_symbol")))?;
-        Ok(())
+                Ok(())
+            })
     }
 }
 

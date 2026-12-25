@@ -12,7 +12,7 @@ use quick_xml::{
 use crate::NonNegativeF64;
 use crate::colors::SymbolColor;
 use crate::xml::colors::FileColors;
-use crate::xml::format_info::XmlDeclaration;
+use crate::xml::format_info::check_declaration;
 use crate::xml::units::from_file_coords;
 use crate::xml::{Error, Result};
 
@@ -35,7 +35,7 @@ impl<R: BufRead> XmlReader<R> {
         loop {
             buf.clear();
             match inner.read_event_into(&mut buf)? {
-                Event::Decl(declaration) => XmlDeclaration::parse(declaration)?,
+                Event::Decl(declaration) => check_declaration(&declaration)?,
                 Event::Start(root) => {
                     let root = root.into_owned();
                     return Ok((Self { inner, depth: 0 }, root));

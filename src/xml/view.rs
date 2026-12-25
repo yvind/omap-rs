@@ -3,13 +3,14 @@
 use std::str::FromStr;
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
 use crate::NonNegativeF64;
 use crate::templates::Templates;
 use crate::utils::UnitF64;
 use crate::view::{Grid, GridAlignment, GridDisplay, GridUnit, TemplateVisibility, View};
 use crate::xml::reader::{XmlReader, attr_or, coord_or_zero};
+use crate::xml::tag::Tag;
 use crate::xml::units::to_file_coords;
 use crate::xml::{Error, Result};
 
@@ -19,6 +20,12 @@ impl TemplateVisibility {
             opacity: UnitF64::clamped_from(attr_or(element, "opacity", 1.)),
             visible: attr_or(element, "visible", false),
         }
+    }
+
+    fn write<W: std::io::Write>(self, tag: Tag, writer: &mut Writer<W>) -> Result<()> {
+        tag.attr("opacity", self.opacity.get())
+            .attr("visible", self.visible)
+            .empty(writer)
     }
 }
 
@@ -142,25 +149,18 @@ impl Grid {
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Empty(BytesStart::new("grid").with_attributes([
-            ("color", self.color.to_string().as_str()),
-            ("display", self.display.as_ref()),
-            ("alignment", self.alignment.as_ref()),
-            (
-                "additional_rotation",
-                self.additional_rotation.to_string().as_str(),
-            ),
-            ("unit", self.unit.as_ref()),
-            ("h_spacing", self.h_spacing.to_string().as_str()),
-            ("v_spacing", self.v_spacing.to_string().as_str()),
-            ("h_offset", self.h_offset.to_string().as_str()),
-            ("v_offset", self.v_offset.to_string().as_str()),
-            (
-                "snapping_enabled",
-                self.snapping_enabled.to_string().as_str(),
-            ),
-        ])))?;
-        Ok(())
+        Tag::new("grid")
+            .attr("color", self.color)
+            .attr("display", self.display.as_ref())
+            .attr("alignment", self.alignment.as_ref())
+            .attr("additional_rotation", self.additional_rotation)
+            .attr("unit", self.unit.as_ref())
+            .attr("h_spacing", self.h_spacing)
+            .attr("v_spacing", self.v_spacing)
+            .attr("h_offset", self.h_offset)
+            .attr("v_offset", self.v_offset)
+            .attr("snapping_enabled", self.snapping_enabled)
+            .empty(writer)
     }
 }
 
@@ -210,65 +210,35 @@ impl View {
         writer: &mut Writer<W>,
         visibilities: Vec<TemplateVisibility>,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("view");
-        if self.area_hatching_enabled {
-            bs.push_attribute(("area_hatching_enabled", "true"));
-        }
-        if self.baseline_view_enabled {
-            bs.push_attribute(("baseline_view_enabled", "true"));
-        }
-        writer.write_event(Event::Start(bs))?;
-
-        self.grid.write(writer)?;
-
         let position = to_file_coords(self.view_centre)?;
-        let (position_x, position_y) = (position.x, position.y);
-        let mut mv = BytesStart::new("map_view").with_attributes([
-            ("zoom", self.zoom.get().to_string().as_str()),
-            ("position_x", position_x.to_string().as_str()),
-            ("position_y", position_y.to_string().as_str()),
-        ]);
+        let map_view = Tag::new("map_view")
+            .attr("zoom", self.zoom.get())
+            .attr("position_x", position.x)
+            .attr("position_y", position.y)
+            .nonzero("rotation", self.rotation)
+            .flag("grid", self.grid_visible)
+            .flag(
+                "overprinting_simulation_enabled",
+                self.overprinting_simulation_enabled,
+            );
+        let templates = Tag::new("templates")
+            .attr("count", visibilities.len())
+            .flag("hidden", self.all_templates_hidden);
 
-        if self.rotation != 0.0 {
-            mv.push_attribute(("rotation", self.rotation.to_string().as_str()));
-        }
-
-        if self.grid_visible {
-            mv.push_attribute(("grid", "true"));
-        }
-        if self.overprinting_simulation_enabled {
-            mv.push_attribute(("overprinting_simulation_enabled", "true"));
-        }
-
-        writer.write_event(Event::Start(mv))?;
-
-        writer.write_event(Event::Empty(BytesStart::new("map").with_attributes([
-            (
-                "opacity",
-                self.map_visibility.opacity.get().to_string().as_str(),
-            ),
-            ("visible", self.map_visibility.visible.to_string().as_str()),
-        ])))?;
-
-        let mut element = BytesStart::new("templates")
-            .with_attributes([("count", visibilities.len().to_string().as_str())]);
-        if self.all_templates_hidden {
-            element.push_attribute(("hidden", "true"));
-        }
-        writer.write_event(Event::Start(element))?;
-        for (index, vis) in visibilities.into_iter().enumerate() {
-            writer.write_event(Event::Empty(BytesStart::new("ref").with_attributes([
-                ("template", index.to_string().as_str()),
-                ("opacity", vis.opacity.get().to_string().as_str()),
-                ("visible", vis.visible.to_string().as_str()),
-            ])))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("templates")))?;
-
-        writer.write_event(Event::End(BytesEnd::new("map_view")))?;
-
-        writer.write_event(Event::End(BytesEnd::new("view")))?;
-
-        Ok(())
+        Tag::new("view")
+            .flag("area_hatching_enabled", self.area_hatching_enabled)
+            .flag("baseline_view_enabled", self.baseline_view_enabled)
+            .content(writer, |writer| {
+                self.grid.write(writer)?;
+                map_view.content(writer, |writer| {
+                    self.map_visibility.write(Tag::new("map"), writer)?;
+                    templates.content(writer, |writer| {
+                        for (index, visibility) in visibilities.iter().enumerate() {
+                            visibility.write(Tag::new("ref").attr("template", index), writer)?;
+                        }
+                        Ok(())
+                    })
+                })
+            })
     }
 }

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use geo_types::Coord;
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesStart;
 
 use crate::NonNegativeF64;
 use crate::geo_referencing::GeoRef;
@@ -15,6 +15,7 @@ use crate::templates::{
 };
 use crate::view::TemplateVisibility;
 use crate::xml::reader::{XmlReader, attr, attr_or, coord, coord_or_zero};
+use crate::xml::tag::{Tag, new_line};
 use crate::xml::units::to_file_coords;
 use crate::xml::{Error, Result};
 
@@ -33,26 +34,12 @@ impl TemplateDefaults {
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Empty(BytesStart::new("defaults").with_attributes([
-            (
-                "use_meters_per_pixel",
-                self.use_meters_per_pixel.to_string().as_str(),
-            ),
-            (
-                "meters_per_pixel",
-                self.meters_per_pixel.get().to_string().as_str(),
-            ),
-            ("dpi", self.dpi.get().to_string().as_str()),
-            ("scale", self.scale.to_string().as_str()),
-        ])))?;
-        Ok(())
-    }
-}
-
-impl TemplateEntry {
-    fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<TemplateVisibility> {
-        self.template.write(writer)?;
-        Ok(self.visibility)
+        Tag::new("defaults")
+            .attr("use_meters_per_pixel", self.use_meters_per_pixel)
+            .attr("meters_per_pixel", self.meters_per_pixel.get())
+            .attr("dpi", self.dpi.get())
+            .attr("scale", self.scale)
+            .empty(writer)
     }
 }
 
@@ -94,36 +81,31 @@ impl Templates {
         writer: &mut Writer<W>,
     ) -> Result<Vec<TemplateVisibility>> {
         let is_open = |entry: &&TemplateEntry| entry.template.common().is_open;
-        let count = self.behind.len() + self.in_front.len();
         let open_behind = self.behind.iter().filter(is_open).count();
-        writer.write_event(Event::Start(BytesStart::new("templates").with_attributes(
-            [
-                ("count", count.to_string().as_str()),
-                ("first_front_template", open_behind.to_string().as_str()),
-            ],
-        )))?;
-        writer.get_mut().write_all(b"\n")?;
-        let mut visibilities = Vec::with_capacity(count);
         let closed = self.iter().filter(|entry| !is_open(entry));
-        for entry in self.iter().filter(is_open).chain(closed) {
-            visibilities.push(entry.write(writer)?);
-            writer.get_mut().write_all(b"\n")?;
-        }
-        self.defaults.write(writer)?;
-        writer.get_mut().write_all(b"\n")?;
-        writer.write_event(Event::End(BytesEnd::new("templates")))?;
-        Ok(visibilities)
+        let entries: Vec<_> = self.iter().filter(is_open).chain(closed).collect();
+        Tag::new("templates")
+            .attr("count", entries.len())
+            .attr("first_front_template", open_behind)
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for entry in &entries {
+                    entry.template.write(writer)?;
+                    new_line(writer)?;
+                }
+                self.defaults.write(writer)?;
+                new_line(writer)
+            })?;
+        Ok(entries.iter().map(|entry| entry.visibility).collect())
     }
 }
 
 impl VectorGeoreferencing {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        write_spec(writer, "crs_spec", self.crs_spec.as_deref())?;
-        write_spec(
-            writer,
-            "projected_crs_spec",
-            self.projected_crs_spec.as_deref(),
-        )?;
+        write_crs_spec(writer, self.crs_spec.as_deref())?;
+        if let Some(spec) = &self.projected_crs_spec {
+            Tag::new("projected_crs_spec").text(writer, spec)?;
+        }
         if let Some(georeferencing) = &self.explicit {
             georeferencing.write(writer)?;
         }
@@ -131,17 +113,8 @@ impl VectorGeoreferencing {
     }
 }
 
-fn write_spec<W: std::io::Write>(
-    writer: &mut Writer<W>,
-    name: &str,
-    spec: Option<&str>,
-) -> Result<()> {
-    if let Some(spec) = spec {
-        writer.write_event(Event::Start(BytesStart::new(name)))?;
-        writer.write_event(Event::Text(BytesText::new(spec)))?;
-        writer.write_event(Event::End(BytesEnd::new(name)))?;
-    }
-    Ok(())
+fn write_crs_spec<W: std::io::Write>(writer: &mut Writer<W>, spec: Option<&str>) -> Result<()> {
+    spec.map_or(Ok(()), |spec| Tag::new("crs_spec").text(writer, spec))
 }
 
 impl Template {
@@ -204,74 +177,52 @@ impl Template {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         let common = self.common();
 
-        let mut start = BytesStart::new("template").with_attributes([
-            ("type", self.type_name()),
-            ("open", common.is_open.to_string().as_str()),
-            ("name", common.name.as_str()),
-            ("path", common.path.to_string_lossy().as_ref()),
-            ("relpath", common.relpath.to_string_lossy().as_ref()),
-        ]);
-
-        if common.is_georeferenced {
-            start.push_attribute(("georef", "true"));
-        }
-        if let Some(group) = common.group {
-            start.push_attribute(("group", group.to_string().as_str()));
-        }
-
-        writer.write_event(Event::Start(start))?;
-
-        if let Some(t) = &common.transformations {
-            t.write(writer)?;
-        }
-
-        match &self {
-            Self::Image(t) => write_spec(writer, "crs_spec", t.crs_spec.as_deref())?,
-            Self::Gdal(t) => write_spec(writer, "crs_spec", t.crs_spec.as_deref())?,
-            Self::Track(t) => t.georeferencing.write(writer)?,
-            Self::Ogr(t) => t.georeferencing.write(writer)?,
-            Self::Map(_) => {}
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("template")))?;
-        Ok(())
+        Tag::new("template")
+            .attr("type", self.type_name())
+            .attr("open", common.is_open)
+            .attr("name", &common.name)
+            .attr("path", common.path.to_string_lossy())
+            .attr("relpath", common.relpath.to_string_lossy())
+            .flag("georef", common.is_georeferenced)
+            .optional("group", common.group)
+            .content(writer, |writer| {
+                if let Some(transformations) = &common.transformations {
+                    transformations.write(writer)?;
+                }
+                match self {
+                    Self::Image(t) => write_crs_spec(writer, t.crs_spec.as_deref()),
+                    Self::Gdal(t) => write_crs_spec(writer, t.crs_spec.as_deref()),
+                    Self::Track(t) => t.georeferencing.write(writer),
+                    Self::Ogr(t) => t.georeferencing.write(writer),
+                    Self::Map(_) => Ok(()),
+                }
+            })
     }
 }
 
 impl TemplateTransformations {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        let mut start = BytesStart::new("transformations");
-        if self.is_adjusted {
-            start.push_attribute(("adjusted", "true"));
-        }
-        if self.is_adjustment_dirty {
-            start.push_attribute(("adjustment_dirty", "true"));
-        }
-        start.push_attribute(("passpoints", self.passpoints.len().to_string().as_str()));
-
-        writer.write_event(Event::Start(start))?;
-
-        self.active_transform.write(writer, "active")?;
-        self.other_transform.write(writer, "other")?;
-
-        for pp in &self.passpoints {
-            pp.write(writer)?;
-        }
-
-        for (matrix, role) in [
-            (&self.map_to_template, "map_to_template"),
-            (&self.template_to_map, "template_to_map"),
-            (&self.template_to_map_other, "template_to_map_other"),
-        ] {
-            Matrix3x3::write(matrix.as_ref(), writer, role)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("transformations")))?;
-        Ok(())
+        Tag::new("transformations")
+            .flag("adjusted", self.is_adjusted)
+            .flag("adjustment_dirty", self.is_adjustment_dirty)
+            .attr("passpoints", self.passpoints.len())
+            .content(writer, |writer| {
+                self.active_transform.write(writer, "active")?;
+                self.other_transform.write(writer, "other")?;
+                for passpoint in &self.passpoints {
+                    passpoint.write(writer)?;
+                }
+                for (matrix, role) in [
+                    (&self.map_to_template, "map_to_template"),
+                    (&self.template_to_map, "template_to_map"),
+                    (&self.template_to_map_other, "template_to_map_other"),
+                ] {
+                    Matrix3x3::write(matrix.as_ref(), writer, role)?;
+                }
+                Ok(())
+            })
     }
-}
 
-impl TemplateTransformations {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
@@ -336,19 +287,15 @@ impl TemplateTransform {
         role: &str,
     ) -> Result<()> {
         let pos = to_file_coords(self.template_pos)?;
-        let mut start = BytesStart::new("transformation").with_attributes([
-            ("role", role),
-            ("x", pos.x.to_string().as_str()),
-            ("y", pos.y.to_string().as_str()),
-            ("scale_x", self.template_scale.x.to_string().as_str()),
-            ("scale_y", self.template_scale.y.to_string().as_str()),
-            ("rotation", self.template_rotation.to_string().as_str()),
-        ]);
-        if self.template_shear != 0.0 {
-            start.push_attribute(("shear", self.template_shear.to_string().as_str()));
-        }
-        writer.write_event(Event::Empty(start))?;
-        Ok(())
+        Tag::new("transformation")
+            .attr("role", role)
+            .attr("x", pos.x)
+            .attr("y", pos.y)
+            .attr("scale_x", self.template_scale.x)
+            .attr("scale_y", self.template_scale.y)
+            .attr("rotation", self.template_rotation)
+            .nonzero("shear", self.template_shear)
+            .empty(writer)
     }
 }
 
@@ -384,15 +331,22 @@ impl PassPoint {
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("passpoint").with_attributes(
-            [("error", self.error().unwrap_or(-1.).to_string().as_str())],
-        )))?;
-        write_coord_wrapper(writer, "source", &self.src_coord)?;
-        write_coord_wrapper(writer, "destination", &self.dest_coord)?;
-        write_coord_wrapper(writer, "calculated", &self.calculated_coord)?;
-
-        writer.write_event(Event::End(BytesEnd::new("passpoint")))?;
-        Ok(())
+        Tag::new("passpoint")
+            .attr("error", self.error().unwrap_or(-1.))
+            .content(writer, |writer| {
+                for (name, position) in [
+                    ("source", self.src_coord),
+                    ("destination", self.dest_coord),
+                    ("calculated", self.calculated_coord),
+                ] {
+                    let position = to_file_coords(position)?;
+                    let coord = Tag::new("coord")
+                        .attr("x", position.x)
+                        .attr("y", position.y);
+                    Tag::new(name).content(writer, |writer| coord.empty(writer))?;
+                }
+                Ok(())
+            })
     }
 }
 
@@ -424,35 +378,18 @@ impl Matrix3x3 {
         writer: &mut Writer<W>,
         role: &str,
     ) -> Result<()> {
-        let size = if matrix.is_some() { "3" } else { "0" };
-        writer.write_event(Event::Start(BytesStart::new("matrix").with_attributes([
-            ("role", role),
-            ("n", size),
-            ("m", size),
-        ])))?;
-        for val in matrix.into_iter().flat_map(|matrix| matrix.0) {
-            writer.write_event(Event::Empty(
-                BytesStart::new("element").with_attributes([("value", val.to_string().as_str())]),
-            ))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("matrix")))?;
-        Ok(())
+        let size = if matrix.is_some() { 3 } else { 0 };
+        Tag::new("matrix")
+            .attr("role", role)
+            .attr("n", size)
+            .attr("m", size)
+            .content(writer, |writer| {
+                for value in matrix.into_iter().flat_map(|matrix| matrix.0) {
+                    Tag::new("element").attr("value", value).empty(writer)?;
+                }
+                Ok(())
+            })
     }
-}
-
-fn write_coord_wrapper<W: std::io::Write>(
-    writer: &mut Writer<W>,
-    wrapper_name: &str,
-    coord: &Coord,
-) -> Result<()> {
-    let coord = to_file_coords(*coord)?;
-    writer.write_event(Event::Start(BytesStart::new(wrapper_name)))?;
-    writer.write_event(Event::Empty(BytesStart::new("coord").with_attributes([
-        ("x", format!("{}", coord.x).as_str()),
-        ("y", format!("{}", coord.y).as_str()),
-    ])))?;
-    writer.write_event(Event::End(BytesEnd::new(wrapper_name)))?;
-    Ok(())
 }
 
 /// Reads the `<coord>` in an element that has only that.

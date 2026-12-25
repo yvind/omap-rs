@@ -3,7 +3,7 @@
 use std::str::FromStr;
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
 use crate::Code;
 use crate::colors::ColorSet;
@@ -14,6 +14,7 @@ use crate::symbols::{
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, color, length};
+use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
 impl FromStr for CapStyle {
@@ -75,32 +76,17 @@ impl LineSymbolBorder {
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        let mut bs = BytesStart::new("border").with_attributes([
-            ("color", self.color.to_index(color_set).to_string().as_str()),
-            ("width", self.width.to_file_value()?.to_string().as_str()),
-            ("shift", self.shift.to_file_value()?.to_string().as_str()),
-        ]);
-        if let Some(border_dash) = &self.dashed {
-            bs.push_attribute(("dashed", "true"));
-            bs.push_attribute((
-                "break_length",
-                border_dash
-                    .break_length
-                    .to_file_value()?
-                    .to_string()
-                    .as_str(),
-            ));
-            bs.push_attribute((
-                "dash_length",
-                border_dash
-                    .dash_length
-                    .to_file_value()?
-                    .to_string()
-                    .as_str(),
-            ));
+        let mut tag = Tag::new("border")
+            .attr("color", self.color.to_index(color_set))
+            .length("width", self.width)?
+            .length("shift", self.shift)?;
+        if let Some(dash) = &self.dashed {
+            tag = tag
+                .attr("dashed", true)
+                .length("break_length", dash.break_length)?
+                .length("dash_length", dash.dash_length)?;
         }
-        writer.write_event(Event::Empty(bs))?;
-        Ok(())
+        tag.empty(writer)
     }
 }
 
@@ -240,124 +226,92 @@ impl LineSymbol {
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        self.common
-            .write_open(writer, SymbolKind::Line.type_id(), None)?;
-        self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+        self.common.write(writer, SymbolKind::Line, None, |writer| {
+            self.write_body(writer, color_set)
+        })
     }
 
-    /// Write the type-specific body, between the halves of the shared
-    /// `<symbol>` frame written by [`Symbol::write`].
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("line_symbol");
-        let mut push = |name: &str, value: &dyn std::fmt::Display| {
-            bs.push_attribute((name, value.to_string().as_str()));
-        };
-        push("color", &self.color.to_index(color_set));
-        push("line_width", &self.line_width.to_file_value()?);
-        push("minimum_length", &self.minimum_length.to_file_value()?);
-        push("join_style", &(self.join_style as u8));
-        push("cap_style", &(self.cap_style as u8));
         let start_offset = self.start_offset.to_file_value()?;
         let end_offset = self.end_offset.to_file_value()?;
-        if self.cap_style == CapStyle::Pointed {
-            // For versions of Mapper before the two offsets, as Mapper does.
-            push(
-                "pointed_cap_length",
-                &(start_offset + end_offset).div_ceil(2),
-            );
-        }
-        push("start_offset", &start_offset);
-        push("end_offset", &end_offset);
-
-        if self.is_dashed {
-            push("dashed", &true);
-        }
-        push("segment_length", &self.segment_length.to_file_value()?);
-        push("end_length", &self.end_length.to_file_value()?);
-
+        // For versions of Mapper before the two offsets, as Mapper does.
+        let cap_length = (self.cap_style == CapStyle::Pointed)
+            .then_some((start_offset + end_offset).div_ceil(2));
         // Also without a mid symbol: Mapper would place none of one added later,
         // as it takes a missing `mid_symbols_per_spot` for 0.
         let unused = MidSymbol::new(PointSymbol::new(Code::default(), ""));
         let mid = self.mid_symbol.as_deref().unwrap_or(&unused);
-        if mid.show_at_least_one {
-            push("show_at_least_one_symbol", &true);
-        }
-        push("minimum_mid_symbol_count", &mid.minimum_count);
-        push(
-            "minimum_mid_symbol_count_when_closed",
-            &mid.minimum_count_when_closed,
-        );
-
+        let dash = self.dash_symbol.as_deref();
         let dashes = &self.dash_style;
-        push("dash_length", &dashes.dash_length.to_file_value()?);
-        push("break_length", &dashes.break_length.to_file_value()?);
-        push("dashes_in_group", &dashes.dashes_in_group);
-        push(
-            "in_group_break_length",
-            &dashes.in_group_break_length.to_file_value()?,
-        );
-        if has_half_outer_dashes(dashes) {
-            push("half_outer_dashes", &true);
-        }
-
-        push("mid_symbols_per_spot", &mid.symbols_per_spot);
-        push("mid_symbol_distance", &mid.distance.to_file_value()?);
-        if mid.placement != MidSymbolPlacement::default() {
-            push("mid_symbol_placement", &(mid.placement as u8));
-        }
-        if let Some(dash) = &self.dash_symbol {
-            if dash.suppress_at_ends {
-                push("suppress_dash_symbol_at_ends", &true);
-            }
-            if !dash.scale_at_corners {
-                push("scale_dash_symbol", &false);
-            }
-        }
-        writer.write_event(Event::Start(bs))?;
-
-        if let Some(border) = &self.border {
-            match border.as_ref() {
-                BorderStyle::SymmetricBorder { both } => {
-                    writer.write_event(Event::Start(BytesStart::new("borders")))?;
-                    both.write(writer, color_set)?;
-                    writer.write_event(Event::End(BytesEnd::new("borders")))?;
+        let placement =
+            (mid.placement != MidSymbolPlacement::default()).then_some(mid.placement as u8);
+        Tag::new("line_symbol")
+            .attr("color", self.color.to_index(color_set))
+            .length("line_width", self.line_width)?
+            .length("minimum_length", self.minimum_length)?
+            .attr("join_style", self.join_style as u8)
+            .attr("cap_style", self.cap_style as u8)
+            .optional("pointed_cap_length", cap_length)
+            .attr("start_offset", start_offset)
+            .attr("end_offset", end_offset)
+            .flag("dashed", self.is_dashed)
+            .length("segment_length", self.segment_length)?
+            .length("end_length", self.end_length)?
+            .flag("show_at_least_one_symbol", mid.show_at_least_one)
+            .attr("minimum_mid_symbol_count", mid.minimum_count)
+            .attr(
+                "minimum_mid_symbol_count_when_closed",
+                mid.minimum_count_when_closed,
+            )
+            .length("dash_length", dashes.dash_length)?
+            .length("break_length", dashes.break_length)?
+            .attr("dashes_in_group", dashes.dashes_in_group)
+            .length("in_group_break_length", dashes.in_group_break_length)?
+            .flag("half_outer_dashes", has_half_outer_dashes(dashes))
+            .attr("mid_symbols_per_spot", mid.symbols_per_spot)
+            .length("mid_symbol_distance", mid.distance)?
+            .optional("mid_symbol_placement", placement)
+            .flag(
+                "suppress_dash_symbol_at_ends",
+                dash.is_some_and(|dash| dash.suppress_at_ends),
+            )
+            .optional(
+                "scale_dash_symbol",
+                dash.is_some_and(|dash| !dash.scale_at_corners)
+                    .then_some(false),
+            )
+            .content(writer, |writer| {
+                if let Some(border) = &self.border {
+                    let (left, right) = match border.as_ref() {
+                        BorderStyle::SymmetricBorder { both } => (both, None),
+                        BorderStyle::AsymmetricBorder { left, right } => (left, Some(right)),
+                    };
+                    Tag::new("borders")
+                        .flag("borders_different", right.is_some())
+                        .content(writer, |writer| {
+                            left.write(writer, color_set)?;
+                            right.map_or(Ok(()), |right| right.write(writer, color_set))
+                        })?;
                 }
-                BorderStyle::AsymmetricBorder { left, right } => {
-                    writer.write_event(Event::Start(
-                        BytesStart::new("borders").with_attributes([("borders_different", "true")]),
-                    ))?;
-                    left.write(writer, color_set)?;
-                    right.write(writer, color_set)?;
-                    writer.write_event(Event::End(BytesEnd::new("borders")))?;
+                for (name, symbol) in [
+                    ("start_symbol", self.start_symbol.as_deref()),
+                    (
+                        "mid_symbol",
+                        self.mid_symbol.as_deref().map(|mid| &mid.symbol),
+                    ),
+                    ("end_symbol", self.end_symbol.as_deref()),
+                    ("dash_symbol", dash.map(|dash| &dash.symbol)),
+                ] {
+                    if let Some(symbol) = symbol {
+                        Tag::new(name).content(writer, |writer| symbol.write(writer, color_set))?;
+                    }
                 }
-            }
-        }
-        for (name, symbol) in [
-            ("start_symbol", self.start_symbol.as_deref()),
-            (
-                "mid_symbol",
-                self.mid_symbol.as_ref().map(|mid| &mid.symbol),
-            ),
-            ("end_symbol", self.end_symbol.as_deref()),
-            (
-                "dash_symbol",
-                self.dash_symbol.as_ref().map(|dash| &dash.symbol),
-            ),
-        ] {
-            if let Some(symbol) = symbol {
-                writer.write_event(Event::Start(BytesStart::new(name)))?;
-                symbol.write(writer, color_set)?;
-                writer.write_event(Event::End(BytesEnd::new(name)))?;
-            }
-        }
-        writer.write_event(Event::End(BytesEnd::new("line_symbol")))?;
-
-        Ok(())
+                Ok(())
+            })
     }
 }
 

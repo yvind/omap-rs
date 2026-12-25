@@ -9,7 +9,7 @@ mod text;
 use std::collections::BTreeMap;
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesStart;
 
 use crate::Code;
 use crate::colors::ColorSet;
@@ -20,6 +20,7 @@ use crate::symbols::{
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::tag::{Tag, new_line};
 use crate::xml::{Error, Result};
 
 /// A public component read from the file, to resolve once every symbol is
@@ -45,53 +46,33 @@ impl SymbolCommon {
         }
     }
 
-    /// Write the `<symbol>` opening tag and the `<description>` that follows it.
-    /// Only a symbol in the set has an `index`.
-    pub(in crate::xml) fn write_open<W: std::io::Write>(
+    /// Writes the `<symbol>` with the `body` of its kind. Only a symbol in the
+    /// set has an `index`.
+    pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_type: &str,
+        kind: SymbolKind,
         index: Option<usize>,
+        body: impl FnOnce(&mut Writer<W>) -> Result<()>,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("symbol").with_attributes([("type", symbol_type)]);
-        if let Some(index) = index {
-            bs.push_attribute(("id", index.to_string().as_str()));
-        }
-        bs.push_attribute(("code", self.code.to_string().as_str()));
-        if !self.name.is_empty() {
-            bs.push_attribute(("name", self.name.as_str()));
-        }
-        if self.is_hidden {
-            bs.push_attribute(("is_hidden", "true"));
-        }
-        if self.is_helper_symbol {
-            bs.push_attribute(("is_helper_symbol", "true"));
-        }
-        if self.is_protected {
-            bs.push_attribute(("is_protected", "true"));
-        }
-        writer.write_event(Event::Start(bs))?;
-
-        if !self.description.is_empty() {
-            writer.write_event(Event::Start(BytesStart::new("description")))?;
-            writer.write_event(Event::Text(BytesText::new(&self.description)))?;
-            writer.write_event(Event::End(BytesEnd::new("description")))?;
-        }
-        Ok(())
-    }
-
-    /// Write the `<icon>` and close the `<symbol>`.
-    pub(in crate::xml) fn write_close<W: std::io::Write>(
-        &self,
-        writer: &mut Writer<W>,
-    ) -> Result<()> {
-        if let Some(icon) = &self.custom_icon {
-            writer.write_event(Event::Empty(
-                BytesStart::new("icon").with_attributes([("src", icon.as_str())]),
-            ))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbol")))?;
-        Ok(())
+        Tag::new("symbol")
+            .attr("type", kind.type_id())
+            .optional("id", index)
+            .attr("code", self.code)
+            .optional("name", (!self.name.is_empty()).then_some(&self.name))
+            .flag("is_hidden", self.is_hidden)
+            .flag("is_helper_symbol", self.is_helper_symbol)
+            .flag("is_protected", self.is_protected)
+            .content(writer, |writer| {
+                if !self.description.is_empty() {
+                    Tag::new("description").text(writer, &self.description)?;
+                }
+                body(writer)?;
+                if let Some(icon) = &self.custom_icon {
+                    Tag::new("icon").attr("src", icon).empty(writer)?;
+                }
+                Ok(())
+            })
     }
 }
 
@@ -133,18 +114,23 @@ impl Symbol {
         color_set: &ColorSet,
         index: usize,
     ) -> Result<()> {
-        let common = self.common();
-        common.write_open(writer, self.kind().type_id(), Some(index))?;
-        match self {
+        let body = |writer: &mut Writer<W>| match self {
             Self::Line(symbol) => symbol.write_body(writer, color_set),
             Self::Area(symbol) => symbol.write_body(writer, color_set),
             Self::Point(symbol) => symbol.write_body(writer, color_set),
             Self::Text(symbol) => symbol.write_body(writer, color_set),
             Self::Rectangle(symbol) => outline(symbol).write_body(writer, color_set),
-            Self::CombinedArea(symbol) => symbol.write_body(writer, symbol_set, color_set),
-            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, color_set),
-        }?;
-        common.write_close(writer)
+            Self::CombinedArea(symbol) => {
+                symbol.write_body(writer, symbol_set, |part, writer| match part {
+                    AreaOrLineSymbol::Area(part) => part.write(writer, color_set),
+                    AreaOrLineSymbol::Line(part) => part.write(writer, color_set),
+                })
+            }
+            Self::CombinedLine(symbol) => symbol.write_body(writer, symbol_set, |part, writer| {
+                part.write(writer, color_set)
+            }),
+        };
+        self.common().write(writer, self.kind(), Some(index), body)
     }
 }
 
@@ -203,17 +189,17 @@ impl SymbolSet {
         writer: &mut Writer<W>,
         colors: &ColorSet,
     ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("symbols").with_attributes([
-            ("count", self.len().to_string().as_str()),
-            ("id", self.name.as_str()),
-        ])))?;
-        writer.get_mut().write_all(b"\n".as_slice())?;
-        for (index, symbol) in self.values().enumerate() {
-            symbol.write(writer, self, colors, index)?;
-            writer.get_mut().write_all(b"\n".as_slice())?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("symbols")))?;
-        Ok(())
+        Tag::new("symbols")
+            .attr("count", self.len())
+            .attr("id", &self.name)
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for (index, symbol) in self.values().enumerate() {
+                    symbol.write(writer, self, colors, index)?;
+                    new_line(writer)?;
+                }
+                Ok(())
+            })
     }
 
     /// Points each public component read from the file at the symbol it names.

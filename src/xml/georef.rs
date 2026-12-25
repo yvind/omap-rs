@@ -2,79 +2,76 @@
 
 use geo_types::Coord;
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
+use quick_xml::events::BytesStart;
 
 use crate::geo_referencing::{CrsType, GeoRef};
 use crate::xml::reader::{XmlReader, attr, attr_or};
+use crate::xml::tag::Tag;
 use crate::xml::units::rounded;
 use crate::xml::{Error, Result};
 
 impl GeoRef {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        let mut bytes_start = BytesStart::new("georeferencing")
-            .with_attributes([("scale", self.scale_denominator.to_string().as_str())]);
-        let scale_factor = rounded(self.combined_scale_factor(), 12);
-        if scale_factor != 1. {
-            bytes_start.push_attribute(("grid_scale_factor", scale_factor.to_string().as_str()));
-        }
-        if self.auxiliary_scale_factor.get() != 1. {
-            bytes_start.push_attribute((
-                "auxiliary_scale_factor",
-                self.auxiliary_scale_factor.get().to_string().as_str(),
-            ));
-        }
-        if self.declination_deg != 0. {
-            bytes_start.push_attribute(("declination", self.declination_deg.to_string().as_str()));
-        }
+        let grid_scale_factor = rounded(self.combined_scale_factor(), 12);
+        let auxiliary_scale_factor = self.auxiliary_scale_factor.get();
         let grivation = rounded(self.grivation_deg(), 12);
-        if grivation != 0. {
-            bytes_start.push_attribute(("grivation", grivation.to_string().as_str()));
-        }
+        Tag::new("georeferencing")
+            .attr("scale", self.scale_denominator)
+            .optional(
+                "grid_scale_factor",
+                (grid_scale_factor != 1.).then_some(grid_scale_factor),
+            )
+            .optional(
+                "auxiliary_scale_factor",
+                (auxiliary_scale_factor != 1.).then_some(auxiliary_scale_factor),
+            )
+            .nonzero("declination", self.declination_deg)
+            .nonzero("grivation", grivation)
+            .content(writer, |writer| {
+                if self.map_ref_point != Coord::zero() {
+                    // for some reason in mm and not µm, but y is flipped
+                    Tag::new("ref_point")
+                        .attr("x", self.map_ref_point.x)
+                        .attr("y", -self.map_ref_point.y)
+                        .empty(writer)?;
+                }
+                self.write_projected_crs(writer)?;
+                if self.crs_type != CrsType::Local {
+                    let crs = Tag::new("geographic_crs").attr("id", "Geographic coordinates");
+                    crs.content(writer, |writer| {
+                        Tag::new("spec")
+                            .attr("language", "PROJ.4")
+                            .text(writer, "+proj=latlong +datum=WGS84")?;
+                        Tag::new("ref_point_deg")
+                            .attr("lat", self.geographic_ref_point_deg.y)
+                            .attr("lon", self.geographic_ref_point_deg.x)
+                            .empty(writer)
+                    })?;
+                }
+                Ok(())
+            })
+    }
 
-        writer.write_event(Event::Start(bytes_start))?;
-        if self.map_ref_point != Coord::zero() {
-            // for some reason in mm and not µm, but y is flipped
-            writer.write_event(Event::Empty(BytesStart::new("ref_point").with_attributes(
-                [
-                    ("x", self.map_ref_point.x.to_string().as_str()),
-                    ("y", (-self.map_ref_point.y).to_string().as_str()),
-                ],
-            )))?;
-        }
-
-        let is_local_crs = matches!(self.crs_type, CrsType::Local);
-        self.crs_type.write(writer)?;
-        if self.projected_ref_point != Coord::zero() {
-            writer.write_event(Event::Empty(BytesStart::new("ref_point").with_attributes(
-                [
-                    ("x", self.projected_ref_point.x.to_string().as_str()),
-                    ("y", self.projected_ref_point.y.to_string().as_str()),
-                ],
-            )))?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("projected_crs")))?;
-
-        if !is_local_crs {
-            writer.write_event(Event::Start(
-                BytesStart::new("geographic_crs")
-                    .with_attributes([("id", "Geographic coordinates")]),
-            ))?;
-            writer.write_event(Event::Start(
-                BytesStart::new("spec").with_attributes([("language", "PROJ.4")]),
-            ))?;
-            writer.write_event(Event::Text(BytesText::new("+proj=latlong +datum=WGS84")))?;
-            writer.write_event(Event::End(BytesEnd::new("spec")))?;
-            writer.write_event(Event::Empty(
-                BytesStart::new("ref_point_deg").with_attributes([
-                    ("lat", self.geographic_ref_point_deg.y.to_string().as_str()),
-                    ("lon", self.geographic_ref_point_deg.x.to_string().as_str()),
-                ]),
-            ))?;
-            writer.write_event(Event::End(BytesEnd::new("geographic_crs")))?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("georeferencing")))?;
-        Ok(())
+    fn write_projected_crs<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
+        let (id, parameter) = projected_crs(&self.crs_type);
+        let spec = self.crs_type.proj_string().zip(parameter);
+        Tag::new("projected_crs")
+            .attr("id", id)
+            .content(writer, |writer| {
+                if let Some((spec, parameter)) = spec {
+                    Tag::new("spec")
+                        .attr("language", "PROJ.4")
+                        .text(writer, &spec)?;
+                    Tag::new("parameter").text(writer, &parameter)?;
+                }
+                if self.projected_ref_point != Coord::zero() {
+                    Tag::new("ref_point")
+                        .attr("x", self.projected_ref_point.x)
+                        .attr("y", self.projected_ref_point.y)
+                        .empty(writer)?;
+                }
+                Ok(())
+            })
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
@@ -163,56 +160,20 @@ fn parse_projected_crs<R: std::io::BufRead>(
     Ok((crs_type, ref_point))
 }
 
-impl CrsType {
-    pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        let (id, proj_str, parameter) = match &self {
-            Self::Local => {
-                writer.write_event(Event::Start(
-                    BytesStart::new("projected_crs").with_attributes([("id", "Local")]),
-                ))?;
-                return Ok(());
-            }
-            Self::Epsg(code) => ("EPSG", format!("+init=epsg:{code}"), format!("{code}")),
-            Self::Proj4(proj_string) => ("PROJ.4", proj_string.clone(), proj_string.clone()),
-            Self::GaussKrueger(code) => {
-                let lon = 3 * (code.get() as u16);
-                let x = 500_000 + (code.get() as u32 * 1_000_000);
-                (
-                    "Gauss-Krueger, datum: Potsdam",
-                    format!(
-                        "+proj=tmerc +lat_0=0 +lon_0={lon} +k=1.000000 +x_0={x} +y_0=0 +ellps=bessel +datum=potsdam +units=m +no_defs"
-                    ),
-                    format!("{}", code.get()),
-                )
-            }
-            Self::Utm(code) => {
-                let (proj_str, param_str) = if code.get() < 0 {
-                    (
-                        format!("+proj=utm +datum=WGS84 +zone={} +south", code.get().abs()),
-                        format!("{} S", code.get().abs()),
-                    )
-                } else {
-                    (
-                        format!("+proj=utm +datum=WGS84 +zone={}", code.get().abs()),
-                        format!("{} N", code.get().abs()),
-                    )
-                };
-                ("UTM", proj_str, param_str)
-            }
-        };
-        writer.write_event(Event::Start(
-            BytesStart::new("projected_crs").with_attributes([("id", id)]),
-        ))?;
-        writer.write_event(Event::Start(
-            BytesStart::new("spec").with_attributes([("language", "PROJ.4")]),
-        ))?;
-        writer.write_event(Event::Text(BytesText::new(&proj_str)))?;
-        writer.write_event(Event::End(BytesEnd::new("spec")))?;
-        writer.write_event(Event::Start(BytesStart::new("parameter")))?;
-        writer.write_event(Event::Text(BytesText::new(&parameter)))?;
-        writer.write_event(Event::End(BytesEnd::new("parameter")))?;
-
-        Ok(())
+/// The name Mapper has for the kind of `crs`, and its parameter.
+fn projected_crs(crs: &CrsType) -> (&'static str, Option<String>) {
+    match crs {
+        CrsType::Local => ("Local", None),
+        CrsType::Epsg(code) => ("EPSG", Some(code.to_string())),
+        CrsType::Proj4(spec) => ("PROJ.4", Some(spec.clone())),
+        CrsType::GaussKrueger(code) => (
+            "Gauss-Krueger, datum: Potsdam",
+            Some(code.get().to_string()),
+        ),
+        CrsType::Utm(code) => {
+            let hemisphere = if code.get() < 0 { 'S' } else { 'N' };
+            ("UTM", Some(format!("{} {hemisphere}", code.get().abs())))
+        }
     }
 }
 

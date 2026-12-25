@@ -1,7 +1,7 @@
 //! The `<parts>` section: the map parts and the objects in them.
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
 use crate::objects::MapObject;
 use crate::parts::{MapPart, MapParts};
@@ -9,6 +9,7 @@ use crate::symbols::SymbolSet;
 use crate::xml::Result;
 use crate::xml::objects::geometry_is_empty;
 use crate::xml::reader::{XmlReader, attr_or};
+use crate::xml::tag::{Tag, new_line};
 
 impl MapPart {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
@@ -42,24 +43,21 @@ impl MapPart {
             .filter(|object| !geometry_is_empty(object))
             .count();
 
-        writer.write_event(Event::Start(
-            BytesStart::new("part").with_attributes([("name", self.name.as_str())]),
-        ))?;
-        writer.write_event(Event::Start(
-            BytesStart::new("objects")
-                .with_attributes([("count", object_count.to_string().as_str())]),
-        ))?;
-        writer.get_mut().write_all(b"\n")?;
-        for object in &self.objects {
-            if geometry_is_empty(object) {
-                continue;
-            }
-            object.write(writer, symbols)?;
-            writer.get_mut().write_all(b"\n")?;
-        }
-        writer.write_event(Event::End(BytesEnd::new("objects")))?;
-        writer.write_event(Event::End(BytesEnd::new("part")))?;
-        Ok(())
+        Tag::new("part")
+            .attr("name", &self.name)
+            .content(writer, |writer| {
+                let objects = Tag::new("objects").attr("count", object_count);
+                objects.content(writer, |writer| {
+                    new_line(writer)?;
+                    for object in &self.objects {
+                        if !geometry_is_empty(object) {
+                            object.write(writer, symbols)?;
+                            new_line(writer)?;
+                        }
+                    }
+                    Ok(())
+                })
+            })
     }
 }
 
@@ -69,19 +67,17 @@ impl MapParts {
         writer: &mut Writer<W>,
         symbols: &SymbolSet,
     ) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("parts").with_attributes([
-            ("count", self.0.len().to_string().as_str()),
-            ("current", "0"),
-        ])))?;
-        writer.get_mut().write_all(b"\n")?;
-
-        for part in &self.0 {
-            part.write(writer, symbols)?;
-            writer.get_mut().write_all(b"\n")?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("parts")))?;
-        Ok(())
+        Tag::new("parts")
+            .attr("count", self.0.len())
+            .attr("current", 0)
+            .content(writer, |writer| {
+                new_line(writer)?;
+                for part in &self.0 {
+                    part.write(writer, symbols)?;
+                    new_line(writer)?;
+                }
+                Ok(())
+            })
     }
 
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
