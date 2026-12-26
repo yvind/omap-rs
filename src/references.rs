@@ -23,8 +23,8 @@ use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleOb
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
     DashSymbol, Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol,
-    LineSymbolBorder, MidSymbol, PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId,
-    Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
+    LineSymbolBorder, MidSymbol, PatternKind, PointSymbol, PointSymbolId, RectangleSymbol,
+    RectangleSymbolId, Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -217,6 +217,7 @@ references_of_fields! {
     DashSymbol { symbol }
     LineSymbolBorder { color }
     AreaSymbol { color, patterns }
+    FillPattern { kind }
     TextSymbol { color, line_below, framing, framing_symbol }
     LineBelow { color }
     Framing { color }
@@ -257,9 +258,9 @@ references_of_variants! {
         SymmetricBorder { both } => both;
         AsymmetricBorder { left, right } => left, right;
     }
-    FillPattern {
-        LinePattern { line_color, .. } => line_color;
-        PointPattern { point, .. } => point;
+    PatternKind {
+        Lines { color, .. } => color;
+        Points { point, .. } => point;
     }
     AreaOrLineSymbol {
         Area(symbol) => symbol;

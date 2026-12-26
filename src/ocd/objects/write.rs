@@ -21,7 +21,7 @@ use crate::ocd::symbols::raw::{BaseSymbol, SymbolType};
 use crate::ocd::symbols::{WrittenSymbols, is_empty};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
-use crate::symbols::{AreaOrLineSymbol, FillPattern, Symbol, SymbolId, SymbolSet};
+use crate::symbols::{AreaOrLineSymbol, Symbol, SymbolId, SymbolSet};
 use crate::warning::{Issue, Warnings};
 
 /// The symbol number of an object without a symbol.
@@ -205,12 +205,10 @@ impl SymbolTraits {
                 CornerDashPoint::AsCorner
             },
             is_mark_lost: is_dashed && has_dash_symbol,
-            has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {
-                match pattern {
-                    FillPattern::LinePattern { rotatable, .. }
-                    | FillPattern::PointPattern { rotatable, .. } => !rotatable,
-                }
-            }),
+            has_fixed_pattern: areas
+                .iter()
+                .flat_map(|area| &area.patterns)
+                .any(|pattern| !pattern.rotatable),
         }
     }
 }

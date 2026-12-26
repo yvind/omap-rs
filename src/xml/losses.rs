@@ -6,8 +6,8 @@
 use crate::colors::BlendMode;
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry, VirtualGap};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
-    OuterDashes, PointSymbol, Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, Element, FramingMode, JoinStyle, LineSymbol, OuterDashes,
+    PatternKind, PointSymbol, Symbol, TextSymbol,
 };
 use crate::warning::{Issue, Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -112,11 +112,11 @@ fn point_issues(point: &PointSymbol) -> Vec<Issue> {
 fn area_issues(area: &AreaSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
     for pattern in &area.patterns {
-        if let FillPattern::PointPattern {
+        if let PatternKind::Points {
             irregularity,
             point,
             ..
-        } = pattern
+        } = &pattern.kind
         {
             if !irregularity.is_regular() {
                 issues.push(Issue::IrregularPattern);

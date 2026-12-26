@@ -3,12 +3,13 @@
 use std::str::FromStr;
 
 use quick_xml::Writer;
-use quick_xml::events::{BytesEnd, BytesStart, Event};
+use quick_xml::events::BytesStart;
 
 use crate::Code;
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaSymbol, ClippingOption, FillPattern, Irregularity, PointSymbol, SymbolCommon, SymbolKind,
+    AreaSymbol, ClippingOption, FillPattern, Irregularity, PatternKind, PointSymbol, SymbolCommon,
+    SymbolKind,
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, bad_attribute, color, length, required};
@@ -35,110 +36,58 @@ impl FillPattern {
         reader: &mut XmlReader<R>,
         colors: &FileColors,
     ) -> Result<Self> {
-        let angle = attr(element, "angle")?.unwrap_or(0.);
-        let clip_options = attr(element, "no_clipping")?.unwrap_or_default();
-        let rotatable = attr(element, "rotatable")?.unwrap_or(false);
-        let line_spacing = length(element, "line_spacing", 0)?;
-        let line_offset = length(element, "line_offset", 0)?;
-        let offset_along_line = length(element, "offset_along_line", 0)?;
         let point = PointSymbol::parse_in(reader, "pattern", colors)?;
-
-        match required::<u8>(element, "type")? {
-            1 => Ok(Self::LinePattern {
-                angle,
-                line_spacing,
-                line_offset,
-                line_color: color(element, "color", colors)?,
-                line_width: length(element, "line_width", 0)?,
-                rotatable,
-            }),
-            2 => Ok(Self::PointPattern {
-                clip_options,
-                angle,
-                line_spacing,
-                line_offset,
-                offset_along_line,
-                point_distance: length(element, "point_distance", 0)?,
-                point: *point.ok_or(Error::MissingElement("symbol"))?,
-                irregularity: Irregularity::default(),
-                rotatable,
-            }),
-            unknown => Err(bad_attribute(element, "type", unknown)),
-        }
+        Ok(Self {
+            angle: attr(element, "angle")?.unwrap_or(0.),
+            line_spacing: length(element, "line_spacing", 0)?,
+            line_offset: length(element, "line_offset", 0)?,
+            rotatable: attr(element, "rotatable")?.unwrap_or(false),
+            kind: match required::<u8>(element, "type")? {
+                1 => PatternKind::Lines {
+                    color: color(element, "color", colors)?,
+                    width: length(element, "line_width", 0)?,
+                },
+                2 => PatternKind::Points {
+                    point: *point.ok_or(Error::MissingElement("symbol"))?,
+                    distance: length(element, "point_distance", 0)?,
+                    offset_along_line: length(element, "offset_along_line", 0)?,
+                    clip_options: attr(element, "no_clipping")?.unwrap_or_default(),
+                    irregularity: Irregularity::default(),
+                },
+                unknown => return Err(bad_attribute(element, "type", unknown)),
+            },
+        })
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        match self {
-            Self::LinePattern {
-                angle,
-                line_spacing,
-                line_offset,
-                line_color,
-                line_width,
-                rotatable,
-            } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "1"), ("angle", angle.to_string().as_str())]);
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute(("offset_along_line", "0"));
-                bs.push_attribute(("color", line_color.to_index(color_set).to_string().as_str()));
-                bs.push_attribute((
-                    "line_width",
-                    line_width.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Empty(bs))?;
-            }
-            Self::PointPattern {
-                clip_options,
-                angle,
-                line_spacing,
-                line_offset,
-                offset_along_line,
-                point_distance,
+        let (pattern_type, clip_options) = match self.kind {
+            PatternKind::Lines { .. } => (1, ClippingOption::default()),
+            PatternKind::Points { clip_options, .. } => (2, clip_options),
+        };
+        let is_clipped = clip_options == ClippingOption::ClipElementsAtBoundary;
+        let tag = Tag::new("pattern")
+            .attr("type", pattern_type)
+            .attr("angle", self.angle)
+            .optional("no_clipping", (!is_clipped).then_some(clip_options as u8))
+            .flag("rotatable", self.rotatable)
+            .length("line_spacing", self.line_spacing)?
+            .length("line_offset", self.line_offset)?;
+        match &self.kind {
+            PatternKind::Lines { color, width } => tag
+                .attr("offset_along_line", 0)
+                .attr("color", color.to_index(color_set))
+                .length("line_width", *width)?
+                .empty(writer),
+            PatternKind::Points {
                 point,
-                irregularity: _,
-                rotatable,
-            } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "2"), ("angle", angle.to_string().as_str())]);
-                if *clip_options as u8 > 0 {
-                    bs.push_attribute(("no_clipping", (*clip_options as u8).to_string().as_str()));
-                }
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "offset_along_line",
-                    offset_along_line.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "point_distance",
-                    point_distance.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Start(bs))?;
-                point.write(writer, color_set)?;
-                writer.write_event(Event::End(BytesEnd::new("pattern")))?;
-            }
+                distance,
+                offset_along_line,
+                ..
+            } => tag
+                .length("offset_along_line", *offset_along_line)?
+                .length("point_distance", *distance)?
+                .content(writer, |writer| point.write(writer, color_set)),
         }
-        Ok(())
     }
 }
 

@@ -8,8 +8,8 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
-    Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PointSymbol, RectangleGrid,
-    RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextSymbol,
+    Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PatternKind, PointSymbol,
+    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextSymbol,
 };
 use omap::{Code, Omap, UnitF64};
 
@@ -82,17 +82,16 @@ fn framing_that_mapper_lacks_is_left_out() {
 #[test]
 fn an_irregular_pattern_becomes_regular() {
     let area = |irregularity| {
-        AreaSymbol::new(code(), "area").with_pattern(FillPattern::PointPattern {
-            clip_options: ClippingOption::default(),
-            angle: 0.,
-            line_spacing: mm(1.),
-            line_offset: mm(0.),
-            offset_along_line: mm(0.),
-            point_distance: mm(1.),
-            point: point(),
-            irregularity,
-            rotatable: true,
-        })
+        AreaSymbol::new(code(), "area").with_pattern(FillPattern::new(
+            mm(1.),
+            PatternKind::Points {
+                point: point(),
+                distance: mm(1.),
+                offset_along_line: mm(0.),
+                clip_options: ClippingOption::default(),
+                irregularity,
+            },
+        ))
     };
     let (read, warnings) = symbol_through(
         "omap",
