@@ -2,6 +2,8 @@
 
 #![cfg(feature = "xml")]
 
+use std::fmt::Write as _;
+
 use omap::geo_types::LineString;
 use omap::objects::{LineObject, MapObject};
 use omap::symbols::{
@@ -82,6 +84,51 @@ fn a_line_with_an_empty_component_reads_back_with_its_objects() {
     );
     let object = read.iter_all_objects().next().expect("is kept");
     assert!(matches!(object, MapObject::Line(_)), "{object:?}");
+}
+
+/// Each symbol is a part of the next. Reading them takes no longer for each that
+/// was read before.
+#[test]
+fn a_long_chain_of_combined_symbols_is_read() {
+    const LENGTH: usize = 20_000;
+    let mut map = Omap::new(omap::Standard::Isom15000.scale_denominator());
+    map.symbol_set.add(LineSymbol::new(Code::default(), "line"));
+    let mut file = Vec::new();
+    xml::write(&map, &mut file).expect("writes");
+    let file = String::from_utf8(file).expect("is UTF-8");
+    let chain = |last_part: usize| {
+        let mut symbols = String::new();
+        // Backwards, so that no symbol comes after its part.
+        for id in 1..=LENGTH {
+            let part = if id == LENGTH { last_part } else { id + 1 };
+            write!(
+                symbols,
+                r#"<symbol type="16" id="{id}"><combined_symbol parts="1"><part symbol="{part}"/></combined_symbol></symbol>"#
+            )
+            .expect("a string takes text");
+        }
+        xml::read(
+            file.replace("</symbols>", &format!("{symbols}</symbols>"))
+                .as_bytes(),
+        )
+    };
+
+    let read = chain(0).expect("reads");
+    let kinds = read.symbol_set.values().skip(1).map(Symbol::kind);
+    assert_eq!(
+        kinds
+            .filter(|kind| *kind == SymbolKind::CombinedLine)
+            .count(),
+        LENGTH
+    );
+    assert!(matches!(
+        chain(1),
+        Err(xml::Error::Domain(omap::Error::Cycle))
+    ));
+    assert!(matches!(
+        chain(LENGTH + 1),
+        Err(xml::Error::UnknownSymbol(unknown)) if unknown == LENGTH + 1
+    ));
 }
 
 /// A handle that cannot name the new kind stops resolving, and is written as

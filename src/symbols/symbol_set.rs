@@ -204,7 +204,7 @@ impl SymbolSet {
 /// An order of the symbols in which each comes after its own components, or
 /// `None` if a symbol contains itself. `components` has those of each symbol, and
 /// `index_of` gives the index of a component, which must be in range.
-fn components_first<T>(
+pub(crate) fn components_first<T>(
     components: &[Vec<T>],
     index_of: impl Fn(&T) -> usize,
 ) -> Option<Vec<usize>> {
