@@ -123,7 +123,7 @@ pub struct TextObject {
     )]
     /// The tags of the object.
     pub tags: Tags,
-    /// Weak reference to the text symbol used to render this object.
+    /// The symbol the object is drawn with.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
     pub geometry: TextGeometry,

@@ -156,7 +156,6 @@ impl GeoRef {
         })
     }
 
-    #[cfg(feature = "geo_ref")]
     fn get_convergence_and_grid_scale_factor(
         local_proj: &CrsDef,
         geo_ref_point_deg: Coord,
@@ -207,7 +206,6 @@ impl GeoRef {
         Ok((convergence.to_degrees(), grid_scale_factor.try_into()?))
     }
 
-    #[cfg(feature = "geo_ref")]
     fn get_elevation_scale_factor(geo_ref_point_deg: Coord, meters_above_sea_level: f64) -> f64 {
         // this is (ellipsoid_radius / (ellipsoid_radius + m_above_ellipsoid))
         //
@@ -223,7 +221,6 @@ impl GeoRef {
         ellipsoid_radius / (ellipsoid_radius + meters_above_sea_level)
     }
 
-    #[cfg(feature = "geo_ref")]
     fn get_declination(
         geo_ref_point_deg: Coord,
         meters_above_sea_level: f64,
