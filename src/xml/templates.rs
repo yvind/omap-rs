@@ -9,9 +9,8 @@ use quick_xml::events::BytesStart;
 use crate::NonNegativeF64;
 use crate::geo_referencing::GeoRef;
 use crate::templates::{
-    GdalTemplate, ImageTemplate, MapTemplate, Matrix3x3, OgrTemplate, PassPoint, Template,
-    TemplateCommon, TemplateDefaults, TemplateEntry, TemplateTransform, TemplateTransformations,
-    Templates, TrackTemplate, VectorGeoreferencing,
+    Matrix3x3, PassPoint, Template, TemplateCommon, TemplateDefaults, TemplateEntry, TemplateKind,
+    TemplateTransform, TemplateTransformations, Templates, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
 use crate::xml::reader::{XmlReader, attr, attr_or, coord, coord_or_zero};
@@ -80,7 +79,7 @@ impl Templates {
         &self,
         writer: &mut Writer<W>,
     ) -> Result<Vec<TemplateVisibility>> {
-        let is_open = |entry: &&TemplateEntry| entry.template.common().is_open;
+        let is_open = |entry: &&TemplateEntry| entry.template.common.is_open;
         let open_behind = self.behind.iter().filter(is_open).count();
         let closed = self.iter().filter(|entry| !is_open(entry));
         let entries: Vec<_> = self.iter().filter(is_open).chain(closed).collect();
@@ -151,34 +150,32 @@ impl Template {
         };
 
         let template_type = attr_or(element, "type", String::new());
-        let template = match template_type.as_str() {
-            "TemplateTrack" => Self::Track(TrackTemplate {
-                common,
-                georeferencing,
-            }),
-            "TemplateMap" => Self::Map(MapTemplate { common }),
-            "GdalTemplate" => Self::Gdal(GdalTemplate {
-                common,
+        let kind = match template_type.as_str() {
+            "TemplateImage" => TemplateKind::Image {
                 crs_spec: georeferencing.crs_spec,
-            }),
-            "OgrTemplate" => Self::Ogr(OgrTemplate {
-                common,
-                georeferencing,
-            }),
-            "TemplateImage" => Self::Image(ImageTemplate {
-                common,
+            },
+            "TemplateMap" => TemplateKind::Map,
+            "TemplateTrack" => TemplateKind::Track(georeferencing),
+            "GdalTemplate" => TemplateKind::Gdal {
                 crs_spec: georeferencing.crs_spec,
-            }),
+            },
+            "OgrTemplate" => TemplateKind::Ogr(georeferencing),
             _ => return Err(Error::UnknownTemplateType(template_type)),
         };
-        Ok(template)
+        Ok(Self { common, kind })
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
-        let common = self.common();
-
+        let common = &self.common;
+        let template_type = match self.kind {
+            TemplateKind::Image { .. } => "TemplateImage",
+            TemplateKind::Map => "TemplateMap",
+            TemplateKind::Track(_) => "TemplateTrack",
+            TemplateKind::Gdal { .. } => "GdalTemplate",
+            TemplateKind::Ogr(_) => "OgrTemplate",
+        };
         Tag::new("template")
-            .attr("type", self.type_name())
+            .attr("type", template_type)
             .attr("open", common.is_open)
             .attr("name", &common.name)
             .attr("path", common.path.to_string_lossy())
@@ -189,12 +186,14 @@ impl Template {
                 if let Some(transformations) = &common.transformations {
                     transformations.write(writer)?;
                 }
-                match self {
-                    Self::Image(t) => write_crs_spec(writer, t.crs_spec.as_deref()),
-                    Self::Gdal(t) => write_crs_spec(writer, t.crs_spec.as_deref()),
-                    Self::Track(t) => t.georeferencing.write(writer),
-                    Self::Ogr(t) => t.georeferencing.write(writer),
-                    Self::Map(_) => Ok(()),
+                match &self.kind {
+                    TemplateKind::Image { crs_spec } | TemplateKind::Gdal { crs_spec } => {
+                        write_crs_spec(writer, crs_spec.as_deref())
+                    }
+                    TemplateKind::Track(georeferencing) | TemplateKind::Ogr(georeferencing) => {
+                        georeferencing.write(writer)
+                    }
+                    TemplateKind::Map => Ok(()),
                 }
             })
     }

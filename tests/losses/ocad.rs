@@ -14,7 +14,7 @@ use omap::symbols::{
     TextSymbol,
 };
 use omap::templates::{
-    ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
+    Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
     TemplateTransformations,
 };
 use omap::view::GridUnit;
@@ -963,10 +963,10 @@ fn what_templates_lose_is_reported() {
     };
     let mut map = empty_map();
     map.templates.in_front.push(TemplateEntry {
-        template: Template::Image(ImageTemplate {
+        template: Template {
             common,
-            crs_spec: None,
-        }),
+            kind: TemplateKind::Image { crs_spec: None },
+        },
         visibility: Default::default(),
     });
     let expected = ["behind the map", "georeferenced template", "shear"];
