@@ -43,14 +43,14 @@ impl FromStr for UtmCode {
     fn from_str(s: &str) -> Result<Self> {
         let mut parts = s.split_whitespace();
 
+        // Without a sign.
         let zone: u8 = parts.next().ok_or(Error::InvalidGeoreferencing)?.parse()?;
-        let sign = if parts.next() == Some("S") { -1 } else { 1 };
-
-        if (1..=60).contains(&zone) {
-            Ok(Self(zone as i8 * sign))
+        let zone = i8::try_from(zone)?;
+        Self::new(if parts.next() == Some("S") {
+            -zone
         } else {
-            Err(Error::InvalidGeoreferencing)
-        }
+            zone
+        })
     }
 }
 
@@ -81,13 +81,7 @@ impl FromStr for GaussKrueger {
     type Err = Error;
 
     fn from_str(s: &str) -> Result<Self> {
-        let zone: u8 = s.parse()?;
-
-        if (1..=119).contains(&zone) {
-            Ok(Self(zone))
-        } else {
-            Err(Error::InvalidGeoreferencing)
-        }
+        Self::new(s.parse()?)
     }
 }
 
