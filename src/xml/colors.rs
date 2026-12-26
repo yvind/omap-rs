@@ -1,10 +1,11 @@
 //! The `<colors>` section: the color set in priority order.
 
+use std::collections::HashMap;
+
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
 use crate::NonNegativeF64;
-use crate::arena::Arena;
 use crate::colors::{
     BlendMode, Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor,
     MixedColorValues, Rgb, Source, SpotColor, SpotColorValues, SymbolColor,
@@ -18,12 +19,12 @@ use crate::xml::units::rounded;
 /// The colors read from a file, in the order of the file. Symbols refer to a
 /// color by its place there, whatever its priority.
 #[derive(Debug, Default)]
-pub(in crate::xml) struct FileColors(Vec<ColorId>);
+pub(in crate::xml) struct FileColors(Vec<Option<ColorId>>);
 
 impl FileColors {
     /// The color at `index` in the file.
     pub(in crate::xml) fn get(&self, index: i32) -> Option<ColorId> {
-        self.0.get(usize::try_from(index).ok()?).copied()
+        *self.0.get(usize::try_from(index).ok()?)?
     }
 }
 
@@ -33,52 +34,39 @@ impl ColorSet {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut XmlReader<R>,
     ) -> Result<(Self, FileColors)> {
-        let mut colors_and_components = Vec::new();
+        let mut read = Vec::new();
         reader.children("colors", |reader, name, element| {
             if name == "color" {
-                colors_and_components.push(Color::parse(reader, element)?);
+                read.push((read.len(), Color::parse(reader, element)?));
             }
             Ok(())
         })?;
+        read.sort_by_key(|(_, (priority, ..))| *priority);
 
-        let mut colors_and_components: Vec<_> =
-            colors_and_components.into_iter().enumerate().collect();
-        colors_and_components.sort_by_key(|(_, (priority, _, _))| *priority);
-        let mut color_set = Self(Arena::with_capacity(colors_and_components.len()));
-        let mut by_index = Vec::with_capacity(colors_and_components.len());
-        let mut by_priority = Vec::with_capacity(colors_and_components.len());
-        let mut all_components = Vec::with_capacity(colors_and_components.len());
-        for (index, (priority, color, components)) in colors_and_components {
-            let id = color_set.push(color);
-            by_index.push((index, id));
-            by_priority.push((priority, id));
-            all_components.push(components);
-        }
-        by_index.sort_by_key(|&(index, _)| index);
-        let file_colors = FileColors(by_index.into_iter().map(|(_, id)| id).collect());
+        let mut color_set = Self::new();
+        let mut file_colors = FileColors(vec![None; read.len()]);
         // Unlike a symbol, a mixed color refers to its components by priority.
-        let color_of = |priority: i32| {
-            let priority = usize::try_from(priority).ok()?;
-            let found = by_priority.binary_search_by_key(&priority, |&(p, _)| p);
-            Some(by_priority[found.ok()?].1)
-        };
-
-        for (position, components) in all_components.into_iter().enumerate() {
-            if components.is_empty() {
-                continue;
-            }
-            let resolved: Vec<ColorComponent> = components
+        let mut by_priority = HashMap::new();
+        let mut unresolved = Vec::new();
+        for (index, (priority, color, components)) in read {
+            let id = color_set.push(color);
+            file_colors.0[index] = Some(id);
+            by_priority.entry(priority).or_insert(id);
+            unresolved.push((id, components));
+        }
+        for (id, components) in unresolved {
+            let components = components
                 .into_iter()
                 .filter_map(|(priority, factor)| {
-                    let color = color_set.get(color_of(priority)?)?.as_spot()?;
+                    let color = by_priority.get(&usize::try_from(priority).ok()?)?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
-                        color,
+                        color: color_set.get(*color)?.as_spot()?,
                     })
                 })
                 .collect();
-            if let Some(Color::Mixed(color)) = color_set.color_by_priority_mut(position) {
-                color.components = resolved;
+            if let Some(Color::Mixed(color)) = color_set.get_mut(id) {
+                color.components = components;
             }
         }
 
