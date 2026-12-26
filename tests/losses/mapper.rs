@@ -8,8 +8,8 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
-    Irregularity, JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol,
-    ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextSymbol,
+    Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PointSymbol, RectangleGrid,
+    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -199,10 +199,13 @@ fn point() -> PointSymbol {
 
 #[test]
 fn a_second_mid_symbol_is_left_out() {
-    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(MidSymbol::new(point()));
     let (read, warnings) = symbol_through(
         "omap",
-        line.clone().with_second_mid_symbol(point()),
+        line.clone().with_mid_symbol(MidSymbol {
+            second: Some(point()),
+            ..MidSymbol::new(point())
+        }),
         &empty_map(),
     );
     assert_warns(&warnings, &["the second mid symbol was left out"]);
@@ -230,7 +233,7 @@ fn outer_dashes_of_their_own_length_become_full_or_half() {
 
 #[test]
 fn symbols_stop_shrinking_along_a_line() {
-    let line = LineSymbol::new(code(), "line").with_mid_symbol(point(), Default::default());
+    let line = LineSymbol::new(code(), "line").with_mid_symbol(MidSymbol::new(point()));
     let mut shrinking = line.clone();
     shrinking.shrinking = Some(Shrinking {
         towards: ShrinkTowards::End,
@@ -286,7 +289,10 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
 
 #[test]
 fn what_is_lost_inside_point_symbols_is_reported() {
-    let line = LineSymbol::new(Code::default(), "").with_second_mid_symbol(point());
+    let line = LineSymbol::new(Code::default(), "").with_mid_symbol(MidSymbol {
+        second: Some(point()),
+        ..MidSymbol::new(point())
+    });
     let path = LineString::from(vec![(0., 0.), (1., 0.)]);
     let with_line = point().with_element(Element::Line {
         symbol: Box::new(line),

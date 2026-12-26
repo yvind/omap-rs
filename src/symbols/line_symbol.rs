@@ -16,11 +16,8 @@ pub struct LineSymbol {
 
     /// Optional point symbol placed at the start of the line.
     pub start_symbol: Option<Box<PointSymbol>>,
-    /// Optional point symbol placed repeatedly along the line, as
-    /// `mid_symbol_style` says.
-    pub mid_symbol: Option<Box<PointSymbol>>,
-    /// Optional point symbol halfway between each two spots with the mid symbol.
-    pub second_mid_symbol: Option<Box<PointSymbol>>,
+    /// Optional point symbols placed repeatedly along the line.
+    pub mid_symbol: Option<Box<MidSymbol>>,
     /// Optional point symbol placed at the end of the line.
     pub end_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed on dash points.
@@ -32,8 +29,6 @@ pub struct LineSymbol {
     /// How the point symbols along the line get smaller, if they do.
     pub shrinking: Option<Shrinking>,
 
-    /// How to place the mid symbol. Has no effect without one.
-    pub mid_symbol_style: MidSymbolStyle,
     /// Whether to leave out the dash symbol at the line ends.
     pub suppress_dash_symbol_at_ends: bool,
     /// Whether the dash symbol is scaled at corners.
@@ -78,7 +73,6 @@ impl LineSymbol {
             border: None,
             start_symbol: None,
             mid_symbol: None,
-            second_mid_symbol: None,
             end_symbol: None,
             dash_symbol: None,
             switched_off: None,
@@ -88,7 +82,6 @@ impl LineSymbol {
             minimum_length: NonNegativeF64::default(),
             start_offset: NonNegativeF64::default(),
             end_offset: NonNegativeF64::default(),
-            mid_symbol_style: MidSymbolStyle::default(),
             suppress_dash_symbol_at_ends: false,
             scale_dash_symbol: true,
             is_dashed: false,
@@ -123,16 +116,9 @@ impl LineSymbol {
         self
     }
 
-    /// Set the mid symbol and how to place it (builder-style).
-    pub fn with_mid_symbol(mut self, symbol: PointSymbol, style: MidSymbolStyle) -> Self {
+    /// Set the mid symbol (builder-style).
+    pub fn with_mid_symbol(mut self, symbol: MidSymbol) -> Self {
         self.mid_symbol = Some(Box::new(symbol));
-        self.mid_symbol_style = style;
-        self
-    }
-
-    /// Set the second mid symbol, between the mid symbols (builder-style).
-    pub fn with_second_mid_symbol(mut self, symbol: PointSymbol) -> Self {
-        self.second_mid_symbol = Some(Box::new(symbol));
         self
     }
 
@@ -193,7 +179,7 @@ impl LineSymbol {
 pub struct SwitchedOffSymbols {
     /// For [`LineSymbol::start_symbol`].
     pub start: Option<PointSymbol>,
-    /// For [`LineSymbol::second_mid_symbol`].
+    /// For [`MidSymbol::second`], or the mid symbol itself if there is none.
     pub second_mid: Option<PointSymbol>,
     /// For [`LineSymbol::end_symbol`].
     pub end: Option<PointSymbol>,
@@ -234,10 +220,14 @@ pub struct Shrinking {
     pub shrinks_width: bool,
 }
 
-/// How the mid symbol of a line is placed.
+/// Point symbols placed repeatedly along a line, and how.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MidSymbolStyle {
+pub struct MidSymbol {
+    /// The symbol to place.
+    pub symbol: PointSymbol,
+    /// Optional symbol halfway between each two spots with the first.
+    pub second: Option<PointSymbol>,
     /// Number of mid symbols per placement spot.
     pub symbols_per_spot: u16,
     /// Distance in mm between the symbols at a spot.
@@ -252,9 +242,12 @@ pub struct MidSymbolStyle {
     pub placement: MidSymbolPlacement,
 }
 
-impl Default for MidSymbolStyle {
-    fn default() -> Self {
+impl MidSymbol {
+    /// One `symbol` at each spot, and at least one on the line.
+    pub fn new(symbol: PointSymbol) -> Self {
         Self {
+            symbol,
+            second: None,
             symbols_per_spot: 1,
             distance: NonNegativeF64::default(),
             minimum_count: 0,

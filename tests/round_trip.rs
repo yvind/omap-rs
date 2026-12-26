@@ -176,6 +176,12 @@ impl Node {
                     self.text = format!("{before};{x} {y} 0;");
                 }
             }
+            // How to place a mid symbol, without one.
+            "line_symbol" if !self.children.iter().any(|child| child.name == "mid_symbol") => {
+                self.attributes.retain(|name, _| {
+                    !name.contains("mid_symbol") && name != "show_at_least_one_symbol"
+                });
+            }
             // A code is compared by its numbers.
             "symbol" => {
                 if let Some(code) = self.attributes.get_mut("code") {

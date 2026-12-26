@@ -8,7 +8,7 @@ use quick_xml::{Reader, Writer};
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
     BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, SymbolCommon, SymbolKind,
+    MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, SymbolCommon, SymbolKind,
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
@@ -115,6 +115,26 @@ impl LineSymbolBorder {
     }
 }
 
+impl MidSymbol {
+    /// `symbol`, placed as the attributes of the `<line_symbol>` element say.
+    fn parse(symbol: PointSymbol, line: &BytesStart<'_>) -> Result<Self> {
+        let count = |name: &str, default: u16| -> Result<u16> {
+            Ok(try_get_attr_raw(line, name)?.unwrap_or(default))
+        };
+        let distance = try_get_attr_raw(line, "mid_symbol_distance")?.unwrap_or(0);
+        Ok(Self {
+            symbol,
+            second: None,
+            symbols_per_spot: count("mid_symbols_per_spot", 1)?,
+            distance: NonNegativeF64::from_file_value(distance),
+            minimum_count: count("minimum_mid_symbol_count", 0)?,
+            minimum_count_when_closed: count("minimum_mid_symbol_count_when_closed", 0)?,
+            show_at_least_one: try_get_attr_raw(line, "show_at_least_one_symbol")?.unwrap_or(false),
+            placement: try_get_attr_raw(line, "mid_symbol_placement")?.unwrap_or_default(),
+        })
+    }
+}
+
 impl LineSymbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
@@ -125,18 +145,26 @@ impl LineSymbol {
             common: attributes,
             ..Self::new(Code::default(), "")
         };
+        // The settings of the mid symbol come before it.
+        let mut attributes = BytesStart::new("line_symbol");
 
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(e) => match e.local_name().as_ref() {
                     "description" => symbol.common.description = read_text(reader)?,
-                    "line_symbol" => symbol.parse_attributes(&e, color_set)?,
+                    "line_symbol" => {
+                        symbol.parse_attributes(&e, color_set)?;
+                        attributes = e.into_owned();
+                    }
                     "start_symbol" => {
                         symbol.start_symbol = Self::parse_sub_point_symbol(reader, color_set)?;
                     }
                     "mid_symbol" => {
-                        symbol.mid_symbol = Self::parse_sub_point_symbol(reader, color_set)?;
+                        symbol.mid_symbol = Self::parse_sub_point_symbol(reader, color_set)?
+                            .map(|mid| MidSymbol::parse(*mid, &attributes))
+                            .transpose()?
+                            .map(Box::new);
                     }
                     "end_symbol" => {
                         symbol.end_symbol = Self::parse_sub_point_symbol(reader, color_set)?;
@@ -194,15 +222,6 @@ impl LineSymbol {
         self.segment_length = length("segment_length", 4000)?;
         self.end_length = length("end_length", 0)?;
 
-        self.mid_symbol_style = MidSymbolStyle {
-            symbols_per_spot: try_get_attr_raw(e, "mid_symbols_per_spot")?.unwrap_or(1),
-            distance: length("mid_symbol_distance", 0)?,
-            minimum_count: try_get_attr_raw(e, "minimum_mid_symbol_count")?.unwrap_or(0),
-            minimum_count_when_closed: try_get_attr_raw(e, "minimum_mid_symbol_count_when_closed")?
-                .unwrap_or(0),
-            show_at_least_one: flag("show_at_least_one_symbol", false)?,
-            placement: try_get_attr_raw(e, "mid_symbol_placement")?.unwrap_or_default(),
-        };
         self.suppress_dash_symbol_at_ends = flag("suppress_dash_symbol_at_ends", false)?;
         self.scale_dash_symbol = flag("scale_dash_symbol", true)?;
         Ok(())
@@ -320,7 +339,10 @@ impl LineSymbol {
         push("segment_length", &self.segment_length.to_file_value()?);
         push("end_length", &self.end_length.to_file_value()?);
 
-        let mid = &self.mid_symbol_style;
+        // Also without a mid symbol: Mapper would place none of one added later,
+        // as it takes a missing `mid_symbols_per_spot` for 0.
+        let unused = MidSymbol::new(PointSymbol::new(Code::default(), ""));
+        let mid = self.mid_symbol.as_deref().unwrap_or(&unused);
         if mid.show_at_least_one {
             push("show_at_least_one_symbol", &true);
         }
@@ -373,10 +395,13 @@ impl LineSymbol {
             }
         }
         for (name, symbol) in [
-            ("start_symbol", &self.start_symbol),
-            ("mid_symbol", &self.mid_symbol),
-            ("end_symbol", &self.end_symbol),
-            ("dash_symbol", &self.dash_symbol),
+            ("start_symbol", self.start_symbol.as_deref()),
+            (
+                "mid_symbol",
+                self.mid_symbol.as_ref().map(|mid| &mid.symbol),
+            ),
+            ("end_symbol", self.end_symbol.as_deref()),
+            ("dash_symbol", self.dash_symbol.as_deref()),
         ] {
             if let Some(symbol) = symbol {
                 writer.write_event(Event::Start(BytesStart::new(name)))?;

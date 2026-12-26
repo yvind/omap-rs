@@ -148,7 +148,7 @@ pub struct TemplateCommon {
     /// Whether the template is in georeferenced mode.
     pub is_georeferenced: bool,
     /// Template group number (None = ungrouped).
-    pub group: Option<i32>,
+    pub group: Option<u8>,
     /// Transformation data for non-georeferenced templates.
     pub transformations: Option<TemplateTransformations>,
 }

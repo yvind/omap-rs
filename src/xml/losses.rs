@@ -168,7 +168,8 @@ fn text_issues(text: &TextSymbol) -> Vec<Issue> {
 
 fn line_issues(line: &LineSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
-    if line.second_mid_symbol.is_some() {
+    let mid = line.mid_symbol.as_deref();
+    if mid.is_some_and(|mid| mid.second.is_some()) {
         issues.push(Issue::SecondMidSymbol);
     }
     if line.is_dashed && matches!(line.dash_style.outer_dashes, OuterDashes::Custom { .. }) {
@@ -186,10 +187,10 @@ fn line_issues(line: &LineSymbol) -> Vec<Issue> {
     }
     // The second mid symbol is left out as a whole.
     let kept = [
-        &line.mid_symbol,
-        &line.start_symbol,
-        &line.end_symbol,
-        &line.dash_symbol,
+        mid.map(|mid| &mid.symbol),
+        line.start_symbol.as_deref(),
+        line.end_symbol.as_deref(),
+        line.dash_symbol.as_deref(),
     ];
     for point in kept.into_iter().flatten() {
         issues.extend(point_issues(point));

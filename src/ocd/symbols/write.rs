@@ -349,12 +349,13 @@ impl<'a> LineParts<'a> {
 }
 
 pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
+    let mid = line.mid_symbol.as_deref();
     [
-        &line.mid_symbol,
-        &line.second_mid_symbol,
-        &line.start_symbol,
-        &line.end_symbol,
-        &line.dash_symbol,
+        mid.map(|mid| &mid.symbol),
+        mid.and_then(|mid| mid.second.as_ref()),
+        line.start_symbol.as_deref(),
+        line.end_symbol.as_deref(),
+        line.dash_symbol.as_deref(),
     ]
     .into_iter()
     .flatten()

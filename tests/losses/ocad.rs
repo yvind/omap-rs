@@ -9,7 +9,7 @@ use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId, LineSymbol,
-    LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol, RectangleGrid,
+    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, RectangleGrid,
     RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
@@ -219,10 +219,10 @@ fn dot(color: SymbolColor, radius: f64) -> PointSymbol {
     dot
 }
 
-fn in_gaps() -> MidSymbolStyle {
-    MidSymbolStyle {
+fn in_gaps(symbol: PointSymbol) -> MidSymbol {
+    MidSymbol {
         placement: MidSymbolPlacement::CenterOfGap,
-        ..MidSymbolStyle::default()
+        ..MidSymbol::new(symbol)
     }
 }
 
@@ -230,13 +230,12 @@ fn in_gaps() -> MidSymbolStyle {
 fn the_least_number_of_mid_symbols_is_kept() {
     let (map, black) = map();
     let line = |show_at_least_one, minimum_count, minimum_count_when_closed| {
-        let style = MidSymbolStyle {
+        LineSymbol::new(code(), "line").with_mid_symbol(MidSymbol {
             show_at_least_one,
             minimum_count,
             minimum_count_when_closed,
-            ..in_gaps()
-        };
-        LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.2), style)
+            ..in_gaps(dot(black, 0.2))
+        })
     };
     assert_kept(line(false, 0, 0), &map);
     assert_kept(line(true, 0, 0), &map);
@@ -250,13 +249,11 @@ fn the_least_number_of_mid_symbols_is_kept() {
 fn a_second_mid_symbol_is_kept() {
     let (map, black) = map();
     let line = |placement, first, second| {
-        let style = MidSymbolStyle {
+        LineSymbol::new(code(), "line").with_mid_symbol(MidSymbol {
+            second: Some(dot(black, second)),
             placement,
-            ..MidSymbolStyle::default()
-        };
-        LineSymbol::new(code(), "line")
-            .with_mid_symbol(dot(black, first), style)
-            .with_second_mid_symbol(dot(black, second))
+            ..MidSymbol::new(dot(black, first))
+        })
     };
     assert_kept(line(MidSymbolPlacement::CenterOfGap, 0.2, 0.4), &map);
 
@@ -264,8 +261,9 @@ fn a_second_mid_symbol_is_kept() {
     let swapped = line(MidSymbolPlacement::CenterOfDashGroup, 0.2, 0.4);
     let (read, warnings) = line_through_ocad(swapped, &map);
     assert_warns(&warnings, &[]);
-    let radii = [read.mid_symbol, read.second_mid_symbol]
-        .map(|symbol| symbol.expect("is kept").inner_radius.get());
+    let mid = read.mid_symbol.expect("is kept");
+    let radii =
+        [Some(mid.symbol), mid.second].map(|symbol| symbol.expect("is kept").inner_radius.get());
     assert_eq!(radii, [0.4, 0.2]);
 }
 
@@ -294,11 +292,10 @@ fn the_first_and_last_dashes_keep_their_length() {
     }
     // Mid symbols in the dashes need another pattern.
     let with_mid = |outer| {
-        let style = MidSymbolStyle {
+        line(outer, dashes(3., 1.)).with_mid_symbol(MidSymbol {
             placement: MidSymbolPlacement::CenterOfDashGroup,
-            ..MidSymbolStyle::default()
-        };
-        line(outer, dashes(3., 1.)).with_mid_symbol(dot(black, 0.2), style)
+            ..MidSymbol::new(dot(black, 0.2))
+        })
     };
     assert_kept(with_mid(full), &map);
     assert_kept(with_mid(custom(4., 0.)), &map);
@@ -314,7 +311,7 @@ fn symbols_keep_shrinking_along_a_line() {
         (ShrinkTowards::BothEnds, 0.25, false),
         (ShrinkTowards::Start, 0., true),
     ] {
-        let mut line = LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.2), in_gaps());
+        let mut line = LineSymbol::new(code(), "line").with_mid_symbol(in_gaps(dot(black, 0.2)));
         line.shrinking = Some(Shrinking {
             towards,
             last_size: mm(last_size),
@@ -339,13 +336,10 @@ fn mid_symbols_moved_off_groups_of_dashes_are_reported() {
         .with_line_width(mm(0.3))
         .with_dash_style(pairs());
     let at = |placement| {
-        line.clone().with_mid_symbol(
-            dot(black, 0.2),
-            MidSymbolStyle {
-                placement,
-                ..in_gaps()
-            },
-        )
+        line.clone().with_mid_symbol(MidSymbol {
+            placement,
+            ..MidSymbol::new(dot(black, 0.2))
+        })
     };
     let in_gaps = at(MidSymbolPlacement::CenterOfGap);
     assert_warns(&line_through_ocad(in_gaps, &map).1, &[]);
@@ -1122,7 +1116,7 @@ fn a_point_symbol_that_is_switched_off_stays_off() {
 #[test]
 fn every_place_for_a_point_symbol_can_be_switched_off() {
     let (map, black) = map();
-    let mut line = LineSymbol::new(code(), "line").with_mid_symbol(dot(black, 0.9), in_gaps());
+    let mut line = LineSymbol::new(code(), "line").with_mid_symbol(in_gaps(dot(black, 0.9)));
     line.switched_off = Some(Box::new(SwitchedOffSymbols {
         start: Some(dot(black, 0.1)),
         second_mid: Some(dot(black, 0.2)),
@@ -1234,14 +1228,11 @@ fn empty_point_symbols_on_a_line_make_no_difference() {
     };
     let line = LineSymbol::new(code(), "dashed").with_dash_style(DashStyle::default());
     let empty = || PointSymbol::new(Code::default(), "");
-    let style = MidSymbolStyle {
+    let mid = MidSymbol {
         show_at_least_one: false,
-        ..MidSymbolStyle::default()
+        ..MidSymbol::new(empty())
     };
-    let with_empty = line
-        .clone()
-        .with_mid_symbol(empty(), style)
-        .with_dash_symbol(empty());
+    let with_empty = line.clone().with_mid_symbol(mid).with_dash_symbol(empty());
     assert_eq!(written(with_empty), written(line));
 }
 

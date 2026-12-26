@@ -195,6 +195,7 @@ impl Template {
                 "path" => path = parse_attr(attr).unwrap_or(path),
                 "relpath" => relpath = parse_attr(attr).unwrap_or(relpath),
                 "georef" => is_georeferenced = attr.as_bool().unwrap_or(false),
+                // Mapper can have -1 for no group.
                 "group" => group = parse_attr_raw(attr.value).ok(),
                 _ => {}
             }
