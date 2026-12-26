@@ -224,6 +224,8 @@ pub struct AreaTail {
 impl AreaTail {
     /// Hatch mode: no hatching.
     pub const HATCH_NONE: u16 = 0;
+    /// Hatch mode: one set of lines.
+    pub const HATCH_SINGLE: u16 = 1;
     /// Hatch mode: two sets of lines.
     pub const HATCH_CROSS: u16 = 2;
     /// Structure mode: no structure.

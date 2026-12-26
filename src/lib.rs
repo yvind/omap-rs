@@ -1,4 +1,5 @@
-//! A Rust library for reading and writing `OpenOrienteering` Mapper (`.omap`) files.
+//! A Rust library for orienteering maps. It reads and writes the files of
+//! `OpenOrienteering` Mapper (`.omap`) and, with the `ocd` feature, OCAD (`.ocd`).
 //!
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.

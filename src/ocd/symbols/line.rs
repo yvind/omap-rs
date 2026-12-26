@@ -13,7 +13,7 @@ use binrw::BinRead as _;
 use super::icon::Picture;
 use super::point::{data_size, extent, is_empty};
 use super::raw::{Element, LineTail, read_elements, symbol_type};
-use super::write::{LineParts, NO_MINIMUM_SIZE, SymbolBytes, Writer, units_i16, units_u16};
+use super::write::{LineParts, SymbolBytes, Writer};
 use super::{BEVEL_FLAT, LINE_STYLES, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
@@ -23,6 +23,7 @@ use crate::symbols::{
     LineSymbol, LineSymbolBorder, MidSymbolPlacement, MidSymbolStyle, OuterDashes, PointSymbol,
     ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, SymbolCommon,
 };
+use crate::warning::Issue;
 use crate::{Code, NonNegativeF64};
 
 impl Reader<'_> {
@@ -56,8 +57,7 @@ impl Reader<'_> {
         }
 
         if tail.double_flags & LineTail::DOUBLE_BACKGROUND_ON != 0 {
-            self.warnings
-                .symbol(code, "the double line's background color is not supported");
+            self.warnings.symbol(code, Issue::DoubleLineBackground);
         }
 
         if framing.is_none() && double.is_none() {
@@ -91,10 +91,7 @@ impl Reader<'_> {
         };
         let (cap_style, join_style) = read_line_style(&LINE_STYLES, tail.line_style)
             .unwrap_or_else(|| {
-                self.warnings.symbol(
-                    code,
-                    "an unknown line style was read as bevel joins and flat caps",
-                );
+                self.warnings.symbol(code, Issue::UnknownLineStyle);
                 (CapStyle::Flat, JoinStyle::Bevel)
             });
         symbol.cap_style = cap_style;
@@ -110,8 +107,7 @@ impl Reader<'_> {
             symbol.segment_length = length(tail.main_length);
             symbol.end_length = length(tail.end_length);
         } else if tail.main_length == 0 {
-            self.warnings
-                .symbol(code, "the dash pattern has no dash length and was not read");
+            self.warnings.symbol(code, Issue::DashesWithoutLength);
         } else {
             symbol.is_dashed = true;
             symbol.dash_style = self.dash_style(code, tail);
@@ -126,10 +122,7 @@ impl Reader<'_> {
             LineTail::DECREASE_TO_BOTH_ENDS => ShrinkTowards::BothEnds,
             LineTail::DECREASE_TO_START => ShrinkTowards::Start,
             _ => {
-                self.warnings.symbol(
-                    code,
-                    "symbols decrease along the line in an unknown way; they are drawn at full size",
-                );
+                self.warnings.symbol(code, Issue::UnknownShrinking);
                 return None;
             }
         };
@@ -154,8 +147,7 @@ impl Reader<'_> {
             // Only the secondary gap: one dash per group, the gap swapped. Half
             // a main length at the ends is what Mapper writes for full dashes.
             if end_length != 0 && tail.end_gap != 0 {
-                self.warnings
-                    .symbol(code, "the dash pattern's end gap was approximated");
+                self.warnings.symbol(code, Issue::EndGap);
             }
             let dash_length = f64::from(main_length - i32::from(tail.secondary_gap));
             return DashStyle {
@@ -257,10 +249,6 @@ impl Reader<'_> {
             // OCAD leaves out the corner symbol at the ends when the line has
             // both a start and an end symbol.
             let suppress = symbol.start_symbol.is_some() && symbol.end_symbol.is_some();
-            if suppress && code.major != 799 {
-                self.warnings
-                    .symbol(code, "the dash symbol is suppressed at the line ends");
-            }
             symbol.suppress_dash_symbol_at_ends = suppress;
             symbol.dash_symbol = Some(Box::new(corner));
         }
@@ -273,10 +261,9 @@ impl Reader<'_> {
         symbol.color = self.color(tail.framing_color);
         match read_line_style(PLAIN_LINE_STYLES, tail.framing_style) {
             Some(style) => (symbol.cap_style, symbol.join_style) = style,
-            None => self.warnings.symbol(
-                symbol.common.code,
-                "the framing line style is not supported",
-            ),
+            None => self
+                .warnings
+                .symbol(symbol.common.code, Issue::UnknownFramingLineStyle),
         }
     }
 
@@ -377,38 +364,44 @@ impl Writer<'_> {
             .flatten()
             .any(|line| line.minimum_length.get() > 0.)
         {
-            self.warnings.map(NO_MINIMUM_SIZE);
+            self.warnings.map(Issue::MinimumSize);
         }
         // The main line, or else the double line, carries the line's point
         // symbols and offsets.
         let carrier = parts.main.or(parts.double);
+        let others = [parts.framing, parts.main.and(parts.double)];
+        if others.iter().flatten().any(|line| {
+            line.start_offset.get() > 0. || line.end_offset.get() > 0. || line.shrinking.is_some()
+        }) {
+            self.warnings.symbol(code, Issue::OffsetsBesideMainLine);
+        }
         if let Some(main) = parts.main {
             if let Some(color) = self.color(&mut bytes, main.color) {
                 tail.line_color = color;
-                tail.line_width = units_u16(main.line_width.get());
+                tail.line_width = bytes.units_u16(main.line_width.get());
             }
             let style = line_style(&LINE_STYLES, main.cap_style, main.join_style);
             tail.line_style = style.unwrap_or_else(|| {
-                self.warnings.symbol(code, "the line's caps and joins have no OCAD style; written as bevel joins and flat caps");
+                self.warnings.symbol(code, Issue::LineCapsAndJoins);
                 BEVEL_FLAT
             });
-            self.dash_pattern(code, main, &mut tail);
+            self.dash_pattern(&mut bytes, main, &mut tail);
         } else if let Some(double) = parts.double
             && !double.is_dashed
         {
-            tail.main_length = units_i16(double.segment_length.get());
-            tail.end_length = units_i16(double.end_length.get());
+            tail.main_length = bytes.units_i16(double.segment_length.get());
+            tail.end_length = bytes.units_i16(double.end_length.get());
         }
         if let Some(carrier) = carrier {
-            tail.distance_from_start = units_i16(carrier.start_offset.get());
-            tail.distance_to_end = units_i16(carrier.end_offset.get());
+            tail.distance_from_start = bytes.units_i16(carrier.start_offset.get());
+            tail.distance_to_end = bytes.units_i16(carrier.end_offset.get());
             if let Some(shrinking) = carrier.shrinking {
                 tail.decrease_mode = match shrinking.towards {
                     ShrinkTowards::End => LineTail::DECREASE_TO_END,
                     ShrinkTowards::BothEnds => LineTail::DECREASE_TO_BOTH_ENDS,
                     ShrinkTowards::Start => LineTail::DECREASE_TO_START,
                 };
-                tail.decrease_symbol_size = (shrinking.last_size.get() * 100.).round() as i16;
+                tail.decrease_symbol_size = bytes.fit_i16(shrinking.last_size.get() * 100.);
                 tail.decrease_distance = u8::from(shrinking.shrinks_distance);
                 tail.decrease_width = u8::from(shrinking.shrinks_width);
             }
@@ -417,18 +410,15 @@ impl Writer<'_> {
             && let Some(color) = self.color(&mut bytes, framing.color)
         {
             tail.framing_color = color;
-            tail.framing_width = units_i16(framing.line_width.get());
+            tail.framing_width = bytes.units_i16(framing.line_width.get());
             let style = line_style(PLAIN_LINE_STYLES, framing.cap_style, framing.join_style);
             tail.framing_style = style.unwrap_or_else(|| {
-                self.warnings.symbol(
-                    code,
-                    "the framing's caps and joins have no OCAD style; written as bevel joins and flat caps",
-                );
+                self.warnings.symbol(code, Issue::FramingCapsAndJoins);
                 BEVEL_FLAT
             });
         }
         if let Some(double) = parts.double {
-            self.double_line(&mut bytes, code, double, &mut tail);
+            self.double_line(&mut bytes, double, &mut tail);
         }
         let elements = match carrier {
             Some(carrier) => self.line_point_symbols(&mut bytes, carrier, &mut tail)?,
@@ -459,82 +449,77 @@ impl Writer<'_> {
     }
 
     /// The dash pattern of the main line.
-    fn dash_pattern(&mut self, code: Code, main: &LineSymbol, tail: &mut LineTail) {
+    fn dash_pattern(&mut self, bytes: &mut SymbolBytes, main: &LineSymbol, tail: &mut LineTail) {
+        let code = bytes.code;
         let dashes = &main.dash_style;
         let centered_in_dashes = main.mid_symbol.as_ref().is_some_and(|mid| {
             !is_empty(mid) && main.mid_symbol_style.placement != MidSymbolPlacement::CenterOfGap
         });
         if !main.is_dashed {
-            tail.main_length = units_i16(main.segment_length.get());
-            tail.end_length = units_i16(main.end_length.get());
+            tail.main_length = bytes.units_i16(main.segment_length.get());
+            tail.end_length = bytes.units_i16(main.end_length.get());
         } else if dashes.dashes_in_group > 1 {
             if dashes.dashes_in_group != 2 {
-                self.warnings
-                    .symbol(code, "dash groups other than pairs were written as pairs");
+                self.warnings.symbol(code, Issue::DashGroupSize);
             }
             if centered_in_dashes {
-                self.warnings.symbol(
-                    code,
-                    "mid symbols on groups of dashes were moved to the gaps between them",
-                );
+                self.warnings.symbol(code, Issue::MidSymbolsOnDashGroups);
             }
             let in_group_break = dashes.in_group_break_length.get();
-            tail.main_length = units_i16(2. * dashes.dash_length.get() + in_group_break);
-            tail.main_gap = units_i16(dashes.break_length.get());
-            tail.secondary_gap = units_i16(in_group_break);
+            tail.main_length = bytes.units_i16(2. * dashes.dash_length.get() + in_group_break);
+            tail.main_gap = bytes.units_i16(dashes.break_length.get());
+            tail.secondary_gap = bytes.units_i16(in_group_break);
             (tail.end_length, tail.end_gap) = match dashes.outer_dashes {
                 OuterDashes::Full | OuterDashes::Half => (tail.main_length, tail.secondary_gap),
                 OuterDashes::Custom {
                     length,
                     break_length,
-                } => (units_i16(length.get()), units_i16(break_length.get())),
+                } => (
+                    bytes.units_i16(length.get()),
+                    bytes.units_i16(break_length.get()),
+                ),
             };
         } else {
             if centered_in_dashes {
                 // Only a secondary gap, as Mapper writes a dashed line with mid
                 // symbols: they are centered in the dashes then.
                 let dash_length = dashes.dash_length.get();
-                tail.main_length = units_i16(dash_length + dashes.break_length.get());
+                tail.main_length = bytes.units_i16(dash_length + dashes.break_length.get());
                 tail.end_length = match dashes.outer_dashes {
                     OuterDashes::Full => tail.main_length / 2,
                     OuterDashes::Custom {
                         length,
                         break_length,
                     } if break_length.get() == 0. && 2. * length.get() > dash_length => {
-                        units_i16(length.get() - dash_length / 2.)
+                        bytes.units_i16(length.get() - dash_length / 2.)
                     }
                     OuterDashes::Half | OuterDashes::Custom { .. } => {
-                        self.warnings.symbol(
-                            code,
-                            "the length of the first and last dashes was dropped, as mid symbols are centered in the dashes",
-                        );
+                        self.warnings.symbol(code, Issue::OuterDashesWithMidSymbols);
                         tail.main_length / 2
                     }
                 };
-                tail.secondary_gap = units_i16(dashes.break_length.get());
+                tail.secondary_gap = bytes.units_i16(dashes.break_length.get());
             } else {
-                tail.main_length = units_i16(dashes.dash_length.get());
+                tail.main_length = bytes.units_i16(dashes.dash_length.get());
                 (tail.end_length, tail.end_gap) = match dashes.outer_dashes {
                     OuterDashes::Full => (tail.main_length, 0),
                     OuterDashes::Half => (tail.main_length / 2, 0),
                     OuterDashes::Custom {
                         length,
                         break_length,
-                    } => (units_i16(length.get()), units_i16(break_length.get())),
+                    } => (
+                        bytes.units_i16(length.get()),
+                        bytes.units_i16(break_length.get()),
+                    ),
                 };
-                tail.main_gap = units_i16(dashes.break_length.get());
+                tail.main_gap = bytes.units_i16(dashes.break_length.get());
             }
         }
     }
 
     /// The double line's filling and borders.
-    fn double_line(
-        &mut self,
-        bytes: &mut SymbolBytes,
-        code: Code,
-        double: &LineSymbol,
-        tail: &mut LineTail,
-    ) {
+    fn double_line(&mut self, bytes: &mut SymbolBytes, double: &LineSymbol, tail: &mut LineTail) {
+        let code = bytes.code;
         let (left, right) = match double.border.as_deref() {
             Some(BorderStyle::SymmetricBorder { both }) => (both, both),
             Some(BorderStyle::AsymmetricBorder { left, right }) => (left, right),
@@ -543,26 +528,23 @@ impl Writer<'_> {
         if !matches!(double.cap_style, CapStyle::Flat)
             || !matches!(double.join_style, JoinStyle::Miter)
         {
-            self.warnings.symbol(
-                code,
-                "a line with borders was written with flat caps and miter joins",
-            );
+            self.warnings.symbol(code, Issue::BorderedLineCapsAndJoins);
         }
-        tail.double_width = units_i16(double.line_width.get());
+        tail.double_width = bytes.units_i16(double.line_width.get());
         if let Some(color) = self.color(bytes, double.color) {
             tail.double_flags |= LineTail::DOUBLE_FILL_ON;
             tail.double_fill_color = color;
         }
         // The dashes of the line itself, which its borders follow.
-        let line_dash = self.double_line_dash(code, double);
+        let line_dash = self.double_line_dash(bytes, double);
         let mut border = |border: &LineSymbolBorder| {
-            let width = units_i16(border.width.get());
-            let dash = border.dashed.as_ref().map(DashUnits::of);
-            match self.color(bytes, border.color) {
-                Some(color) if width > 0 => {
+            let dash = border.dashed.as_ref();
+            let dash = dash.map(|dash| DashUnits::of(bytes, dash));
+            let color = self.color(bytes, border.color);
+            match color.map(|color| (color, bytes.units_i16(border.width.get()))) {
+                Some((color, width)) if width > 0 => {
                     if (border.shift.get() - border.width.get() / 2.).abs() > 0.005 {
-                        self.warnings
-                            .symbol(code, "a border's shift was written as half its width");
+                        self.warnings.symbol(code, Issue::BorderShift);
                     }
                     WrittenBorder {
                         color,
@@ -588,10 +570,7 @@ impl Writer<'_> {
             (Some(_), None) => LineTail::DOUBLE_LEFT_DASHED,
             (Some(_), Some(_)) => LineTail::DOUBLE_BORDERS_DASHED,
             (None, Some(_)) => {
-                self.warnings.symbol(
-                    code,
-                    "a dashed right border alone was written with the left one dashed too",
-                );
+                self.warnings.symbol(code, Issue::DashedRightBorder);
                 LineTail::DOUBLE_BORDERS_DASHED
             }
         };
@@ -603,10 +582,7 @@ impl Writer<'_> {
             .chain(fill_dash)
             .collect();
         if drawn.iter().any(|dash| *dash != drawn[0]) {
-            self.warnings.symbol(
-                code,
-                "the dashes of a line and its borders differ; all were written alike",
-            );
+            self.warnings.symbol(code, Issue::BorderDashesDiffer);
         }
         if let Some(dash) = drawn.first().copied().or(left.dash).or(right.dash) {
             tail.double_length = dash.length;
@@ -615,26 +591,25 @@ impl Writer<'_> {
     }
 
     /// The dashes of a line with borders itself, if it is dashed.
-    fn double_line_dash(&mut self, code: Code, double: &LineSymbol) -> Option<DashUnits> {
+    fn double_line_dash(
+        &mut self,
+        bytes: &mut SymbolBytes,
+        double: &LineSymbol,
+    ) -> Option<DashUnits> {
+        let code = bytes.code;
         if !double.is_dashed {
             return None;
         }
         let dashes = &double.dash_style;
         if dashes.dashes_in_group > 1 || dashes.outer_dashes != OuterDashes::Full {
-            self.warnings.symbol(
-                code,
-                "groups of dashes and shorter outer dashes were dropped from a line with borders",
-            );
+            self.warnings.symbol(code, Issue::DashGroupsWithBorders);
         }
         if double.mid_symbol.as_ref().is_some_and(|mid| !is_empty(mid)) {
-            self.warnings.symbol(
-                code,
-                "mid symbols on a dashed line with borders do not follow its dashes",
-            );
+            self.warnings.symbol(code, Issue::MidSymbolsWithBorders);
         }
         Some(DashUnits {
-            length: units_i16(dashes.dash_length.get()),
-            gap: units_i16(dashes.break_length.get()),
+            length: bytes.units_i16(dashes.dash_length.get()),
+            gap: bytes.units_i16(dashes.break_length.get()),
         })
     }
 
@@ -646,11 +621,11 @@ impl Writer<'_> {
         line: &LineSymbol,
         tail: &mut LineTail,
     ) -> Result<[Vec<Element>; 5]> {
-        let code = line.common.code;
+        let code = bytes.code;
         let origin = geo_types::Coord::zero();
         let (primary, secondary) = self.mid_symbols(bytes, line, tail)?;
         let mut draw = |point: Option<&PointSymbol>| match point {
-            Some(point) => self.elements(bytes, code, point, origin),
+            Some(point) => self.elements(bytes, point, origin),
             None => Ok(Vec::new()),
         };
         let corner = draw(line.dash_symbol.as_deref())?;
@@ -664,15 +639,14 @@ impl Writer<'_> {
                 self.warnings.symbol(
                     code,
                     if suppressed {
-                        "the dash symbol is left out at the line ends in OCAD"
+                        Issue::DashSymbolLeftOutAtEnds
                     } else {
-                        "the dash symbol is drawn at the line ends too in OCAD"
+                        Issue::DashSymbolDrawnAtEnds
                     },
                 );
             }
             if !line.scale_dash_symbol {
-                self.warnings
-                    .symbol(code, "OCAD always scales the dash symbol at corners");
+                self.warnings.symbol(code, Issue::DashSymbolScaled);
             }
         }
         // OCAD 11 and later draw only the point symbols marked active, as
@@ -681,14 +655,11 @@ impl Writer<'_> {
         let mut on_or_off = |on: Vec<Element>, flag, off: Option<&Option<PointSymbol>>| {
             let off = off.and_then(Option::as_ref);
             if on.is_empty() {
-                return off.map_or(Ok(on), |off| self.elements(bytes, code, off, origin));
+                return off.map_or(Ok(on), |off| self.elements(bytes, off, origin));
             }
             tail.active_symbols |= flag;
             if off.is_some() {
-                self.warnings.symbol(
-                    code,
-                    "a point symbol that is switched off was left out, as another is on in its place",
-                );
+                self.warnings.symbol(code, Issue::ReplacedSwitchedOffSymbol);
             }
             Ok(on)
         };
@@ -719,7 +690,7 @@ impl Writer<'_> {
         line: &LineSymbol,
         tail: &mut LineTail,
     ) -> Result<(Vec<Element>, Vec<Element>)> {
-        let code = line.common.code;
+        let code = bytes.code;
         let origin = geo_types::Coord::zero();
         let mut primary = Vec::new();
         let mut secondary = Vec::new();
@@ -729,34 +700,30 @@ impl Writer<'_> {
             let style = &line.mid_symbol_style;
             let minimum = style.minimum_count.max(style.minimum_count_when_closed);
             if style.minimum_count != style.minimum_count_when_closed {
-                self.warnings.symbol(
-                    code,
-                    "the least number of mid symbols is the same for closed and open lines in OCAD",
-                );
+                self.warnings.symbol(code, Issue::MidSymbolCountWhenClosed);
             }
             // One less than the least number: 0 for one, -1 for none.
             tail.minimum_symbols = if minimum > 0 {
-                i16::try_from(minimum - 1).unwrap_or(i16::MAX)
+                bytes.fit_i16(f64::from(minimum - 1))
             } else if style.show_at_least_one {
                 0
             } else {
                 -1
             };
-            let elements = self.elements(bytes, code, mid, origin)?;
+            let elements = self.elements(bytes, mid, origin)?;
             let in_dash_groups = style.placement == MidSymbolPlacement::CenterOfDashGroup;
             if in_dash_groups && !line.is_dashed && style.symbols_per_spot <= 1 {
                 secondary = elements;
             } else {
-                tail.primary_symbol_count =
-                    i16::try_from(style.symbols_per_spot).unwrap_or(i16::MAX);
-                tail.primary_symbol_distance = units_i16(style.distance.get());
+                tail.primary_symbol_count = bytes.fit_i16(style.symbols_per_spot.into());
+                tail.primary_symbol_distance = bytes.units_i16(style.distance.get());
                 primary = elements;
             }
         }
         if let Some(second) = &line.second_mid_symbol
             && !is_empty(second)
         {
-            let elements = self.elements(bytes, code, second, origin)?;
+            let elements = self.elements(bytes, second, origin)?;
             if secondary.is_empty() {
                 secondary = elements;
             } else {
@@ -777,10 +744,10 @@ struct DashUnits {
 }
 
 impl DashUnits {
-    fn of(dash: &BorderDash) -> Self {
+    fn of(bytes: &mut SymbolBytes, dash: &BorderDash) -> Self {
         Self {
-            length: units_i16(dash.dash_length.get()),
-            gap: units_i16(dash.break_length.get()),
+            length: bytes.units_i16(dash.dash_length.get()),
+            gap: bytes.units_i16(dash.break_length.get()),
         }
     }
 }

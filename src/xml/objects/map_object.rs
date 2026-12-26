@@ -49,12 +49,13 @@ impl MapObject {
         Ok(())
     }
 
+    /// Parse an object into `objects`. A line of several paths becomes one for each.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         bytes_start: &BytesStart<'_>,
         symbols: &SymbolSet,
-        is_line_element: bool,
-    ) -> Result<Self> {
+        objects: &mut Vec<Self>,
+    ) -> Result<()> {
         let mut object_type = None;
         let mut symbol_id = None;
         let mut rotation = 0.;
@@ -81,10 +82,6 @@ impl MapObject {
             return Err(Error::MissingObjectType);
         };
 
-        if is_line_element {
-            object_type = ObjectType::Line;
-        }
-
         // An inline element symbol, or the format's -1, both mean `None`.
         let symbol = if let Some(sid) = symbol_id
             && sid >= 0
@@ -106,21 +103,22 @@ impl MapObject {
         }
 
         match object_type {
-            ObjectType::Point => Ok(Self::Point(PointObject::parse(
+            ObjectType::Point => objects.push(Self::Point(PointObject::parse(
                 reader,
                 narrow::<PointSymbolId>(symbol)?,
                 rotation,
             )?)),
-            ObjectType::Line => Ok(Self::Line(LineObject::parse(
-                reader,
-                narrow::<LinePathSymbolId>(symbol)?,
-            )?)),
+            ObjectType::Line => objects.extend(
+                LineObject::parse(reader, narrow::<LinePathSymbolId>(symbol)?)?
+                    .into_iter()
+                    .map(Self::Line),
+            ),
             // do not bother sending rotation to the AreaObject as it is also given in the pattern rotation
-            ObjectType::Area => Ok(Self::Area(AreaObject::parse(
+            ObjectType::Area => objects.push(Self::Area(AreaObject::parse(
                 reader,
                 narrow::<AreaPathSymbolId>(symbol)?,
             )?)),
-            ObjectType::Text => Ok(Self::Text(TextObject::parse(
+            ObjectType::Text => objects.push(Self::Text(TextObject::parse(
                 reader,
                 narrow::<TextSymbolId>(symbol)?,
                 h_align,
@@ -128,5 +126,6 @@ impl MapObject {
                 rotation,
             )?)),
         }
+        Ok(())
     }
 }

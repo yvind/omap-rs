@@ -2,14 +2,14 @@
 [![crates.io version](https://img.shields.io/crates/v/omap.svg)](https://crates.io/crates/omap)
 [![docs.rs docs](https://docs.rs/omap/badge.svg)](https://docs.rs/omap)  
 
-A library for working with OpenOrienteering Mapper's .omap files.
+A library for orienteering maps. It reads and writes the files of OpenOrienteering Mapper (`.omap`) and OCAD (`.ocd`).
 
 ```toml
 [dependencies]
 omap = { version = "0.13", features = ["geo_ref"] }
 ```
 
-Two features are off by default: `geo_ref` calculates georeferencing and converts between projections, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
+Three features are off by default: `geo_ref` calculates georeferencing and converts between projections, `ocd` reads and writes OCAD files, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
 
 For writing new files you can either start with a completely empty map `Omap::new` or with the complete symbol set and color order of a bundled standard: `Omap::from_standard(Standard::Isom15000)`, `Standard::Isom10000` or `Standard::Issprom4000`. With the `geo_ref`-feature, `Omap::from_standard_georeferenced` also georeferences it.
 
@@ -39,13 +39,13 @@ That projection is compiled by `create_transform`, so hold on to the transform i
 
 ## Reading and writing
 
-Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
+Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A line of several paths, which Mapper makes of an area with holes, becomes a line for each. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
 
-To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` files and run `cargo test --test round_trip`.
+To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` and `.ocd` files and run `cargo test --all-features --test round_trip --test ocd_records`.
 
 ## Dash-points and beziers
 
-Line and area objects store their exact mixed straight/cubic geometry as `BezierPaths` or a `BezierPolygon`. Nearly every line object has a single path, `line.geometry.first()`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Every vertex has `VertexMarks`, which tell corner points and dash points apart, including both endpoints of an open path, and this geometry
+Line and area objects store their exact mixed straight/cubic geometry as a `BezierPath` or a `BezierPolygon`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Every vertex has `VertexMarks`, which tell corner points and dash points apart, including both endpoints of an open path, and this geometry
 is always used when writing.
 
 Use `BezierPath::fit_line_string(line_string, error)` or

@@ -3,18 +3,23 @@
 //! The rest of the writer approximates these or leaves them out without a word.
 //! They are reported here, in one place for the whole map.
 
-use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry};
+use crate::colors::BlendMode;
+use crate::objects::{BezierPath, HorizontalAlign, MapObject, ObjectExtras, TextGeometry};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, FillPattern, FramingMode, JoinStyle, LineSymbol, OuterDashes,
-    Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
+    OuterDashes, PointSymbol, Symbol, TextSymbol,
 };
-use crate::warning::{Warning, Warnings};
+use crate::warning::{Issue, Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
 use crate::{NonNegativeF64, Omap};
 
 /// What writing `map` loses.
 pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     let mut warnings = Warnings::default();
+    let mut colors = map.color_set.values();
+    if colors.any(|color| color.blend_mode() == BlendMode::Multiply) {
+        warnings.map(Issue::MultipliedColors);
+    }
     for symbol in map.symbol_set.values() {
         for issue in symbol_issues(symbol) {
             warnings.symbol(symbol.code(), issue);
@@ -22,37 +27,60 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     }
     for object in map.iter_all_objects() {
         if geometry_is_empty(object) {
-            warnings.map("lines, areas and texts without any geometry were left out");
-        }
-        if object.extras().layer.is_some() {
-            warnings.map("the layers that objects were imported from were left out");
-        }
-        if object.extras().is_hidden {
-            warnings.map("Mapper cannot hide a single object; those hidden were written visible");
+            warnings.map(Issue::NoGeometry);
         }
         if let MapObject::Text(text) = object
             && matches!(text.geometry, TextGeometry::Path(_))
         {
-            warnings.map("Mapper cannot draw text along a path; it was written straight");
+            warnings.map(Issue::TextObjectAlongPath);
         } else if let MapObject::Text(text) = object
             && text.h_align == HorizontalAlign::Justified
         {
-            warnings.map("Mapper cannot justify text; it was aligned to the left");
+            warnings.map(Issue::JustifiedText);
         }
-        if paths(object)
-            .iter()
-            .any(|path| path.vertex_marks().iter().any(|marks| marks.is_single()))
-        {
-            warnings.map("Mapper does not tell corner points from dash points; each kind was written as a dash point, which is both");
+        for issue in object_issues(object.extras(), paths(object)) {
+            warnings.map(issue);
         }
     }
     warnings.into_vec()
 }
 
+/// What Mapper lacks of an object with `extras` and `paths`, on the map or in a
+/// point symbol.
+fn object_issues<'a>(
+    extras: &ObjectExtras,
+    paths: impl IntoIterator<Item = &'a BezierPath>,
+) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if extras.layer.is_some() {
+        issues.push(Issue::Layers);
+    }
+    if extras.is_hidden {
+        issues.push(Issue::HiddenObjects);
+    }
+    if paths
+        .into_iter()
+        .any(|path| path.vertex_marks().iter().any(|marks| marks.is_single()))
+    {
+        issues.push(Issue::SingleVertexMarks);
+    }
+    issues
+}
+
 /// What Mapper lacks of `symbol`.
-fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
+fn symbol_issues(symbol: &Symbol) -> Vec<Issue> {
     match symbol {
+        Symbol::Point(point) => point_issues(point),
+        Symbol::Text(text) => text_issues(text),
+        Symbol::Rectangle(rectangle) => {
+            let mut issues = vec![Issue::RectangleSymbol];
+            if rectangle.grid.is_some() {
+                issues.push(Issue::RectangleGrid);
+            }
+            issues
+        }
         Symbol::Line(line) => line_issues(line),
+        Symbol::Area(area) => area_issues(area),
         Symbol::CombinedLine(combined) => combined
             .private_components()
             .flat_map(line_issues)
@@ -64,80 +92,107 @@ fn symbol_issues(symbol: &Symbol) -> Vec<&'static str> {
                 AreaOrLineSymbol::Area(area) => area_issues(area),
             })
             .collect(),
-        Symbol::Text(text) => text_issues(text),
-        Symbol::Area(area) => area_issues(area),
-        Symbol::Rectangle(rectangle) => {
-            let mut issues = vec!["a rectangle symbol became a line symbol"];
-            if rectangle.grid.is_some() {
-                issues.push("the grid of the rectangles was left out");
-            }
-            issues
-        }
-        Symbol::Point(_) => Vec::new(),
     }
 }
 
-fn area_issues(area: &AreaSymbol) -> Vec<&'static str> {
-    let is_irregular = |pattern: &FillPattern| match pattern {
-        FillPattern::PointPattern { irregularity, .. } => !irregularity.is_regular(),
-        FillPattern::LinePattern { .. } => false,
-    };
-    if area.patterns.iter().any(is_irregular) {
-        vec!["an irregular pattern was made regular"]
-    } else {
-        Vec::new()
-    }
-}
-
-fn text_issues(text: &TextSymbol) -> Vec<&'static str> {
+/// What Mapper lacks of a point symbol, in the symbol set or part of another.
+fn point_issues(point: &PointSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
-    if text.follows_path {
-        issues.push("text along a path has no symbols of its own; it became one for ordinary text");
-    }
-    if text.weight != TextSymbol::NORMAL && text.weight != TextSymbol::BOLD {
-        issues.push("the font can only be normal or bold; its weight was rounded");
-    }
-    if text.word_spacing != NonNegativeF64::one() {
-        issues.push("the word spacing was left out");
-    }
-    if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
-        issues.push("the indents were left out");
-    }
-    match &text.framing {
-        Some(framing) if framing.mode == FramingMode::Rectangle => {
-            issues.push("the rectangle that frames the text was left out");
+    for element in &point.elements {
+        match element {
+            Element::Point { symbol, object } => {
+                issues.extend(point_issues(symbol));
+                issues.extend(object_issues(&object.extras, []));
+            }
+            Element::Line { symbol, object } => {
+                issues.extend(line_issues(symbol));
+                issues.extend(object_issues(&object.extras, [&object.geometry]));
+            }
+            Element::Area { symbol, object } => {
+                issues.extend(area_issues(symbol));
+                issues.extend(object_issues(&object.extras, object.geometry.rings()));
+            }
         }
-        Some(framing)
-            if framing.mode == FramingMode::Line && framing.line_join != JoinStyle::Miter =>
-        {
-            issues.push("the corners of the framing line can only be mitered");
-        }
-        _ => (),
-    }
-    if text.framing_symbol.is_some() {
-        issues.push("the point symbol that frames the text was left out");
     }
     issues
 }
 
-fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
+fn area_issues(area: &AreaSymbol) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    for pattern in &area.patterns {
+        if let FillPattern::PointPattern {
+            irregularity,
+            point,
+            ..
+        } = pattern
+        {
+            if !irregularity.is_regular() {
+                issues.push(Issue::IrregularPattern);
+            }
+            issues.extend(point_issues(point));
+        }
+    }
+    issues
+}
+
+fn text_issues(text: &TextSymbol) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if text.follows_path {
+        issues.push(Issue::TextSymbolAlongPath);
+    }
+    if text.weight != TextSymbol::NORMAL && text.weight != TextSymbol::BOLD {
+        issues.push(Issue::FontWeight);
+    }
+    if text.word_spacing != NonNegativeF64::one() {
+        issues.push(Issue::WordSpacing);
+    }
+    if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
+        issues.push(Issue::TextIndents);
+    }
+    match &text.framing {
+        Some(framing) if framing.mode == FramingMode::Rectangle => {
+            issues.push(Issue::RectangleFraming);
+        }
+        Some(framing)
+            if framing.mode == FramingMode::Line && framing.line_join != JoinStyle::Miter =>
+        {
+            issues.push(Issue::FramingJoin);
+        }
+        _ => (),
+    }
+    if text.framing_symbol.is_some() {
+        issues.push(Issue::FramingSymbol);
+    }
+    issues
+}
+
+fn line_issues(line: &LineSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
     if line.second_mid_symbol.is_some() {
-        issues.push("the second mid symbol was left out");
+        issues.push(Issue::SecondMidSymbol);
     }
     if line.is_dashed && matches!(line.dash_style.outer_dashes, OuterDashes::Custom { .. }) {
-        issues
-            .push("the first and last dashes can only be full or half ones; their length changed");
+        issues.push(Issue::OuterDashes);
     }
     if line.shrinking.is_some() {
-        issues.push("symbols that get smaller along the line were made as large everywhere");
+        issues.push(Issue::ShrinkingSymbols);
     }
     if line
         .switched_off
         .as_ref()
         .is_some_and(|off| !off.is_empty())
     {
-        issues.push("point symbols that are switched off were left out");
+        issues.push(Issue::SwitchedOffSymbols);
+    }
+    // The second mid symbol is left out as a whole.
+    let kept = [
+        &line.mid_symbol,
+        &line.start_symbol,
+        &line.end_symbol,
+        &line.dash_symbol,
+    ];
+    for point in kept.into_iter().flatten() {
+        issues.extend(point_issues(point));
     }
     issues
 }
@@ -145,7 +200,7 @@ fn line_issues(line: &LineSymbol) -> Vec<&'static str> {
 /// The paths of a line or an area.
 fn paths(object: &MapObject) -> Vec<&BezierPath> {
     match object {
-        MapObject::Line(line) => line.geometry.iter().collect(),
+        MapObject::Line(line) => vec![&line.geometry],
         MapObject::Area(area) => area.geometry.rings().collect(),
         MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => Vec::new(),
     }

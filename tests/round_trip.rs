@@ -15,6 +15,9 @@
 
 #![cfg(feature = "xml")]
 
+#[path = "common/local_maps.rs"]
+mod local_maps;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
@@ -395,22 +398,8 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
 /// Real maps, which cannot be checked in.
 #[test]
 fn local_maps() {
-    let Some(folder) = std::env::var_os("OMAP_TEST_MAPS") else {
-        return;
-    };
-    let mut paths: Vec<_> = std::fs::read_dir(folder)
-        .expect("OMAP_TEST_MAPS is a folder")
-        .map(|entry| entry.expect("is listed").path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "omap")
-        })
-        .collect();
-    paths.sort();
-    assert!(!paths.is_empty(), "OMAP_TEST_MAPS has no .omap files");
-
     let mut report = String::new();
-    for path in paths {
+    for path in local_maps::local_maps("omap") {
         let changes = changes(&std::fs::read(&path).expect("is readable"));
         if !changes.is_empty() {
             writeln!(report, "{}\n{changes}", path.display()).expect("a string takes text");

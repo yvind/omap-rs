@@ -13,7 +13,7 @@ use crate::templates::{
     TemplateTransformations, Templates, TrackTemplate, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 
 /// Read the background maps.
 pub fn read_templates(strings: &[ParameterString], warnings: &mut Warnings) -> Templates {
@@ -59,7 +59,7 @@ fn read_template(string: &ParameterString, warnings: &mut Warnings) -> TemplateE
     }
     if let [first, rest @ ..] = angles.as_slice() {
         if rest.iter().any(|angle| (angle - first).abs() > 1e-9) {
-            warnings.map("a background map's two angles differ; their average is used");
+            warnings.map(Issue::TemplateAnglesDiffer);
         }
         let average = angles.iter().sum::<f64>() / angles.len() as f64;
         transform.template_rotation = average.to_radians();
@@ -115,9 +115,7 @@ pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<Pa
         .iter()
         .any(|entry| entry.template.common().is_open)
     {
-        warnings.map(
-            "OCAD draws every background map behind the map; templates in front were moved behind",
-        );
+        warnings.map(Issue::TemplatesInFront);
     }
     templates
         .iter()
@@ -129,7 +127,7 @@ pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<Pa
 fn write_template(entry: &TemplateEntry, warnings: &mut Warnings) -> ParameterString {
     let common = entry.template.common();
     if common.is_georeferenced {
-        warnings.map("a georeferenced template is placed by the map's georeferencing in OCAD");
+        warnings.map(Issue::GeoreferencedTemplate);
     }
     let mut string = ParameterString::new(kind::TEMPLATE, &common.path.to_string_lossy());
     string.push('s', i32::from(entry.visibility.visible));
@@ -137,7 +135,7 @@ fn write_template(entry: &TemplateEntry, warnings: &mut Warnings) -> ParameterSt
     if let Some(transformations) = &common.transformations {
         let transform = &transformations.active_transform;
         if transform.template_shear != 0. || !transformations.passpoints.is_empty() {
-            warnings.map("a template's shear and pass points are not supported");
+            warnings.map(Issue::TemplateShear);
         }
         let degrees = transform.template_rotation.to_degrees();
         string.push('u', transform.template_scale.x);

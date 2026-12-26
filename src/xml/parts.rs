@@ -28,11 +28,9 @@ impl MapPart {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "object") {
-                        let object = MapObject::parse(reader, &bytes_start, symbols, false)?;
-                        if geometry_is_empty(&object) {
-                            continue;
-                        }
-                        objects.push(object);
+                        MapObject::parse(reader, &bytes_start, symbols, &mut objects)?;
+                        // Only the last can be empty, as it is the only one then.
+                        objects.pop_if(|object| geometry_is_empty(object));
                     }
                 }
                 Event::End(bytes_end) => {
@@ -177,7 +175,7 @@ mod tests {
         let Some(MapObject::Line(line)) = part.iter_all_objects_mut().nth(1) else {
             panic!("expected line object");
         };
-        line.geometry = crate::objects::BezierPath::empty().into();
+        line.geometry = crate::objects::BezierPath::empty();
         assert_eq!(part.len(), 2);
 
         let mut writer = Writer::new(Vec::new());

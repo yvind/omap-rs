@@ -23,7 +23,7 @@ mod templates;
 mod units;
 mod view;
 
-pub use crate::format::{Reading, Warning};
+pub use crate::format::{Issue, Reading, Warning};
 pub use error::{Error, Result};
 
 use std::io::{Read, Write};
@@ -75,9 +75,10 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let mut warnings = Warnings::default();
 
     let strings = strings::read_strings(&file, &mut warnings)?;
-    let (colors, color_numbers) = colors::read_colors(&strings);
+    let (colors, color_numbers) = colors::read_colors(&strings, &mut warnings);
     let (symbols, symbol_numbers) = symbols::read_symbols(&file, &color_numbers, &mut warnings)?;
     let objects = objects::read_objects(&file, &strings, &symbols, &symbol_numbers, &mut warnings)?;
+    symbols::warn_about_alignment(&symbols, &symbol_numbers, &objects, &mut warnings);
 
     let (geo_referencing, grid_spacing) =
         georef::read_georef(&strings, DEFAULT_SCALE, &mut warnings);

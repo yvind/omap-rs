@@ -13,6 +13,7 @@ use super::point::extent;
 use super::raw::{AreaTail, Element, ElementHeader, LineTail, RectangleTail};
 use crate::NonNegativeF64;
 use crate::ocd::geometry::read_rings;
+use crate::ocd::geometry::rotate;
 use crate::ocd::units::{mm, radians};
 
 /// The pixels along a side of an icon.
@@ -249,14 +250,6 @@ fn distance_to_side(at: Coord, from: Coord, to: Coord) -> f64 {
         0.
     };
     (offset.x - share * side.x).hypot(offset.y - share * side.y)
-}
-
-fn rotate(at: Coord, angle: f64) -> Coord {
-    let (sin, cos) = angle.sin_cos();
-    Coord {
-        x: at.x * cos - at.y * sin,
-        y: at.x * sin + at.y * cos,
-    }
 }
 
 /// Shapes with their color numbers.

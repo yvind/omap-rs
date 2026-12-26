@@ -1,14 +1,15 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
+use omap::colors::{BlendMode, MixedColor};
 use omap::geo_types::{Coord, LineString, Point};
 use omap::objects::{
     BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry,
     TextObject, VertexMarks,
 };
 use omap::symbols::{
-    AreaSymbol, ClippingOption, DashStyle, FillPattern, Framing, FramingMode, Irregularity,
-    JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
-    Shrinking, SwitchedOffSymbols, TextSymbol,
+    AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
+    Irregularity, JoinStyle, LineSymbol, OuterDashes, PointSymbol, RectangleGrid, RectangleSymbol,
+    ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -132,7 +133,7 @@ fn a_rectangle_becomes_a_closed_line() {
         };
         assert!(line.symbol.is_some());
         assert_eq!(line.extras.tags.len(), 1);
-        let path = line.geometry.first();
+        let path = &line.geometry;
         assert!(path.is_closed());
         assert_eq!(path.num_vertices(), vertices);
     }
@@ -278,7 +279,34 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
         let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
             panic!("no line");
         };
-        let read = line.geometry.first().vertex_marks();
+        let read = line.geometry.vertex_marks();
         assert_eq!(read, [VertexMarks::BOTH, VertexMarks::NONE]);
     }
+}
+
+#[test]
+fn what_is_lost_inside_point_symbols_is_reported() {
+    let line = LineSymbol::new(Code::default(), "").with_second_mid_symbol(point());
+    let path = LineString::from(vec![(0., 0.), (1., 0.)]);
+    let with_line = point().with_element(Element::Line {
+        symbol: Box::new(line),
+        object: Box::new(LineObject::new(None, path)),
+    });
+    let outer = LineSymbol::new(code(), "").with_start_symbol(with_line.clone());
+    for symbol in [Symbol::from(with_line), outer.into()] {
+        let (_, warnings) = symbol_through("omap", symbol, &empty_map());
+        assert_warns(&warnings, &["second mid symbol"]);
+    }
+}
+
+#[test]
+fn a_multiplied_color_covers_those_below_it() {
+    let mut map = empty_map();
+    let mut color = MixedColor::new("Blue", Vec::new());
+    color.blend_mode = BlendMode::Multiply;
+    let _id = map.color_set.push(color);
+    let (read, warnings) = through("omap", &map);
+    assert_warns(&warnings, &["cannot multiply a color"]);
+    let color = read.color_set.values().next().expect("is kept");
+    assert_eq!(color.blend_mode(), BlendMode::Normal);
 }

@@ -52,11 +52,11 @@ fn main() -> omap::Result<()> {
                     num_coords += 1;
                 }
                 MapObject::Line(object) => {
-                    for path in object.geometry.iter() {
-                        let line_string = path.to_line_string(NonNegativeF64::clamped_from(0.1))?;
-                        num_coords += line_string.0.len();
-                        mean_pos = line_string.0.into_iter().fold(mean_pos, |sum, c| sum + c);
-                    }
+                    let line_string = object
+                        .geometry
+                        .to_line_string(NonNegativeF64::clamped_from(0.1))?;
+                    num_coords += line_string.0.len();
+                    mean_pos = line_string.0.into_iter().fold(mean_pos, |sum, c| sum + c);
                 }
                 MapObject::Area(object) => {
                     let polygon = object

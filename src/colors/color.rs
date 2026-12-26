@@ -4,6 +4,18 @@ use super::{
 use crate::NonNegativeF64;
 use crate::utils::UnitF64;
 
+/// How a color is put on those below it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BlendMode {
+    /// It covers them, as far as it is opaque.
+    #[default]
+    Normal,
+    /// It is multiplied with them, so they show through and get darker, as when
+    /// one ink is printed on another.
+    Multiply,
+}
+
 /// A named spot color with its own CMYK/RGB representation and screen parameters.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -14,6 +26,8 @@ pub struct SpotColor {
     pub knockout: bool,
     /// How much this color covers those below it.
     pub opacity: UnitF64,
+    /// How this color is put on those below it.
+    pub blend_mode: BlendMode,
     /// The CMYK and RGB values.
     pub values: SpotColorValues,
     /// The ink name used in printing.
@@ -31,6 +45,7 @@ impl SpotColor {
             name: name.into(),
             knockout: false,
             opacity: UnitF64::one(),
+            blend_mode: BlendMode::Normal,
             values: SpotColorValues::RgbFromCmyk { cmyk },
             spotcolor_name: spotcolor_name.into(),
             screen_frequency: NonNegativeF64::default(),
@@ -69,6 +84,8 @@ pub struct MixedColor {
     pub knockout: bool,
     /// How much this color covers those below it.
     pub opacity: UnitF64,
+    /// How this color is put on those below it.
+    pub blend_mode: BlendMode,
     /// The CMYK and RGB values, each given or computed from the components.
     pub values: MixedColorValues,
     /// The spot colors and their shares.
@@ -82,6 +99,7 @@ impl MixedColor {
             name: name.into(),
             knockout: false,
             opacity: UnitF64::one(),
+            blend_mode: BlendMode::Normal,
             values: MixedColorValues::Both {
                 cmyk: Source::SpotColors,
                 rgb: Source::SpotColors,
@@ -243,6 +261,22 @@ impl Color {
         match self {
             Self::Spot(color) => color.opacity = opacity,
             Self::Mixed(color) => color.opacity = opacity,
+        }
+    }
+
+    /// How this color is put on those below it.
+    pub fn blend_mode(&self) -> BlendMode {
+        match self {
+            Self::Spot(color) => color.blend_mode,
+            Self::Mixed(color) => color.blend_mode,
+        }
+    }
+
+    /// Sets how this color is put on those below it.
+    pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
+        match self {
+            Self::Spot(color) => color.blend_mode = blend_mode,
+            Self::Mixed(color) => color.blend_mode = blend_mode,
         }
     }
 

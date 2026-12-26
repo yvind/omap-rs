@@ -15,14 +15,14 @@ use crate::Omap;
 use crate::objects::{
     BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
 };
-use crate::ocd::geometry::write_rings;
+use crate::ocd::geometry::{BothMarks, closes, rotate, write_rings};
 use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
 use crate::ocd::symbols::{WrittenSymbols, is_empty};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
 use crate::symbols::{AreaOrLineSymbol, FillPattern, Symbol, SymbolId, SymbolSet};
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 
 /// The symbol number of an object without a symbol.
 const NO_SYMBOL: i32 = -1;
@@ -49,7 +49,7 @@ pub fn write_objects(
     warnings: &mut Warnings,
 ) -> Result<(ObjectItems, Vec<ParameterString>)> {
     if map.parts.len() > 1 {
-        warnings.map("OCAD has no map parts; the objects of every part were written together");
+        warnings.map(Issue::MapParts);
     }
     let no_symbol = BaseSymbol::new(NO_SYMBOL, 0);
     let mut symbol_traits: HashMap<SymbolId, SymbolTraits> = HashMap::new();
@@ -57,25 +57,22 @@ pub fn write_objects(
     let mut layers = Layers::default();
     for (index, object) in map.iter_all_objects().enumerate() {
         if !object.extras().tags.is_empty() {
-            warnings.map("object tags are not supported");
+            warnings.map(Issue::ObjectTags);
         }
         match object {
             MapObject::Text(text)
                 if matches!(text.geometry, TextGeometry::WrapBox(_))
                     && !matches!(text.v_align, VerticalAlign::Top) =>
             {
-                warnings
-                    .map("OCAD aligns box text to the top of its box; other box text moved there");
-            }
-            MapObject::Line(line) if line.geometry.iter().nth(1).is_some() => {
-                warnings.map(
-                    "a line has one path in OCAD; lines of several were written as a line for each",
-                );
+                warnings.map(Issue::BoxTextAlignment);
             }
             MapObject::Area(area) if area.pattern_rotation.coord != Coord::zero() => {
-                warnings.map("the origins of area patterns are not supported");
+                warnings.map(Issue::PatternOrigins);
             }
             _ => (),
+        }
+        if becomes_closed(object) {
+            warnings.map(Issue::OpenPathClosed);
         }
         let symbol = object
             .symbol()
@@ -88,7 +85,7 @@ pub fn write_objects(
             (_, Some((id, _))) => symbols.of(id),
         };
         if written_as.is_empty() {
-            warnings.object(index, "the object's symbol draws nothing in OCAD; skipped");
+            warnings.object(index, Issue::ObjectOfEmptySymbol);
         }
         let traits = symbol.map_or(SymbolTraits::NONE, |(id, symbol)| {
             *symbol_traits
@@ -96,13 +93,12 @@ pub fn write_objects(
                 .or_insert_with(|| SymbolTraits::of(symbol, &map.symbol_set))
         });
         if traits.is_mark_lost && has_both_marks(object) {
-            warnings.map("a point is either a corner point or a dash point in OCAD; those that are both on a dashed line with a dash symbol were written as corner points");
+            warnings.map(Issue::CornerAndDashPoints);
         }
         if traits.has_fixed_pattern
             && matches!(object, MapObject::Area(area) if area.pattern_rotation.rotation != 0.)
         {
-            warnings
-                .map("every pattern of an area turns with it in OCAD, also those that should not");
+            warnings.map(Issue::FixedPatterns);
         }
         let layer = match &object.extras().layer {
             Some(name) => layers.number(name)?,
@@ -122,7 +118,7 @@ pub fn write_objects(
                 warnings,
             )?;
             if written.is_empty() {
-                warnings.map("lines, areas and texts without any geometry were left out");
+                warnings.map(Issue::NoGeometry);
             }
             for (mut entry, bytes) in written {
                 if object.extras().is_hidden {
@@ -162,10 +158,9 @@ impl<'a> Layers<'a> {
 /// What the lines and areas a symbol draws mean for its objects.
 #[derive(Clone, Copy)]
 struct SymbolTraits {
-    /// The flag of a vertex that is both a corner and a dash point, which OCAD
-    /// has no way to say. As Mapper chooses it: a dash point on a dashed line
-    /// without a dash symbol, a corner point otherwise.
-    both_marks: i32,
+    /// As Mapper chooses it: a dash point on a dashed line without a dash symbol, a
+    /// corner point otherwise.
+    both_marks: BothMarks,
     /// Whether the mark it does not get would make a difference.
     is_mark_lost: bool,
     /// Whether a pattern does not turn with the object.
@@ -175,7 +170,7 @@ struct SymbolTraits {
 impl SymbolTraits {
     /// Of an object without a symbol.
     const NONE: Self = Self {
-        both_marks: FileCoord::CORNER_POINT,
+        both_marks: BothMarks::AsCorner,
         is_mark_lost: false,
         has_fixed_pattern: false,
     };
@@ -207,9 +202,9 @@ impl SymbolTraits {
             .any(|dash_symbol| !is_empty(dash_symbol));
         Self {
             both_marks: if is_dashed && !has_dash_symbol {
-                FileCoord::DASH_POINT
+                BothMarks::AsDashPoint
             } else {
-                FileCoord::CORNER_POINT
+                BothMarks::AsCorner
             },
             is_mark_lost: is_dashed && has_dash_symbol,
             has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {
@@ -222,22 +217,37 @@ impl SymbolTraits {
     }
 }
 
+/// Whether `object` has an open path that OCAD closes.
+fn becomes_closed(object: &MapObject) -> bool {
+    match object {
+        MapObject::Line(line) => closes(&line.geometry),
+        MapObject::Area(area) => area
+            .geometry
+            .rings()
+            .any(|ring| !ring.is_empty() && !ring.is_closed()),
+        MapObject::Text(text) => {
+            matches!(&text.geometry, TextGeometry::Path(path) if closes(path))
+        }
+        MapObject::Point(_) | MapObject::Rectangle(_) => false,
+    }
+}
+
 fn has_both_marks(object: &MapObject) -> bool {
     let has_both = |path: &BezierPath| path.vertex_marks().contains(&VertexMarks::BOTH);
     match object {
-        MapObject::Line(line) => line.geometry.iter().any(has_both),
+        MapObject::Line(line) => has_both(&line.geometry),
         MapObject::Area(area) => area.geometry.rings().any(has_both),
         MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => false,
     }
 }
 
-/// `object` written under `symbol`: one object, or, for a line or an area drawn by
-/// a line symbol, one per path, since OCAD knows holes only in areas. None if it
+/// `object` written under `symbol`: one object, or, for an area drawn by a line
+/// symbol, one per path, since OCAD knows holes only in areas. None if it
 /// has no geometry.
 fn write_object(
     object: &MapObject,
     symbol: &BaseSymbol,
-    both: i32,
+    both: BothMarks,
     font_size: f64,
     index: usize,
     warnings: &mut Warnings,
@@ -255,10 +265,7 @@ fn write_object(
         }
         MapObject::Line(line) => {
             header.object_type = object_type::LINE;
-            let paths = line.geometry.iter();
-            paths
-                .map(|path| write_rings([path], both))
-                .collect::<Result<_>>()?
+            vec![write_rings([&line.geometry], both)?]
         }
         MapObject::Area(area) if symbol.symbol_type == symbol_type::LINE => {
             header.object_type = object_type::LINE;
@@ -356,7 +363,7 @@ fn text_units(text: &str, index: usize, warnings: &mut Warnings) -> Vec<u16> {
     let max_units = MAX_TEXT_BYTES / 2 - 1;
     let mut units: Vec<u16> = text.encode_utf16().collect();
     if units.len() > max_units {
-        warnings.object(index, "the text is longer than OCAD holds and was cut");
+        warnings.object(index, Issue::LongText);
         units.truncate(max_units);
         // Do not leave half a surrogate pair.
         if units
@@ -377,26 +384,22 @@ fn text_units(text: &str, index: usize, warnings: &mut Warnings) -> Vec<u16> {
 /// followed by the corners of a box around it, which is only estimated from
 /// the font size: the map model knows nothing of font metrics.
 fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)> {
-    let rotate = |offset: Coord| {
-        let (sin, cos) = text.rotation.sin_cos();
-        Coord {
-            x: offset.x * cos - offset.y * sin,
-            y: offset.x * sin + offset.y * cos,
-        }
-    };
     let corners = |center: Coord, width: f64, height: f64| {
         [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y)| {
             center
-                + rotate(Coord {
-                    x: x * width / 2.,
-                    y: y * height / 2.,
-                })
+                + rotate(
+                    Coord {
+                        x: x * width / 2.,
+                        y: y * height / 2.,
+                    },
+                    text.rotation,
+                )
         })
     };
     match &text.geometry {
         TextGeometry::Path(path) => Ok((
             object_type::LINE_TEXT,
-            write_rings([&**path], FileCoord::CORNER_POINT)?,
+            write_rings([&**path], BothMarks::AsCorner)?,
         )),
         TextGeometry::WrapBox(wrap) => {
             let coords = corners(wrap.anchor, wrap.width.get(), wrap.height.get())
@@ -428,7 +431,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
             };
             let mut coords = vec![FileCoord::from_coord(*anchor)?];
             for corner in corners(Coord::zero(), width, height) {
-                let corner = *anchor + rotate(center) + corner;
+                let corner = *anchor + rotate(center, text.rotation) + corner;
                 coords.push(FileCoord::from_coord(corner)?);
             }
             Ok((object_type::UNFORMATTED_TEXT, coords))

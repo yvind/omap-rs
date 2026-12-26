@@ -22,7 +22,7 @@ enum ElementSymbolData {
 /// Temporary enum used during element parsing
 enum ElementObjectData {
     Point(Box<PointObject>),
-    Line(Box<LineObject>),
+    Line(Vec<LineObject>),
     Area(Box<AreaObject>),
 }
 
@@ -51,7 +51,7 @@ impl Element {
     fn parse_element<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         color_set: &FileColors,
-    ) -> Result<Self> {
+    ) -> Result<Vec<Self>> {
         let mut symbol_data = None;
         let mut object_data = None;
         let mut buf = Vec::new();
@@ -87,9 +87,9 @@ impl Element {
                             )?)),
                             1 => match &symbol_data {
                                 Some(s) => match s {
-                                    ElementSymbolData::Line(_) => ElementObjectData::Line(
-                                        Box::new(LineObject::parse(reader, None)?),
-                                    ),
+                                    ElementSymbolData::Line(_) => {
+                                        ElementObjectData::Line(LineObject::parse(reader, None)?)
+                                    }
                                     ElementSymbolData::Area(_) => ElementObjectData::Area(
                                         Box::new(AreaObject::parse(reader, None)?),
                                     ),
@@ -121,22 +121,26 @@ impl Element {
                     ElementSymbolData::Point(point_symbol),
                     ElementObjectData::Point(point_object),
                 ) => {
-                    return Ok(Self::Point {
+                    return Ok(vec![Self::Point {
                         symbol: point_symbol,
                         object: point_object,
-                    });
+                    }]);
                 }
-                (ElementSymbolData::Line(line_symbol), ElementObjectData::Line(line_object)) => {
-                    return Ok(Self::Line {
-                        symbol: line_symbol,
-                        object: line_object,
-                    });
+                (ElementSymbolData::Line(line_symbol), ElementObjectData::Line(line_objects)) => {
+                    let symbols = std::iter::repeat_n(line_symbol, line_objects.len());
+                    let elements = symbols.zip(line_objects);
+                    return Ok(elements
+                        .map(|(symbol, object)| Self::Line {
+                            symbol,
+                            object: Box::new(object),
+                        })
+                        .collect());
                 }
                 (ElementSymbolData::Area(area_symbol), ElementObjectData::Area(area_object)) => {
-                    return Ok(Self::Area {
+                    return Ok(vec![Self::Area {
                         symbol: area_symbol,
                         object: area_object,
-                    });
+                    }]);
                 }
                 _ => {
                     return Err(Error::ElementSymbolObjectMismatch);
@@ -182,7 +186,7 @@ impl PointSymbol {
                             color_set,
                         );
                     }
-                    "element" => elements.push(Element::parse_element(reader, color_set)?),
+                    "element" => elements.extend(Element::parse_element(reader, color_set)?),
                     "icon" => common.custom_icon = try_get_attr_raw(&e, "src")?,
                     _ => {}
                 },

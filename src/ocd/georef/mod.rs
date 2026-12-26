@@ -21,7 +21,7 @@ use geo_types::Coord;
 use crate::geo_referencing::{CrsType, GaussKrueger, GeoRef, UtmCode};
 use crate::ocd::strings::{ParameterString, kind, number};
 use crate::view::{Grid, GridUnit};
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 use grids::GRID_ZONES;
 
 /// The grid and zone code of local coordinates.
@@ -67,7 +67,7 @@ pub fn read_georef(
             'i' => code = Some(value.round() as i32),
             'r' => real_world = value.round() as i32 != 0,
             'b' | 'c' if value != 0. => {
-                warnings.map("an additional local coordinate offset was ignored");
+                warnings.map(Issue::LocalOffset);
             }
             'd' if value >= 0.001 => grid_spacing = Some(value),
             _ => (),
@@ -77,7 +77,7 @@ pub fn read_georef(
     if real_world && let Some(code) = code {
         match crs(code) {
             Some(crs) => georef.crs_type = crs,
-            None => warnings.map("the coordinate reference system is not known; read as local"),
+            None => warnings.map(Issue::UnknownCrs),
         }
     }
     #[cfg(feature = "geo_ref")]
@@ -108,9 +108,7 @@ fn locate(georef: &mut GeoRef, warnings: &mut Warnings) {
             georef.convergence_deg = located.convergence_deg;
             georef.declination_deg = grivation + located.convergence_deg;
         }
-        Err(_cannot_locate) => warnings.map(
-            "the reference point's latitude and longitude could not be computed; left at 0, 0",
-        ),
+        Err(_cannot_locate) => warnings.map(Issue::UnlocatedReferencePoint),
     }
 }
 
@@ -156,17 +154,17 @@ pub fn write_georef(georef: &GeoRef, grid: &Grid, warnings: &mut Warnings) -> Pa
         GridUnit::PixelsOnScreen => (50., 500.),
     };
     if grid.unit == GridUnit::PixelsOnScreen {
-        warnings.map("OCAD has no grid in pixels of the screen; its spacing was set to 500 m");
+        warnings.map(Issue::GridInPixels);
     }
     if grid.h_spacing != grid.v_spacing
         || grid.h_offset != 0.
         || grid.v_offset != 0.
         || grid.additional_rotation != 0.
     {
-        warnings.map("OCAD's grid is square, without an offset or a rotation of its own");
+        warnings.map(Issue::GridShape);
     }
     if (georef.combined_scale_factor() - 1.).abs() > 1e-9 {
-        warnings.map("the georeferencing's scale factors are not supported; real-world positions shift the more, the farther they are from the paper origin");
+        warnings.map(Issue::ScaleFactors);
     }
     let origin = georef.create_transform().to_projected(Coord::zero());
     let rounded = Coord {
@@ -174,13 +172,11 @@ pub fn write_georef(georef: &GeoRef, grid: &Grid, warnings: &mut Warnings) -> Pa
         y: origin.y.round(),
     };
     if (origin - rounded).x.hypot((origin - rounded).y) > 0.001 {
-        warnings.map("the paper origin's real-world coordinates were rounded to whole metres");
+        warnings.map(Issue::OriginRounded);
     }
     let code = grid_code(&georef.crs_type);
     if code.is_none() {
-        warnings.map(
-            "the coordinate reference system has no OCAD grid code; written as paper coordinates",
-        );
+        warnings.map(Issue::CrsWithoutGridCode);
     }
 
     let mut string = ParameterString::new(kind::SCALE, "");

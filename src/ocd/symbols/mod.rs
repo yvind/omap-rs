@@ -26,9 +26,10 @@ use crate::ocd::Result;
 use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
-use crate::warning::{Warning, Warnings};
+use crate::warning::{Issue, Warning, Warnings};
 pub use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
+pub use text::warn_about_alignment;
 pub use write::{WrittenSymbols, write_symbols};
 
 /// A symbol index entry: the symbol's file position.
@@ -159,7 +160,7 @@ impl Reader<'_> {
         let common = common(base);
         if !(1..=MAX_NUMBER).contains(&base.number) {
             self.warnings
-                .symbol(common.code, "the symbol number is out of range");
+                .symbol(common.code, Issue::SymbolNumberOutOfRange);
         }
         let read = match base.symbol_type {
             symbol_type::POINT => ReadSymbol::new(self.point_symbol(common, base, cursor)?),

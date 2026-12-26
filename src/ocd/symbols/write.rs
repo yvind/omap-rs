@@ -28,7 +28,7 @@ use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderStyle, CapStyle, CombinedAreaSymbol, CombinedLineSymbol,
     Component, LineSymbol, LineSymbolBorder, Symbol, SymbolCommon, SymbolId, SymbolSet,
 };
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 use crate::{Code, Omap};
 
 /// The symbols as written, and which of them objects are written under.
@@ -93,9 +93,6 @@ fn number_of(code: Code) -> i32 {
 /// terminating zero.
 const NAME_UNITS: usize = 63;
 
-pub(super) const NO_MINIMUM_SIZE: &str =
-    "OCAD has no least length or area of the objects of a symbol; it was left out";
-
 /// Numbers already given.
 #[derive(Default)]
 pub(super) struct Numbers {
@@ -148,27 +145,18 @@ fn number_symbols(
             renumbered.push((entry.id(), code));
         }
         if entry.common().name.encode_utf16().count() > NAME_UNITS {
-            warnings.symbol(
-                code,
-                "the name is longer than the 63 characters OCAD holds; it was cut",
-            );
+            warnings.symbol(code, Issue::LongSymbolName);
         }
         if (code.major, code.minor) == (0, 0) {
-            warnings.symbol(code, "OCAD has no symbol number 0; it was renumbered");
+            warnings.symbol(code, Issue::SymbolNumberZero);
         }
         if code.patch != 0 || code.minor >= 1000 {
-            warnings.symbol(
-                code,
-                "the code has more than two parts of up to three digits; it was shortened",
-            );
+            warnings.symbol(code, Issue::LongSymbolCode);
         }
     }
     for (id, code) in renumbered {
         own_number.insert(id, numbers.claim(number_of(code)));
-        warnings.symbol(
-            code,
-            "another symbol has the same number; it was renumbered",
-        );
+        warnings.symbol(code, Issue::SameSymbolNumber);
     }
     (numbers, own_number)
 }
@@ -196,14 +184,10 @@ pub fn write_symbols(
         let number = writer.own_number[&id];
         let common = entry.common();
         if !common.description.is_empty() {
-            writer
-                .warnings
-                .map("OCAD has no descriptions of symbols; they were left out");
+            writer.warnings.map(Issue::SymbolDescriptions);
         }
         if common.is_helper_symbol {
-            writer
-                .warnings
-                .map("OCAD has no helper symbols; they were written as ordinary ones");
+            writer.warnings.map(Issue::HelperSymbols);
         }
         let item = match entry.symbol() {
             Symbol::Point(point) => writer.point_symbol(number, common, point)?,
@@ -424,28 +408,67 @@ pub(super) struct Writer<'a> {
 /// its elements.
 pub(super) struct SymbolBytes {
     pub(super) base: BaseSymbol,
+    /// The code of the symbol in the map, for warnings.
+    pub(super) code: Code,
     rest: Vec<u8>,
     colors: Vec<u16>,
     custom_icon: Option<Icon>,
+    /// Whether a number did not fit the file.
+    is_out_of_range: bool,
+    /// Whether a length was rounded to 0.
+    is_too_short: bool,
 }
 
 impl SymbolBytes {
+    /// `value` as a whole number from `least` to `most`. If it is outside, that is
+    /// reported when the symbol is finished.
+    fn fit(&mut self, value: f64, least: impl Into<f64>, most: impl Into<f64>) -> f64 {
+        let value = value.round();
+        let nearest = value.max(least.into()).min(most.into());
+        self.is_out_of_range |= value != nearest;
+        nearest
+    }
+
+    pub(super) fn fit_u8(&mut self, value: f64) -> u8 {
+        self.fit(value, u8::MIN, u8::MAX) as u8
+    }
+
+    pub(super) fn fit_i16(&mut self, value: f64) -> i16 {
+        self.fit(value, i16::MIN, i16::MAX) as i16
+    }
+
+    pub(super) fn fit_u16(&mut self, value: f64) -> u16 {
+        self.fit(value, u16::MIN, u16::MAX) as u16
+    }
+
+    /// `mm` in file units. If that is 0 for a length that is not, it is reported
+    /// when the symbol is finished.
+    fn units(&mut self, mm: f64) -> f64 {
+        // Mapper counts in thousandths of a millimetre: less is a rounding error.
+        const SHORTEST: f64 = 0.0005;
+        let units = to_units(mm);
+        self.is_too_short |= units == 0. && mm.abs() >= SHORTEST;
+        units
+    }
+
+    /// A length in millimetres as a file length.
+    pub(super) fn units_i16(&mut self, mm: f64) -> i16 {
+        let units = self.units(mm);
+        self.fit_i16(units)
+    }
+
+    /// A length in millimetres as a file length.
+    pub(super) fn units_u16(&mut self, mm: f64) -> u16 {
+        let units = self.units(mm);
+        self.fit_u16(units)
+    }
+
     pub(super) fn append(&mut self, value: &impl for<'b> BinWrite<Args<'b> = ()>) -> Result<()> {
         let mut cursor = Cursor::new(&mut self.rest);
         cursor.set_position(cursor.get_ref().len() as u64);
         value.write_le(&mut cursor)?;
         Ok(())
     }
-}
-
-/// A length in millimetres as a file length. Casts from floating point stop at the
-/// ends of the range.
-pub(super) fn units_i16(mm: f64) -> i16 {
-    to_units(mm) as i16
-}
-
-pub(super) fn units_u16(mm: f64) -> u16 {
-    to_units(mm) as u16
 }
 
 impl Writer<'_> {
@@ -473,18 +496,18 @@ impl Writer<'_> {
         let custom_icon = common.custom_icon.as_deref().and_then(|url| {
             let icon = super::icon::custom(url);
             if icon.is_none() {
-                self.warnings.symbol(
-                    common.code,
-                    "the custom icon cannot be read; it was replaced by one drawn from the symbol",
-                );
+                self.warnings.symbol(common.code, Issue::UnreadableIcon);
             }
             icon
         });
         SymbolBytes {
             base,
+            code: common.code,
             rest: Vec::new(),
             colors: Vec::new(),
             custom_icon,
+            is_out_of_range: false,
+            is_too_short: false,
         }
     }
 
@@ -499,10 +522,19 @@ impl Writer<'_> {
     ) -> Result<usize> {
         let SymbolBytes {
             mut base,
+            code,
             rest,
             mut colors,
             custom_icon,
+            is_out_of_range,
+            is_too_short,
         } = bytes;
+        if is_out_of_range {
+            self.warnings.symbol(code, Issue::OutOfRange);
+        }
+        if is_too_short {
+            self.warnings.symbol(code, Issue::LengthTooShort);
+        }
         colors.sort_unstable();
         colors.dedup();
         base.color_count = if colors.len() > base.colors.len() {
@@ -565,10 +597,8 @@ impl Writer<'_> {
         common: &SymbolCommon,
         parts: &[Part<'_>],
     ) -> Result<()> {
-        self.warnings.symbol(
-            common.code,
-            "the combined symbol was written as one symbol per part, and its objects once per part",
-        );
+        self.warnings
+            .symbol(common.code, Issue::CombinedSymbolBrokenDown);
         let mut is_first = true;
         let mut written = Vec::new();
         for (index, part) in parts.iter().enumerate() {

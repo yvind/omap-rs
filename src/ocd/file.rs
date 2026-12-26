@@ -8,7 +8,7 @@ use std::io::Cursor;
 use binrw::{BinRead, BinWrite, binrw};
 
 use crate::ocd::{Error, Result};
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 
 /// The mark every OCAD file starts with.
 pub const OCAD_MARK: u16 = 0x0cad;
@@ -167,7 +167,7 @@ impl OcdFile {
                 if (position as usize) < self.bytes.len() {
                     entries.push(entry);
                 } else {
-                    warnings.map("the file is damaged: it lists something outside the file, which was skipped");
+                    warnings.map(Issue::OutsideFile);
                 }
             }
             block = next;

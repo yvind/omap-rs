@@ -1,9 +1,9 @@
 use geo_types::{Coord, LineString, Point, Polygon, coord};
 use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, SymbolColor};
 use omap::objects::{
-    AreaObject, BezierPath, BezierPaths, BezierPolygon, BezierSegment, BezierString,
-    HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject,
-    VertexMarks, VerticalAlign, WrapBox,
+    AreaObject, BezierPath, BezierPolygon, BezierSegment, BezierString, HorizontalAlign,
+    LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject, VertexMarks,
+    VerticalAlign, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
@@ -1139,7 +1139,7 @@ fn every_place_for_a_point_symbol_can_be_switched_off() {
 /// The marks of the vertices of the first object, a line.
 fn marks_of_first_line(map: &Omap) -> Vec<VertexMarks> {
     match map.iter_all_objects().next() {
-        Some(MapObject::Line(line)) => line.geometry.first().vertex_marks().to_vec(),
+        Some(MapObject::Line(line)) => line.geometry.vertex_marks().to_vec(),
         other => panic!("not a line: {other:?}"),
     }
 }
@@ -1205,25 +1205,6 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
     let (marks, warnings) = written(dashed.with_dash_symbol(dot(black, 0.2)));
     assert_eq!(marks, VertexMarks::CORNER);
     assert_warns(&warnings, &["either a corner point or a dash point"]);
-}
-
-/// OCAD knows holes only in areas, so each path of a line is an object.
-#[test]
-fn every_path_of_a_line_is_written() {
-    let mut map = empty_map();
-    let paths: BezierPaths = [0., 2.]
-        .map(|y| LineString::from(vec![(0., y), (1., y)]))
-        .into_iter()
-        .collect();
-    add(&mut map, LineObject::new(None, paths.clone()));
-
-    let (map, warnings) = through("ocd", &map);
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let read = map.iter_all_objects().map(|object| match object {
-        MapObject::Line(line) => line.geometry.first(),
-        other => panic!("not a line: {other:?}"),
-    });
-    assert!(read.eq(paths.iter()));
 }
 
 #[test]
@@ -1436,4 +1417,71 @@ fn what_ocad_has_no_place_for_is_reported_once() {
         assert_eq!(found, 1, "{expected}: {warnings:?}");
     }
     assert_eq!(warnings.len(), expected.len(), "{warnings:?}");
+}
+
+#[test]
+fn the_same_problem_of_many_objects_is_reported_once() {
+    let mut map = empty_map();
+    add(&mut map, PointObject::new(None, Point::new(0., 0.)));
+    for _ in 0..3 {
+        let anchor = TextGeometry::SingleAnchor(Coord::zero());
+        add(&mut map, TextObject::new(None, anchor, "a".repeat(5000)));
+    }
+    let warnings = ocd::write(&map, Vec::new()).expect("writes");
+    assert_eq!(
+        warnings,
+        [ocd::Warning::Object {
+            first_index: 1,
+            count: 3,
+            issue: ocd::Issue::LongText,
+        }]
+    );
+    assert!(warnings[0].to_string().starts_with("object 1 and 2 more: "));
+}
+
+/// OCAD aligns text by symbol, the map by object.
+#[test]
+fn the_alignment_of_a_text_symbol_without_objects_is_reported() {
+    let mut map = empty_map();
+    let symbol = map
+        .symbol_set
+        .add_text_symbol(TextSymbol::new(code(), "text"));
+    let mut text = TextObject::new(
+        Some(symbol),
+        TextGeometry::SingleAnchor(Coord::zero()),
+        "text",
+    );
+    text.h_align = HorizontalAlign::Left;
+    text.v_align = VerticalAlign::Top;
+    add(&mut map, text);
+    let mut bytes = written(&map);
+    let warnings = |bytes: &[u8]| ocd::read(bytes).expect("reads").warnings;
+    assert_eq!(warnings(&bytes), []);
+
+    // Delete the object.
+    let entry = u32_at(&bytes, 12) + 4;
+    bytes[entry + 30] = 0;
+    assert_eq!(
+        warnings(&bytes),
+        [ocd::Warning::Symbol {
+            code: code(),
+            issue: ocd::Issue::UnusedTextAlignment,
+        }]
+    );
+}
+
+#[test]
+fn lengths_and_numbers_that_do_not_fit_are_reported() {
+    let (map, black) = map();
+    let line = |width, dash| {
+        LineSymbol::new(code(), "line")
+            .with_color(black)
+            .with_line_width(mm(width))
+            .with_dash_style(dashes(dash, 1.))
+    };
+    let (read, warnings) = line_through_ocad(line(0.5, 400.), &map);
+    assert_warns(&warnings, &["beyond what OCAD holds"]);
+    assert_eq!(read.dash_style.dash_length, mm(327.67));
+    let (_, warnings) = line_through_ocad(line(0.004, 3.), &map);
+    assert_warns(&warnings, &["too short for OCAD"]);
 }

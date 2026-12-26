@@ -22,7 +22,7 @@ use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::SymbolNumbers;
 use crate::ocd::units::{FileCoord, radians};
 use crate::symbols::{Symbol, SymbolRef, SymbolSet};
-use crate::warning::{Warning, Warnings};
+use crate::warning::{Issue, Warning, Warnings};
 
 /// An object index entry.
 #[binrw]
@@ -141,21 +141,21 @@ pub fn read_objects(
     let mut objects = Vec::new();
     for (index, entry) in entries.iter().enumerate() {
         if entry.encryption != 0 {
-            warnings.object(index, "the object is encrypted and was skipped");
+            warnings.object(index, Issue::EncryptedObject);
             continue;
         }
         let object = read_object(file, entry.position)?;
         if object.header.object_string_length != 0 {
-            warnings.map("the course setting data attached to objects is not supported");
+            warnings.map(Issue::CourseSettingData);
         }
         if object.header.database_link_length != 0 {
-            warnings.map("the database links of objects are not supported");
+            warnings.map(Issue::DatabaseLinks);
         }
         if object.coords.iter().any(|coord| coord.lacks_border()) {
-            warnings.map("a double line cannot lack a border along a part of it; the borders left out are drawn");
+            warnings.map(Issue::BorderGaps);
         }
         if object.coords.iter().any(|coord| coord.has_virtual_gap()) {
-            warnings.map("gaps made in single lines and borders of areas are not supported; they are drawn closed");
+            warnings.map(Issue::LineGaps);
         }
         let mut reader = ObjectReader {
             symbols,
@@ -244,14 +244,14 @@ impl<'a> ObjectReader<'a> {
             }
             -1 => None,
             _ => {
-                self.warnings.map("graphic, image and layout objects are read without a symbol; their own colors and line widths are lost");
+                self.warnings.map(Issue::GraphicObjects);
                 None
             }
         }
     }
 
-    /// The map objects `object` becomes: usually one, one per part for a
-    /// line of several parts, none if it has no geometry.
+    /// The map objects `object` becomes: usually one, one per path for a
+    /// line of several paths, none if it has no geometry.
     fn map_objects(&mut self, object: FileObject) -> Vec<MapObject> {
         let symbol = self.symbol(object.header.symbol);
         let object_type = match symbol.map(|symbol| symbol.symbol()) {
@@ -309,16 +309,13 @@ impl<'a> ObjectReader<'a> {
                 .into_iter()
                 .collect(),
             _ => {
-                self.warnings.object(
-                    self.index,
-                    "the object is of an unknown type and was skipped",
-                );
+                self.warnings.object(self.index, Issue::UnknownObjectType);
                 return Vec::new();
             }
         };
         if objects.is_empty() {
             self.warnings
-                .object(self.index, "the object has no geometry and was skipped");
+                .object(self.index, Issue::ObjectWithoutGeometry);
         }
         objects
     }
@@ -354,10 +351,7 @@ impl<'a> ObjectReader<'a> {
             }
             coords => {
                 if coords.len() != 5 {
-                    self.warnings.object(
-                        self.index,
-                        "the text's coordinates are not a known layout; using the first",
-                    );
+                    self.warnings.object(self.index, Issue::TextCoordinates);
                 }
                 TextGeometry::SingleAnchor(coords[0].coord())
             }

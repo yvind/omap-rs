@@ -117,7 +117,8 @@ impl Templates {
     ///
     /// Closed templates are written last. Mapper has them in a list of their
     /// own, and counts only the open ones to find the first in front of the map
-    /// and the one a visibility belongs to.
+    /// and the one a visibility belongs to. So the file does not keep the place of
+    /// a closed one among the others, nor on which side of the map it is.
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,

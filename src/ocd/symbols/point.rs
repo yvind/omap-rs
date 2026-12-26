@@ -10,16 +10,17 @@ use super::icon::Picture;
 use super::raw::{
     BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements, symbol_type,
 };
-use super::write::{SymbolBytes, Writer, has_point_symbols, units_i16};
+use super::write::{SymbolBytes, Writer, has_point_symbols};
 use super::{BEVEL_FLAT, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
 use crate::objects::{AreaObject, LineObject, PointObject};
-use crate::ocd::geometry::{read_polygon, read_rings, write_rings};
+use crate::ocd::geometry::{BothMarks, closes, read_polygon, read_rings, write_rings};
 use crate::ocd::units::{FileCoord, length, to_units};
 use crate::ocd::{Error, Result};
 use crate::symbols::{
     AreaSymbol, CapStyle, Element, JoinStyle, LineSymbol, PointSymbol, SymbolCommon,
 };
+use crate::warning::Issue;
 use crate::{Code, Transformable as _};
 
 impl Reader<'_> {
@@ -93,9 +94,7 @@ impl Reader<'_> {
                         });
                     }
                 }
-                _ => self
-                    .warnings
-                    .symbol(code, "an element of an unknown type was skipped"),
+                _ => self.warnings.symbol(code, Issue::UnknownElementType),
             }
         }
         symbol
@@ -173,7 +172,7 @@ impl Writer<'_> {
         if point.is_rotatable {
             bytes.base.flags |= BaseSymbol::ROTATABLE;
         }
-        let elements = self.elements(&mut bytes, common.code, point, Coord::zero())?;
+        let elements = self.elements(&mut bytes, point, Coord::zero())?;
         bytes.append(&PointTail {
             data_size: data_size(&elements)?,
             reserved: 0,
@@ -187,10 +186,7 @@ impl Writer<'_> {
         let (cap, join) = (line.cap_style, line.join_style);
         let style = |cap, join| line_style(PLAIN_LINE_STYLES, cap, join);
         let nearest = style(cap, join).or_else(|| {
-            self.warnings.symbol(
-                code,
-                "an element line's caps and joins have no OCAD style; the nearest was used",
-            );
+            self.warnings.symbol(code, Issue::ElementCapsAndJoins);
             if cap == CapStyle::Round || join == JoinStyle::Round {
                 style(CapStyle::Round, JoinStyle::Round)
             } else {
@@ -204,10 +200,10 @@ impl Writer<'_> {
     pub(super) fn elements(
         &mut self,
         bytes: &mut SymbolBytes,
-        code: Code,
         point: &PointSymbol,
         offset: Coord,
     ) -> Result<Vec<FileElement>> {
+        let code = bytes.code;
         let mut elements = Vec::new();
         let at = FileCoord::from_coord(offset)?;
         if point.inner_radius.get() > 0.
@@ -216,7 +212,7 @@ impl Writer<'_> {
             let header = ElementHeader {
                 element_type: ElementHeader::DOT,
                 color,
-                diameter: units_i16(2. * point.inner_radius.get()),
+                diameter: bytes.units_i16(2. * point.inner_radius.get()),
                 ..ElementHeader::default()
             };
             elements.push(element_of(header, vec![at])?);
@@ -227,8 +223,8 @@ impl Writer<'_> {
             let header = ElementHeader {
                 element_type: ElementHeader::CIRCLE,
                 color,
-                line_width: units_i16(point.outer_width.get()),
-                diameter: units_i16(2. * point.inner_radius.get() + point.outer_width.get()),
+                line_width: bytes.units_i16(point.outer_width.get()),
+                diameter: bytes.units_i16(2. * point.inner_radius.get() + point.outer_width.get()),
                 ..ElementHeader::default()
             };
             elements.push(element_of(header, vec![at])?);
@@ -237,58 +233,56 @@ impl Writer<'_> {
             match element {
                 Element::Point { symbol, object } => {
                     if !symbol.elements.is_empty() || object.rotation != 0. {
-                        self.warnings.symbol(
-                            code,
-                            "an embedded point symbol's own rotation and elements were dropped",
-                        );
+                        self.warnings.symbol(code, Issue::NestedElements);
                     }
                     let position = offset + object.geometry.0;
                     let flat = PointSymbol {
                         elements: Vec::new(),
                         ..(**symbol).clone()
                     };
-                    elements.extend(self.elements(bytes, code, &flat, position)?);
+                    elements.extend(self.elements(bytes, &flat, position)?);
                 }
                 Element::Line { symbol, object } => {
                     let Some(color) = self.color(bytes, symbol.color) else {
                         continue;
                     };
-                    if symbol.border.is_some() || symbol.is_dashed || has_point_symbols(symbol) {
-                        self.warnings.symbol(
-                            code,
-                            "an element line's dashes, borders and symbols were dropped",
-                        );
+                    if symbol.border.is_some()
+                        || symbol.is_dashed
+                        || symbol.start_offset.get() > 0.
+                        || symbol.end_offset.get() > 0.
+                        || has_point_symbols(symbol)
+                    {
+                        self.warnings.symbol(code, Issue::ElementLineStyle);
                     }
                     let flags = self.element_line_style(code, symbol);
                     let mut shifted = object.geometry.clone();
                     shifted.transform(|c| c + offset);
-                    // OCAD knows holes only in areas, so one line per path.
-                    for path in shifted.iter() {
-                        let coords = write_rings([path], FileCoord::CORNER_POINT)?;
-                        if coords.is_empty() {
-                            continue;
-                        }
-                        let header = ElementHeader {
-                            element_type: ElementHeader::LINE,
-                            flags,
-                            color,
-                            line_width: units_i16(symbol.line_width.get()),
-                            ..ElementHeader::default()
-                        };
-                        elements.push(element_of(header, coords)?);
+                    if closes(&shifted) {
+                        self.warnings.symbol(code, Issue::OpenPathClosed);
                     }
+                    let coords = write_rings([&shifted], BothMarks::AsCorner)?;
+                    if coords.is_empty() {
+                        continue;
+                    }
+                    let header = ElementHeader {
+                        element_type: ElementHeader::LINE,
+                        flags,
+                        color,
+                        line_width: bytes.units_i16(symbol.line_width.get()),
+                        ..ElementHeader::default()
+                    };
+                    elements.push(element_of(header, coords)?);
                 }
                 Element::Area { symbol, object } => {
                     let Some(color) = self.color(bytes, symbol.color) else {
                         continue;
                     };
                     if !symbol.patterns.is_empty() {
-                        self.warnings
-                            .symbol(code, "an element area's patterns were dropped");
+                        self.warnings.symbol(code, Issue::ElementAreaPatterns);
                     }
                     let mut shifted = object.geometry.clone();
                     shifted.transform(|c| c + offset);
-                    let coords = write_rings(shifted.rings(), FileCoord::CORNER_POINT)?;
+                    let coords = write_rings(shifted.rings(), BothMarks::AsCorner)?;
                     if coords.is_empty() {
                         continue;
                     }

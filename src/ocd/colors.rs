@@ -11,18 +11,22 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use crate::colors::{
-    Cmyk, Color, ColorComponent, ColorId, ColorSet, MixedColor, MixedColorValues, Source,
-    SpotColor, SpotColorId, SpotColorValues, SymbolColor,
+    BlendMode, Cmyk, Color, ColorComponent, ColorId, ColorSet, MixedColor, MixedColorValues,
+    Source, SpotColor, SpotColorId, SpotColorValues, SymbolColor,
 };
 use crate::ocd::strings::{self, ParameterString, kind};
 use crate::ocd::{Error, Result};
 use crate::references::own_colors;
 use crate::symbols::SymbolSet;
-use crate::warning::{Warning, Warnings};
+use crate::warning::{Issue, Warning, Warnings};
 use crate::{NonNegativeF64, UnitF64};
 
 /// The name Mapper and OCAD give the registration color.
 const REGISTRATION_BLACK: &str = "Registration black";
+
+/// The names of the blend modes.
+const NORMAL: &str = "Normal";
+const MULTIPLY: &str = "Multiply";
 
 /// How far CMYK may differ from the one its spot colors make and still be
 /// taken as made by them: half a percent.
@@ -45,7 +49,10 @@ impl ColorNumbers {
 }
 
 /// Read the color set from the file's parameter strings.
-pub fn read_colors(strings: &[ParameterString]) -> (ColorSet, ColorNumbers) {
+pub fn read_colors(
+    strings: &[ParameterString],
+    warnings: &mut Warnings,
+) -> (ColorSet, ColorNumbers) {
     let mut separations: Vec<(i32, SpotColor)> = strings
         .iter()
         .filter(|string| string.kind == kind::SPOT_COLOR)
@@ -63,7 +70,7 @@ pub fn read_colors(strings: &[ParameterString]) -> (ColorSet, ColorNumbers) {
     let mut numbers = ColorNumbers::default();
     let separation_count = colors.len();
     for string in strings.iter().filter(|string| string.kind == kind::COLOR) {
-        let Some((number, mut color, cmyk)) = read_color(string, &spots) else {
+        let Some((number, mut color, cmyk)) = read_color(string, &spots, warnings) else {
             continue;
         };
         let read = if is_registration_black(&color, cmyk, separation_count) {
@@ -168,10 +175,15 @@ fn is_registration_black(color: &MixedColor, cmyk: Cmyk, separation_count: usize
 }
 
 /// A color, its number and the CMYK the file gives it.
-fn read_color(string: &ParameterString, spots: &SpotIds) -> Option<(i32, MixedColor, Cmyk)> {
+fn read_color(
+    string: &ParameterString,
+    spots: &SpotIds,
+    warnings: &mut Warnings,
+) -> Option<(i32, MixedColor, Cmyk)> {
     let mut number = None;
     let mut cmyk = Cmyk::default();
     let mut opacity = UnitF64::one();
+    let mut blend_mode = BlendMode::Normal;
     let mut overprint = false;
     let mut components = Vec::new();
     let mut separation_name = None;
@@ -181,6 +193,16 @@ fn read_color(string: &ParameterString, spots: &SpotIds) -> Option<(i32, MixedCo
             'c' | 'm' | 'y' | 'k' => set_channel(&mut cmyk, code, value),
             'o' => overprint = value.trim().parse::<i32>().is_ok_and(|o| o != 0),
             't' => opacity = percent(value).unwrap_or(opacity),
+            'b' => {
+                blend_mode = match value.trim() {
+                    "" | NORMAL => BlendMode::Normal,
+                    MULTIPLY => BlendMode::Multiply,
+                    _ => {
+                        warnings.map(Issue::UnknownBlendMode);
+                        BlendMode::Normal
+                    }
+                }
+            }
             's' => separation_name = Some(value),
             'p' => {
                 // A share belongs to the separation named just before it.
@@ -195,6 +217,7 @@ fn read_color(string: &ParameterString, spots: &SpotIds) -> Option<(i32, MixedCo
     }
     let mut color = MixedColor::new(string.first(), components);
     color.opacity = opacity;
+    color.blend_mode = blend_mode;
     color.knockout = !overprint;
     color.values = MixedColorValues::RgbFromCmyk {
         cmyk: Source::Given(cmyk),
@@ -287,7 +310,8 @@ impl ColorWriter {
                 k: UnitF64::one(),
             };
             let mut string = color_string(REGISTRATION_BLACK, REGISTRATION_NUMBER, full);
-            push_drawing(&mut string, false, UnitF64::one());
+            string.push('o', 1);
+            string.push('t', 100);
             for separation in &separations {
                 string.push('s', &separation.spotcolor_name);
                 string.push('p', 100);
@@ -300,7 +324,7 @@ impl ColorWriter {
             };
             let cmyk = entry.cmyk(colors);
             let mut string = color_string(entry.name(), number, cmyk);
-            push_drawing(&mut string, entry.is_knockout(), entry.opacity());
+            push_drawing(&mut string, entry.color());
             match entry.color() {
                 Color::Spot(spot) => {
                     string.push('s', &spot.spotcolor_name);
@@ -345,7 +369,7 @@ pub fn warn_about_rgb(colors: &ColorSet, warnings: &mut Warnings) {
         ),
     };
     if colors.values().any(has_own_rgb) {
-        warnings.map("OCAD has no RGB for colors; it is converted from their CMYK");
+        warnings.map(Issue::RgbOfColors);
     }
 }
 
@@ -357,9 +381,16 @@ fn color_string(name: &str, number: u16, cmyk: Cmyk) -> ParameterString {
 }
 
 /// How the color is drawn over those below it.
-fn push_drawing(string: &mut ParameterString, knockout: bool, opacity: UnitF64) {
-    string.push('o', i32::from(!knockout));
-    string.push('t', as_percent(opacity.get()));
+fn push_drawing(string: &mut ParameterString, color: &Color) {
+    string.push('o', i32::from(!color.is_knockout()));
+    string.push('t', as_percent(color.opacity().get()));
+    string.push(
+        'b',
+        match color.blend_mode() {
+            BlendMode::Normal => NORMAL,
+            BlendMode::Multiply => MULTIPLY,
+        },
+    );
 }
 
 fn push_cmyk(string: &mut ParameterString, cmyk: Cmyk) {
@@ -405,20 +436,23 @@ mod tests {
     }
 
     #[test]
-    fn a_color_keeps_its_opacity() -> Result<()> {
+    fn a_color_keeps_its_opacity_and_blend_mode() -> Result<()> {
         use crate::UnitF64;
-        use crate::colors::{Color, MixedColor};
+        use crate::colors::{BlendMode, MixedColor};
         let mut colors = ColorSet::new();
         let mut color = MixedColor::new("Glass", Vec::new());
         color.opacity = UnitF64::clamped_from(0.4);
+        color.blend_mode = BlendMode::Multiply;
         let _id = colors.push(color);
 
         let strings =
             super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?.strings(&colors);
-        let (read, _) = super::read_colors(&strings);
+        let (read, _) = super::read_colors(&strings, &mut crate::warning::Warnings::default());
 
-        let opacity = read.values().next().map(Color::opacity);
-        assert_eq!(opacity, Some(UnitF64::clamped_from(0.4)));
+        let color = read.values().next();
+        let drawn = color.map(|color| (color.opacity(), color.blend_mode()));
+        let expected = (UnitF64::clamped_from(0.4), BlendMode::Multiply);
+        assert_eq!(drawn, Some(expected));
         Ok(())
     }
 }

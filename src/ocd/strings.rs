@@ -8,7 +8,7 @@ use binrw::binrw;
 
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::ocd::{Error, Result};
-use crate::warning::Warnings;
+use crate::warning::{Issue, Warnings};
 
 /// The record types this crate reads or writes.
 pub mod kind {
@@ -125,7 +125,7 @@ pub fn read_strings(file: &OcdFile, warnings: &mut Warnings) -> Result<Vec<Param
         let bytes = room.unwrap_or(bytes);
         let end = bytes.iter().position(|&b| b == 0);
         if is_cut && end.is_none() {
-            warnings.map("the file is damaged: a color or setting ends too early");
+            warnings.map(Issue::CutSetting);
         }
         let end = end.unwrap_or(bytes.len());
         file.count_read(end)?;

@@ -8,7 +8,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use crate::Omap;
-pub use crate::warning::Warning;
+pub use crate::warning::{Issue, Warning};
 
 /// A map read from a file, with what could not be read exactly.
 #[derive(Debug, Clone)]

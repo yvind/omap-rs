@@ -4,11 +4,46 @@
 //! then its end point. The first point of a hole carries the hole flag, which
 //! starts a new ring.
 
-use linestring2bezier::BezierSegment;
+use geo_types::Coord;
+use linestring2bezier::{BezierSegment, BezierString};
 
-use crate::objects::{BezierPath, BezierPolygon, PathBuilder, VertexMarks};
+use crate::objects::{BezierPath, BezierPolygon, VertexMarks};
 use crate::ocd::Result;
 use crate::ocd::units::FileCoord;
+
+/// A path being read, vertex by vertex.
+#[derive(Default)]
+struct PathBuilder {
+    last: Option<Coord>,
+    segments: Vec<BezierSegment>,
+    marks: Vec<VertexMarks>,
+}
+
+impl PathBuilder {
+    /// Goes straight to `end`, or starts there.
+    fn line_to(&mut self, end: Coord, marks: VertexMarks) {
+        self.segment_to(None, end, marks);
+    }
+
+    /// Curves to `end`. If nothing is before it, only its end is kept.
+    fn curve_to(&mut self, handles: (Coord, Coord), end: Coord, marks: VertexMarks) {
+        self.segment_to(Some(handles), end, marks);
+    }
+
+    fn segment_to(&mut self, handles: Option<(Coord, Coord)>, end: Coord, marks: VertexMarks) {
+        if let Some(start) = self.last {
+            self.segments.push(BezierSegment::new(start, handles, end));
+        }
+        self.marks.push(marks);
+        self.last = Some(end);
+    }
+
+    /// The path, open, unless it has no segments.
+    fn finish(self) -> Option<BezierPath> {
+        let path = BezierPath::from_parts(BezierString::new(self.segments), self.marks, false);
+        path.ok().filter(|path| !path.is_empty())
+    }
+}
 
 /// The rings `coords` describe, each as a Bézier path; empty rings are left
 /// out.
@@ -39,6 +74,12 @@ pub fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
     rings
 }
 
+/// Whether `path` is open but comes back from the file closed, as it ends where it
+/// starts.
+pub fn closes(path: &BezierPath) -> bool {
+    !path.is_closed() && path.geometry().is_closed()
+}
+
 /// The area `coords` describe: the first ring is its outline, any later ones
 /// its holes. Every ring is closed.
 pub fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
@@ -47,18 +88,36 @@ pub fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
     BezierPolygon::new(exterior, rings.collect()).ok()
 }
 
-/// The coordinates of `rings`, each after the first starting a hole. A
-/// vertex that is both a corner and a dash point can only be one of them in
-/// OCAD, and gets the flag `both`.
+/// `at` turned by `angle` radians counter-clockwise around the origin.
+pub fn rotate(at: Coord, angle: f64) -> Coord {
+    let (sin, cos) = angle.sin_cos();
+    Coord {
+        x: at.x * cos - at.y * sin,
+        y: at.x * sin + at.y * cos,
+    }
+}
+
+/// What a vertex that is both a corner and a dash point is written as. OCAD has
+/// no way to say both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BothMarks {
+    AsCorner,
+    AsDashPoint,
+}
+
+/// The coordinates of `rings`, each after the first starting a hole.
 pub fn write_rings<'a>(
     rings: impl IntoIterator<Item = &'a BezierPath>,
-    both: i32,
+    both: BothMarks,
 ) -> Result<Vec<FileCoord>> {
     let flag = |marks: VertexMarks| match marks {
         VertexMarks::NONE => 0,
         VertexMarks::CORNER => FileCoord::CORNER_POINT,
         VertexMarks::DASH_POINT => FileCoord::DASH_POINT,
-        VertexMarks::BOTH => both,
+        VertexMarks::BOTH => match both {
+            BothMarks::AsCorner => FileCoord::CORNER_POINT,
+            BothMarks::AsDashPoint => FileCoord::DASH_POINT,
+        },
     };
     let mut coords = Vec::new();
     for (ring_index, ring) in rings.into_iter().enumerate() {

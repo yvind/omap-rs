@@ -7,7 +7,7 @@ use super::{
     add_file_coords, parse_file_coords, parse_tags, paths_from_file_coords, write_file_coords,
     write_tags,
 };
-use crate::objects::{LineObject, ObjectExtras, PatternRotation};
+use crate::objects::{BezierPath, LineObject, ObjectExtras, PatternRotation};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::{Error, Result, Section};
@@ -45,9 +45,7 @@ impl LineObject {
         write_tags(writer, &self.extras.tags)?;
 
         let mut coords = Vec::new();
-        for path in self.geometry.iter() {
-            add_file_coords(path, &mut coords)?;
-        }
+        add_file_coords(&self.geometry, &mut coords)?;
         write_file_coords(writer, &coords)?;
         // Mapper writes one for lines too, where it has no effect.
         PatternRotation::default().write(writer)?;
@@ -56,10 +54,13 @@ impl LineObject {
     }
 
     /// Parse a line object through its closing `object` element.
+    ///
+    /// Mapper can make a line of several paths out of an area with holes. It becomes
+    /// a line for each. One without any path becomes an empty line.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         symbol: Option<LinePathSymbolId>,
-    ) -> Result<Self> {
+    ) -> Result<Vec<Self>> {
         let mut extras = ObjectExtras::default();
         let mut file_coords = Vec::new();
         let mut buf = Vec::new();
@@ -84,18 +85,24 @@ impl LineObject {
             }
         }
 
-        Ok(Self {
+        let mut paths = paths_from_file_coords(&file_coords);
+        if paths.is_empty() {
+            paths.push(BezierPath::empty());
+        }
+        let extras = std::iter::repeat_n(extras, paths.len());
+        let lines = extras.zip(paths).map(|(extras, geometry)| Self {
             extras,
             symbol,
-            geometry: paths_from_file_coords(&file_coords).into_iter().collect(),
-        })
+            geometry,
+        });
+        Ok(lines.collect())
     }
 }
 
 #[cfg(test)]
 mod tests {
 
-    use quick_xml::{Reader, Writer, events::Event};
+    use quick_xml::{Reader, events::Event};
 
     use super::LineObject;
     use crate::objects::BezierPath;
@@ -104,18 +111,16 @@ mod tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
-    fn a_line_keeps_its_paths_apart() -> TestResult {
-        let object = r#"<object type="1"><coords count="5">0 0;1000 0;0 0 18;5 5;7 7 16;</coords><pattern rotation="0"><coord x="0" y="0"/></pattern></object>"#;
+    fn a_line_of_several_paths_becomes_a_line_for_each() -> TestResult {
+        let object = r#"<object type="1"><tags><t k="a">b</t></tags><coords count="5">0 0;1000 0;0 0 18;5 5;7 7 16;</coords></object>"#;
         let mut reader = Reader::from_str(object);
         reader.config_mut().expand_empty_elements = true;
         assert!(matches!(reader.read_event()?, Event::Start(_)));
-        let line = LineObject::parse(&mut reader, None)?;
+        let lines = LineObject::parse(&mut reader, None)?;
 
-        let closed: Vec<_> = line.geometry.iter().map(BezierPath::is_closed).collect();
+        let closed: Vec<_> = lines.iter().map(|line| line.geometry.is_closed()).collect();
         assert_eq!(closed, [true, false]);
-        let mut writer = Writer::new(Vec::new());
-        line.write_content(&mut writer, None)?;
-        assert_eq!(String::from_utf8(writer.into_inner())?, object);
+        assert!(lines.iter().all(|line| line.extras.tags.len() == 1));
         Ok(())
     }
 
@@ -123,9 +128,9 @@ mod tests {
     fn a_path_of_a_single_point_is_left_out() -> TestResult {
         let mut reader = Reader::from_str(r#"<object><coords count="1">0 0;</coords></object>"#);
         assert!(matches!(reader.read_event()?, Event::Start(_)));
-        let line = LineObject::parse(&mut reader, None)?;
+        let lines = LineObject::parse(&mut reader, None)?;
 
-        assert!(line.geometry.is_empty());
+        assert_eq!(lines, [LineObject::new(None, BezierPath::empty())]);
         Ok(())
     }
 }

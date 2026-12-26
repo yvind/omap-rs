@@ -6,8 +6,8 @@ use quick_xml::{Reader, Writer};
 use crate::NonNegativeF64;
 use crate::arena::Arena;
 use crate::colors::{
-    Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor, MixedColorValues, Rgb,
-    Source, SpotColor, SpotColorValues, SymbolColor,
+    BlendMode, Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor,
+    MixedColorValues, Rgb, Source, SpotColor, SpotColorValues, SymbolColor,
 };
 use crate::utils::UnitF64;
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
@@ -315,6 +315,7 @@ impl Color {
                 name,
                 knockout,
                 opacity,
+                blend_mode: BlendMode::Normal,
                 values: SpotColorValues::from_sides(cmyk_side, rgb_side, cmyk),
                 spotcolor_name,
                 screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
@@ -335,6 +336,7 @@ impl Color {
                 name,
                 knockout,
                 opacity,
+                blend_mode: BlendMode::Normal,
                 values: MixedColorValues::from_sides(cmyk_side, rgb_side, Source::Given(cmyk)),
                 components: Vec::new(),
             };
