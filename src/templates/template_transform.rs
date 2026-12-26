@@ -88,7 +88,6 @@ impl Transformable for TemplateTransformations {
         self.map_to_template = None;
         self.template_to_map = None;
         self.template_to_map_other = None;
-        self.is_adjusted = false;
         self.is_adjustment_dirty = true;
         Ok(())
     }
