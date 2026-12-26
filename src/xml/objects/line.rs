@@ -43,9 +43,8 @@ impl LineObject {
 
 #[cfg(test)]
 mod tests {
-
-    use super::LineObject;
-    use crate::{objects::BezierPath, xml::reader::XmlReader};
+    use super::{BezierPath, LineObject};
+    use crate::xml::reader::XmlReader;
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

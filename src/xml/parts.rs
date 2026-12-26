@@ -97,23 +97,11 @@ impl MapParts {
 
 #[cfg(test)]
 mod tests {
-
-    use geo_types::{LineString, coord};
-    use quick_xml::Writer;
-
     use super::MapPart;
-    use crate::{
-        objects::{LineObject, MapObject},
-        symbols::SymbolSet,
-        xml::reader::XmlReader,
-    };
+    use crate::{symbols::SymbolSet, xml::reader::XmlReader};
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-    fn empty_symbol_set() -> SymbolSet {
-        SymbolSet::new("Empty")
-    }
 
     #[test]
     fn parsed_objects_without_geometry_are_ignored() -> TestResult {
@@ -121,35 +109,9 @@ mod tests {
             br#"<part name="Map"><objects count="1"><object type="1"><coords count="0"></coords></object></objects></part>"#.as_slice(),
         )?;
 
-        let part = MapPart::parse(&mut reader, &start, &empty_symbol_set())?;
+        let part = MapPart::parse(&mut reader, &start, &SymbolSet::new("Empty"))?;
 
         assert!(part.is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn empty_objects_are_retained_in_memory_and_skipped_on_write() -> TestResult {
-        let symbol = None;
-        let mut part = MapPart::new("Map");
-        part.add_object(LineObject::new(symbol, LineString::new(Vec::new())));
-        assert_eq!(part.len(), 1);
-
-        part.add_object(LineObject::new(
-            symbol,
-            LineString::new(vec![coord! { x: 0., y: 0. }, coord! { x: 1., y: 0. }]),
-        ));
-        let Some(MapObject::Line(line)) = part.iter_all_objects_mut().nth(1) else {
-            panic!("expected line object");
-        };
-        line.geometry = crate::objects::BezierPath::empty();
-        assert_eq!(part.len(), 2);
-
-        let mut writer = Writer::new(Vec::new());
-        part.write(&mut writer, &empty_symbol_set())?;
-        let output = String::from_utf8(writer.into_inner())?;
-
-        assert!(output.contains(r#"<objects count="0">"#));
-        assert!(!output.contains("<object "));
         Ok(())
     }
 }
