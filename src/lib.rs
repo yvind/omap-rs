@@ -18,6 +18,8 @@ pub mod ocd;
 mod omap;
 /// Map parts (layers) and their contained objects.
 pub mod parts;
+#[cfg(any(feature = "xml", feature = "ocd"))]
+mod path_builder;
 mod references;
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
