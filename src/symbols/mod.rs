@@ -20,8 +20,8 @@ pub use ids::{
     TextSymbolId,
 };
 pub use line_symbol::{
-    BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbol, MidSymbolPlacement, OuterDashes, ShrinkTowards, Shrinking,
+    BorderDash, BorderStyle, CapStyle, DashStyle, DashSymbol, JoinStyle, LineSymbol,
+    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, ShrinkTowards, Shrinking,
 };
 pub use point_symbol::{Element, PointSymbol};
 pub use rectangle_symbol::{GridNumbering, RectangleGrid, RectangleSymbol};

@@ -20,16 +20,12 @@ pub struct LineSymbol {
     pub mid_symbol: Option<Box<MidSymbol>>,
     /// Optional point symbol placed at the end of the line.
     pub end_symbol: Option<Box<PointSymbol>>,
-    /// Optional point symbol placed on dash points.
-    pub dash_symbol: Option<Box<PointSymbol>>,
+    /// Optional point symbol placed on the dash points of the line's objects, also if
+    /// the line is not dashed.
+    pub dash_symbol: Option<Box<DashSymbol>>,
 
     /// How the point symbols along the line get smaller, if they do.
     pub shrinking: Option<Shrinking>,
-
-    /// Whether to leave out the dash symbol at the line ends.
-    pub suppress_dash_symbol_at_ends: bool,
-    /// Whether the dash symbol is scaled at corners.
-    pub scale_dash_symbol: bool,
 
     /// The line colour.
     pub color: SymbolColor,
@@ -78,8 +74,6 @@ impl LineSymbol {
             minimum_length: NonNegativeF64::default(),
             start_offset: NonNegativeF64::default(),
             end_offset: NonNegativeF64::default(),
-            suppress_dash_symbol_at_ends: false,
-            scale_dash_symbol: true,
             is_dashed: false,
             dash_style: DashStyle::default(),
             segment_length: NonNegativeF64::clamped_from(4.),
@@ -125,7 +119,7 @@ impl LineSymbol {
     }
 
     /// Set the dash symbol (builder-style).
-    pub fn with_dash_symbol(mut self, symbol: PointSymbol) -> Self {
+    pub fn with_dash_symbol(mut self, symbol: DashSymbol) -> Self {
         self.dash_symbol = Some(Box::new(symbol));
         self
     }
@@ -228,6 +222,29 @@ impl MidSymbol {
             minimum_count_when_closed: 0,
             show_at_least_one: true,
             placement: MidSymbolPlacement::default(),
+        }
+    }
+}
+
+/// A point symbol placed on dash points, and how.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct DashSymbol {
+    /// The symbol to place.
+    pub symbol: PointSymbol,
+    /// Whether to leave it out at the line ends.
+    pub suppress_at_ends: bool,
+    /// Whether it is scaled at corners.
+    pub scale_at_corners: bool,
+}
+
+impl DashSymbol {
+    /// `symbol` at every dash point, scaled at corners.
+    pub fn new(symbol: PointSymbol) -> Self {
+        Self {
+            symbol,
+            suppress_at_ends: false,
+            scale_at_corners: true,
         }
     }
 }

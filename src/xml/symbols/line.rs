@@ -7,8 +7,9 @@ use quick_xml::{Reader, Writer};
 
 use crate::colors::{ColorSet, SymbolColor};
 use crate::symbols::{
-    BorderDash, BorderStyle, CapStyle, DashStyle, JoinStyle, LineSymbol, LineSymbolBorder,
-    MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, SymbolCommon, SymbolKind,
+    BorderDash, BorderStyle, CapStyle, DashStyle, DashSymbol, JoinStyle, LineSymbol,
+    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, SymbolCommon,
+    SymbolKind,
 };
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
@@ -135,6 +136,18 @@ impl MidSymbol {
     }
 }
 
+impl DashSymbol {
+    /// `symbol`, placed as the attributes of the `<line_symbol>` element say.
+    fn parse(symbol: PointSymbol, line: &BytesStart<'_>) -> Result<Self> {
+        let suppress = try_get_attr_raw(line, "suppress_dash_symbol_at_ends")?;
+        Ok(Self {
+            symbol,
+            suppress_at_ends: suppress.unwrap_or(false),
+            scale_at_corners: try_get_attr_raw(line, "scale_dash_symbol")?.unwrap_or(true),
+        })
+    }
+}
+
 impl LineSymbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
@@ -145,7 +158,7 @@ impl LineSymbol {
             common: attributes,
             ..Self::new(Code::default(), "")
         };
-        // The settings of the mid symbol come before it.
+        // The settings of the mid and dash symbols come before them.
         let mut attributes = BytesStart::new("line_symbol");
 
         let mut buf = Vec::new();
@@ -170,7 +183,10 @@ impl LineSymbol {
                         symbol.end_symbol = Self::parse_sub_point_symbol(reader, color_set)?;
                     }
                     "dash_symbol" => {
-                        symbol.dash_symbol = Self::parse_sub_point_symbol(reader, color_set)?;
+                        symbol.dash_symbol = Self::parse_sub_point_symbol(reader, color_set)?
+                            .map(|dash| DashSymbol::parse(*dash, &attributes))
+                            .transpose()?
+                            .map(Box::new);
                     }
                     "borders" => symbol.border = Self::parse_borders(reader, &e, color_set)?,
                     "icon" => symbol.common.custom_icon = try_get_attr_raw(&e, "src")?,
@@ -221,9 +237,6 @@ impl LineSymbol {
         };
         self.segment_length = length("segment_length", 4000)?;
         self.end_length = length("end_length", 0)?;
-
-        self.suppress_dash_symbol_at_ends = flag("suppress_dash_symbol_at_ends", false)?;
-        self.scale_dash_symbol = flag("scale_dash_symbol", true)?;
         Ok(())
     }
 
@@ -369,11 +382,13 @@ impl LineSymbol {
         if mid.placement != MidSymbolPlacement::default() {
             push("mid_symbol_placement", &(mid.placement as u8));
         }
-        if self.suppress_dash_symbol_at_ends {
-            push("suppress_dash_symbol_at_ends", &true);
-        }
-        if !self.scale_dash_symbol {
-            push("scale_dash_symbol", &false);
+        if let Some(dash) = &self.dash_symbol {
+            if dash.suppress_at_ends {
+                push("suppress_dash_symbol_at_ends", &true);
+            }
+            if !dash.scale_at_corners {
+                push("scale_dash_symbol", &false);
+            }
         }
         writer.write_event(Event::Start(bs))?;
 
@@ -401,7 +416,10 @@ impl LineSymbol {
                 self.mid_symbol.as_ref().map(|mid| &mid.symbol),
             ),
             ("end_symbol", self.end_symbol.as_deref()),
-            ("dash_symbol", self.dash_symbol.as_deref()),
+            (
+                "dash_symbol",
+                self.dash_symbol.as_ref().map(|dash| &dash.symbol),
+            ),
         ] {
             if let Some(symbol) = symbol {
                 writer.write_event(Event::Start(BytesStart::new(name)))?;

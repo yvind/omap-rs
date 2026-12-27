@@ -355,7 +355,7 @@ pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
         mid.and_then(|mid| mid.second.as_ref()),
         line.start_symbol.as_deref(),
         line.end_symbol.as_deref(),
-        line.dash_symbol.as_deref(),
+        line.dash_symbol.as_ref().map(|dash| &dash.symbol),
     ]
     .into_iter()
     .flatten()

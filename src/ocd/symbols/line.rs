@@ -19,9 +19,9 @@ use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::length;
 use crate::symbols::{
-    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, JoinStyle,
-    LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol,
-    ShrinkTowards, Shrinking, Symbol, SymbolCommon,
+    BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, DashSymbol,
+    JoinStyle, LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes,
+    PointSymbol, ShrinkTowards, Shrinking, Symbol, SymbolCommon,
 };
 use crate::warning::Issue;
 use crate::{Code, NonNegativeF64};
@@ -245,9 +245,11 @@ impl Reader<'_> {
         if let Some(corner) = corner {
             // OCAD leaves out the corner symbol at the ends when the line has
             // both a start and an end symbol.
-            let suppress = symbol.start_symbol.is_some() && symbol.end_symbol.is_some();
-            symbol.suppress_dash_symbol_at_ends = suppress;
-            symbol.dash_symbol = Some(Box::new(corner));
+            let suppress_at_ends = symbol.start_symbol.is_some() && symbol.end_symbol.is_some();
+            symbol.dash_symbol = Some(Box::new(DashSymbol {
+                suppress_at_ends,
+                ..DashSymbol::new(corner)
+            }));
         }
         Ok(())
     }
@@ -632,14 +634,14 @@ impl Writer<'_> {
             Some(point) => self.elements(bytes, point, origin),
             None => Ok(Vec::new()),
         };
-        let corner = draw(line.dash_symbol.as_deref())?;
+        let corner = draw(line.dash_symbol.as_ref().map(|dash| &dash.symbol))?;
         let start = draw(line.start_symbol.as_deref())?;
         let end = draw(line.end_symbol.as_deref())?;
-        if !corner.is_empty() {
+        if let Some(dash) = line.dash_symbol.as_ref().filter(|_| !corner.is_empty()) {
             // OCAD leaves out the corner symbol at the ends of a line that has
             // both a start and an end symbol, and only then.
             let suppressed = !start.is_empty() && !end.is_empty();
-            if line.suppress_dash_symbol_at_ends != suppressed {
+            if dash.suppress_at_ends != suppressed {
                 self.warnings.symbol(
                     code,
                     if suppressed {
@@ -649,7 +651,7 @@ impl Writer<'_> {
                     },
                 );
             }
-            if !line.scale_dash_symbol {
+            if !dash.scale_at_corners {
                 self.warnings.symbol(code, Issue::DashSymbolScaled);
             }
         }

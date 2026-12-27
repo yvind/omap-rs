@@ -7,10 +7,10 @@ use omap::objects::{
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
-    CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
-    FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId, LineSymbol,
-    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, RectangleGrid,
-    RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
+    CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
+    Framing, FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId,
+    LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol,
+    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -350,10 +350,11 @@ fn mid_symbols_moved_off_groups_of_dashes_are_reported() {
 #[test]
 fn a_dash_symbol_that_changes_at_the_ends_is_reported() {
     let (map, black) = map();
-    let line = |suppress_dash_symbol_at_ends| {
-        let mut line = LineSymbol::new(code(), "line").with_dash_symbol(dot(black, 0.2));
-        line.suppress_dash_symbol_at_ends = suppress_dash_symbol_at_ends;
-        line
+    let line = |suppress_at_ends| {
+        LineSymbol::new(code(), "line").with_dash_symbol(DashSymbol {
+            suppress_at_ends,
+            ..DashSymbol::new(dot(black, 0.2))
+        })
     };
     let ends = |line: LineSymbol| {
         line.with_start_symbol(dot(black, 0.1))
@@ -1202,7 +1203,7 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
     };
     assert_eq!(written(plain), (VertexMarks::CORNER, vec![]));
     assert_eq!(written(dashed.clone()), (VertexMarks::DASH_POINT, vec![]));
-    let (marks, warnings) = written(dashed.with_dash_symbol(dot(black, 0.2)));
+    let (marks, warnings) = written(dashed.with_dash_symbol(DashSymbol::new(dot(black, 0.2))));
     assert_eq!(marks, VertexMarks::CORNER);
     assert_warns(&warnings, &["both a corner point and a dash point"]);
 }
@@ -1238,7 +1239,10 @@ fn empty_point_symbols_on_a_line_make_no_difference() {
         show_at_least_one: false,
         ..MidSymbol::new(empty())
     };
-    let with_empty = line.clone().with_mid_symbol(mid).with_dash_symbol(empty());
+    let with_empty = line
+        .clone()
+        .with_mid_symbol(mid)
+        .with_dash_symbol(DashSymbol::new(empty()));
     assert_eq!(written(with_empty), written(line));
 }
 

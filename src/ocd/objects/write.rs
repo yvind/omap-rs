@@ -197,7 +197,7 @@ impl SymbolTraits {
         let has_dash_symbol = lines
             .iter()
             .filter_map(|line| line.dash_symbol.as_deref())
-            .any(|dash_symbol| !is_empty(dash_symbol));
+            .any(|dash| !is_empty(&dash.symbol));
         Self {
             both_marks: if is_dashed && !has_dash_symbol {
                 BothMarks::AsDashPoint

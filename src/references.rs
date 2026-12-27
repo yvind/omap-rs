@@ -22,9 +22,9 @@ use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor}
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
-    Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol, LineSymbolBorder,
-    MidSymbol, PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId, Symbol, SymbolId,
-    SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
+    DashSymbol, Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol,
+    LineSymbolBorder, MidSymbol, PointSymbol, PointSymbolId, RectangleSymbol, RectangleSymbolId,
+    Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -214,6 +214,7 @@ references_of_fields! {
         color, border, start_symbol, mid_symbol, end_symbol, dash_symbol
     }
     MidSymbol { symbol, second }
+    DashSymbol { symbol }
     LineSymbolBorder { color }
     AreaSymbol { color, patterns }
     TextSymbol { color, line_below, framing, framing_symbol }

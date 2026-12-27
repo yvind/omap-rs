@@ -175,7 +175,7 @@ fn line_issues(line: &LineSymbol) -> Vec<Issue> {
         mid.map(|mid| &mid.symbol),
         line.start_symbol.as_deref(),
         line.end_symbol.as_deref(),
-        line.dash_symbol.as_deref(),
+        line.dash_symbol.as_ref().map(|dash| &dash.symbol),
     ];
     for point in kept.into_iter().flatten() {
         issues.extend(point_issues(point));

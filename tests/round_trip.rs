@@ -176,10 +176,14 @@ impl Node {
                     self.text = format!("{before};{x} {y} 0;");
                 }
             }
-            // How to place a mid symbol, without one.
-            "line_symbol" if !self.children.iter().any(|child| child.name == "mid_symbol") => {
+            // How to place a mid or dash symbol, without one.
+            "line_symbol" => {
+                let has = |name| self.children.iter().any(|child| child.name == name);
+                let (has_mid, has_dash) = (has("mid_symbol"), has("dash_symbol"));
                 self.attributes.retain(|name, _| {
-                    !name.contains("mid_symbol") && name != "show_at_least_one_symbol"
+                    let is_of_mid =
+                        name.contains("mid_symbol") || name == "show_at_least_one_symbol";
+                    (has_mid || !is_of_mid) && (has_dash || !name.contains("dash_symbol"))
                 });
             }
             // A code is compared by its numbers.
