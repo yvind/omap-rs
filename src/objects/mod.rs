@@ -137,7 +137,7 @@ impl VertexMarks {
         gap: VirtualGap::NONE,
     };
     /// Both marks, as a dash point in Mapper.
-    pub const BOTH: Self = Self {
+    pub const CORNER_AND_DASH_POINT: Self = Self {
         is_corner: true,
         is_dash_point: true,
         gap: VirtualGap::NONE,
@@ -550,7 +550,13 @@ mod tests {
             ),
             Err(Error::InvalidBezierPath)
         ));
-        assert!(BezierPath::new(open_geometry, vec![VertexMarks::NONE, VertexMarks::BOTH]).is_ok());
+        assert!(
+            BezierPath::new(
+                open_geometry,
+                vec![VertexMarks::NONE, VertexMarks::CORNER_AND_DASH_POINT]
+            )
+            .is_ok()
+        );
 
         let closed_geometry = BezierString::new(vec![
             BezierSegment::new(Coord { x: 0.0, y: 0.0 }, None, Coord { x: 1.0, y: 0.0 }),
@@ -559,14 +565,22 @@ mod tests {
         assert!(matches!(
             BezierPath::new(
                 closed_geometry.clone(),
-                vec![VertexMarks::NONE, VertexMarks::NONE, VertexMarks::BOTH]
+                vec![
+                    VertexMarks::NONE,
+                    VertexMarks::NONE,
+                    VertexMarks::CORNER_AND_DASH_POINT
+                ]
             ),
             Err(Error::InvalidBezierPath)
         ));
         assert!(
             BezierPath::new(
                 closed_geometry,
-                vec![VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
+                vec![
+                    VertexMarks::CORNER_AND_DASH_POINT,
+                    VertexMarks::NONE,
+                    VertexMarks::CORNER_AND_DASH_POINT
+                ]
             )
             .is_ok()
         );
@@ -580,7 +594,7 @@ mod tests {
         let closed = BezierPath::from(ring);
         let mut open = closed.clone();
         open.open();
-        assert!(open.set_vertex_marks(0, VertexMarks::BOTH));
+        assert!(open.set_vertex_marks(0, VertexMarks::CORNER_AND_DASH_POINT));
 
         for path in [closed, open] {
             let (geometry, flags, is_closed) = path.clone().into_parts();
@@ -600,7 +614,11 @@ mod tests {
             BezierSegment::new(corner(0., 0.), handles, corner(1., 0.)),
             BezierSegment::new(corner(1., 0.), None, corner(0., 0.)),
         ]);
-        let marks = vec![VertexMarks::CORNER, VertexMarks::BOTH, VertexMarks::NONE];
+        let marks = vec![
+            VertexMarks::CORNER,
+            VertexMarks::CORNER_AND_DASH_POINT,
+            VertexMarks::NONE,
+        ];
         let path = BezierPath::from_parts(geometry, marks, false)?;
 
         let flat = path.flatten(NonNegativeF64::clamped_from(0.05))?;
@@ -623,7 +641,7 @@ mod tests {
             marked,
             [
                 (corner(0., 0.), VertexMarks::CORNER),
-                (corner(1., 0.), VertexMarks::BOTH)
+                (corner(1., 0.), VertexMarks::CORNER_AND_DASH_POINT)
             ]
         );
         assert!(
@@ -641,7 +659,10 @@ mod tests {
             Some((Coord { x: 0.0, y: 1.0 }, Coord { x: 1.0, y: 1.0 })),
             Coord { x: 1.0, y: 0.0 },
         )]);
-        let mut path = BezierPath::new(geometry, vec![VertexMarks::BOTH, VertexMarks::NONE])?;
+        let mut path = BezierPath::new(
+            geometry,
+            vec![VertexMarks::CORNER_AND_DASH_POINT, VertexMarks::NONE],
+        )?;
 
         path.try_transform(|coord| {
             Ok::<_, Error>(Coord {
@@ -650,7 +671,10 @@ mod tests {
             })
         })?;
 
-        assert_eq!(path.vertex_marks(), [VertexMarks::BOTH, VertexMarks::NONE]);
+        assert_eq!(
+            path.vertex_marks(),
+            [VertexMarks::CORNER_AND_DASH_POINT, VertexMarks::NONE]
+        );
         assert_vertex_flag_count(&path);
         let Some(BezierSegment::Bezier(curve)) = path.geometry().segments().next() else {
             return Err(Error::InvalidBezierPath);

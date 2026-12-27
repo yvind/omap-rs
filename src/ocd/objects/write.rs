@@ -15,7 +15,7 @@ use crate::Omap;
 use crate::objects::{
     BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
 };
-use crate::ocd::geometry::{BothMarks, closes, rotate, write_rings};
+use crate::ocd::geometry::{CornerDashPoint, closes, rotate, write_rings};
 use crate::ocd::strings::{ParameterString, kind};
 use crate::ocd::symbols::raw::{BaseSymbol, SymbolType};
 use crate::ocd::symbols::{WrittenSymbols, is_empty};
@@ -93,7 +93,7 @@ pub(crate) fn write_objects(
                 .entry(id)
                 .or_insert_with(|| SymbolTraits::of(symbol, &map.symbol_set))
         });
-        if traits.is_mark_lost && has_both_marks(object) {
+        if traits.is_mark_lost && has_corner_dash_point(object) {
             warnings.map(Issue::CornerAndDashPoints);
         }
         if traits.has_fixed_pattern
@@ -113,7 +113,7 @@ pub(crate) fn write_objects(
             let written = write_object(
                 object,
                 symbol,
-                traits.both_marks,
+                traits.corner_dash_points,
                 font_size,
                 index,
                 warnings,
@@ -158,7 +158,7 @@ impl<'a> Layers<'a> {
 struct SymbolTraits {
     /// As Mapper chooses it: a dash point on a dashed line without a dash symbol, a
     /// corner point otherwise.
-    both_marks: BothMarks,
+    corner_dash_points: CornerDashPoint,
     /// Whether the mark it does not get would make a difference.
     is_mark_lost: bool,
     /// Whether a pattern does not turn with the object.
@@ -168,7 +168,7 @@ struct SymbolTraits {
 impl SymbolTraits {
     /// Of an object without a symbol.
     const NONE: Self = Self {
-        both_marks: BothMarks::AsCorner,
+        corner_dash_points: CornerDashPoint::AsCorner,
         is_mark_lost: false,
         has_fixed_pattern: false,
     };
@@ -199,10 +199,10 @@ impl SymbolTraits {
             .filter_map(|line| line.dash_symbol.as_deref())
             .any(|dash| !is_empty(&dash.symbol));
         Self {
-            both_marks: if is_dashed && !has_dash_symbol {
-                BothMarks::AsDashPoint
+            corner_dash_points: if is_dashed && !has_dash_symbol {
+                CornerDashPoint::AsDashPoint
             } else {
-                BothMarks::AsCorner
+                CornerDashPoint::AsCorner
             },
             is_mark_lost: is_dashed && has_dash_symbol,
             has_fixed_pattern: areas.iter().flat_map(|area| &area.patterns).any(|pattern| {
@@ -230,12 +230,12 @@ fn becomes_closed(object: &MapObject) -> bool {
     }
 }
 
-fn has_both_marks(object: &MapObject) -> bool {
+fn has_corner_dash_point(object: &MapObject) -> bool {
     let is_both = |marks: &VertexMarks| marks.is_corner && marks.is_dash_point;
-    let has_both = |path: &BezierPath| path.vertex_marks().iter().any(is_both);
+    let has_one = |path: &BezierPath| path.vertex_marks().iter().any(is_both);
     match object {
-        MapObject::Line(line) => has_both(&line.geometry),
-        MapObject::Area(area) => area.geometry.rings().any(has_both),
+        MapObject::Line(line) => has_one(&line.geometry),
+        MapObject::Area(area) => area.geometry.rings().any(has_one),
         MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => false,
     }
 }
@@ -246,7 +246,7 @@ fn has_both_marks(object: &MapObject) -> bool {
 fn write_object(
     object: &MapObject,
     symbol: &BaseSymbol,
-    both: BothMarks,
+    corner_dash_points: CornerDashPoint,
     font_size: f64,
     index: usize,
     warnings: &mut Warnings,
@@ -264,19 +264,19 @@ fn write_object(
         }
         MapObject::Line(line) => {
             header.object_type = ObjectType::Line;
-            vec![write_rings([&line.geometry], both)?]
+            vec![write_rings([&line.geometry], corner_dash_points)?]
         }
         MapObject::Area(area) if symbol.symbol_type == SymbolType::Line => {
             header.object_type = ObjectType::Line;
             let paths = area.geometry.rings();
             paths
-                .map(|path| write_rings([path], both))
+                .map(|path| write_rings([path], corner_dash_points))
                 .collect::<Result<_>>()?
         }
         MapObject::Area(area) => {
             header.object_type = ObjectType::Area;
             header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
-            vec![write_rings(area.geometry.rings(), both)?]
+            vec![write_rings(area.geometry.rings(), corner_dash_points)?]
         }
         MapObject::Rectangle(rectangle) => {
             header.object_type = ObjectType::Rectangle;
@@ -398,7 +398,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(ObjectType, Vec<Fil
     match &text.geometry {
         TextGeometry::Path(path) => Ok((
             ObjectType::LineText,
-            write_rings([&**path], BothMarks::AsCorner)?,
+            write_rings([&**path], CornerDashPoint::AsCorner)?,
         )),
         TextGeometry::WrapBox(wrap) => {
             let coords = corners(wrap.anchor, wrap.width.get(), wrap.height.get())

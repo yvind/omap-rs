@@ -28,7 +28,7 @@ use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
 use crate::warning::{Issue, Warning, Warnings};
 pub(super) use point::is_empty;
-use raw::{BaseSymbol, SymbolType};
+use raw::{BaseSymbol, LineStyle, SymbolType};
 pub(super) use text::warn_about_alignment;
 pub(super) use write::{WrittenSymbols, write_symbols};
 
@@ -198,44 +198,45 @@ impl SymbolCommon {
     }
 }
 
-/// The line style for bevel joins and flat caps, which others are read or
-/// written as if they have to.
-const BEVEL_FLAT: u16 = 0;
+impl LineStyle {
+    /// The style with these caps and joins. OCAD has no square caps and no flat caps
+    /// with round joins.
+    fn new(cap: CapStyle, join: JoinStyle) -> Option<Self> {
+        match (cap, join) {
+            (CapStyle::Flat, JoinStyle::Bevel) => Some(Self::FlatBevel),
+            (CapStyle::Round, JoinStyle::Round) => Some(Self::RoundRound),
+            (CapStyle::Pointed, JoinStyle::Bevel) => Some(Self::PointedBevel),
+            (CapStyle::Pointed, JoinStyle::Round) => Some(Self::PointedRound),
+            (CapStyle::Flat, JoinStyle::Miter) => Some(Self::FlatMiter),
+            (CapStyle::Pointed, JoinStyle::Miter) => Some(Self::PointedMiter),
+            _ => None,
+        }
+    }
 
-/// Line styles and the caps and joins they stand for. The ones that framing and
-/// the lines in point symbols can have come first.
-const LINE_STYLES: [(u16, CapStyle, JoinStyle); 6] = [
-    (0, CapStyle::Flat, JoinStyle::Bevel),
-    (1, CapStyle::Round, JoinStyle::Round),
-    (4, CapStyle::Flat, JoinStyle::Miter),
-    (2, CapStyle::Pointed, JoinStyle::Bevel),
-    (3, CapStyle::Pointed, JoinStyle::Round),
-    (6, CapStyle::Pointed, JoinStyle::Miter),
-];
+    /// As [`Self::new`], for framing and the lines in point symbols, which cannot have
+    /// pointed caps.
+    fn unpointed(cap: CapStyle, join: JoinStyle) -> Option<Self> {
+        Self::new(cap, join).filter(|_| cap != CapStyle::Pointed)
+    }
 
-/// The first of [`LINE_STYLES`], without the pointed caps.
-const PLAIN_LINE_STYLES: &[(u16, CapStyle, JoinStyle)] = LINE_STYLES.split_at(3).0;
+    /// Its caps and joins, or `None` if the style is unknown.
+    fn caps_and_joins(self) -> Option<(CapStyle, JoinStyle)> {
+        match self {
+            Self::FlatBevel => Some((CapStyle::Flat, JoinStyle::Bevel)),
+            Self::RoundRound => Some((CapStyle::Round, JoinStyle::Round)),
+            Self::PointedBevel => Some((CapStyle::Pointed, JoinStyle::Bevel)),
+            Self::PointedRound => Some((CapStyle::Pointed, JoinStyle::Round)),
+            Self::FlatMiter => Some((CapStyle::Flat, JoinStyle::Miter)),
+            Self::PointedMiter => Some((CapStyle::Pointed, JoinStyle::Miter)),
+            Self::Unknown(_) => None,
+        }
+    }
 
-/// The caps and joins of the one of `styles` numbered `number`.
-fn read_line_style(
-    styles: &[(u16, CapStyle, JoinStyle)],
-    number: u16,
-) -> Option<(CapStyle, JoinStyle)> {
-    let style = styles.iter().find(|style| style.0 == number)?;
-    Some((style.1, style.2))
-}
-
-/// The one of `styles` with these caps and joins. OCAD has no square caps and no
-/// flat caps with round joins.
-fn line_style(
-    styles: &[(u16, CapStyle, JoinStyle)],
-    cap: CapStyle,
-    join: JoinStyle,
-) -> Option<u16> {
-    styles
-        .iter()
-        .find(|style| (style.1, style.2) == (cap, join))
-        .map(|style| style.0)
+    /// As [`Self::caps_and_joins`], but `None` for pointed caps too.
+    fn unpointed_caps_and_joins(self) -> Option<(CapStyle, JoinStyle)> {
+        self.caps_and_joins()
+            .filter(|(cap, _)| *cap != CapStyle::Pointed)
+    }
 }
 
 /// Point the area or text symbol `id` at its border or frame, the symbol

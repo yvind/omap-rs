@@ -34,7 +34,7 @@ const COORD_FLAG_DASH_POINT: u8 = 32;
 /// The marks of a coordinate with `flags`: Mapper's dash point is both.
 fn marks(flags: u8) -> VertexMarks {
     if flags & COORD_FLAG_DASH_POINT != 0 {
-        VertexMarks::BOTH
+        VertexMarks::CORNER_AND_DASH_POINT
     } else {
         VertexMarks::NONE
     }
@@ -303,9 +303,9 @@ mod tests {
         assert_eq!(
             path.vertex_marks(),
             [
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
                 VertexMarks::NONE
             ]
         );
@@ -315,7 +315,11 @@ mod tests {
         assert!(matches!(path.geometry().0[2], BezierSegment::Line(_)));
         assert_eq!(
             path.segments().map(|(_, marks)| marks).collect::<Vec<_>>(),
-            [VertexMarks::BOTH, VertexMarks::BOTH, VertexMarks::BOTH]
+            [
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT
+            ]
         );
     }
 
@@ -334,7 +338,11 @@ mod tests {
         assert_eq!(path.geometry().num_segments(), 2);
         assert_eq!(
             path.vertex_marks(),
-            [VertexMarks::BOTH, VertexMarks::NONE, VertexMarks::BOTH]
+            [
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::NONE,
+                VertexMarks::CORNER_AND_DASH_POINT
+            ]
         );
         assert_vertex_flag_count(&path);
     }
@@ -418,10 +426,10 @@ mod tests {
         assert_eq!(
             path.vertex_marks(),
             [
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::BOTH,
-                VertexMarks::BOTH
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT
             ]
         );
         assert_vertex_flag_count(&path);
@@ -435,7 +443,10 @@ mod tests {
                 Some((Coord { x: 0.0, y: 1.0 }, Coord { x: 1.0, y: 1.0 })),
                 Coord { x: 1.0, y: 0.0 },
             )]),
-            vec![VertexMarks::BOTH, VertexMarks::BOTH],
+            vec![
+                VertexMarks::CORNER_AND_DASH_POINT,
+                VertexMarks::CORNER_AND_DASH_POINT,
+            ],
         )?;
 
         let mut coords = Vec::new();

@@ -11,7 +11,7 @@ use omap::symbols::{
     Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PointSymbol, RectangleGrid,
     RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextSymbol,
 };
-use omap::{Code, Omap};
+use omap::{Code, Omap, UnitF64};
 
 use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
 
@@ -97,7 +97,7 @@ fn an_irregular_pattern_becomes_regular() {
     let (read, warnings) = symbol_through(
         "omap",
         area(Irregularity {
-            along_rows: 100,
+            along_rows: UnitF64::one(),
             ..Irregularity::default()
         }),
         &empty_map(),
@@ -229,7 +229,7 @@ fn symbols_stop_shrinking_along_a_line() {
 #[test]
 fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
     for (marks, expected) in [
-        (VertexMarks::BOTH, &[][..]),
+        (VertexMarks::CORNER_AND_DASH_POINT, &[][..]),
         (VertexMarks::CORNER, &["corner points and dash points"]),
         (VertexMarks::DASH_POINT, &["corner points and dash points"]),
     ] {
@@ -250,7 +250,10 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
             panic!("no line");
         };
         let read = line.geometry.vertex_marks();
-        assert_eq!(read, [VertexMarks::BOTH, VertexMarks::NONE]);
+        assert_eq!(
+            read,
+            [VertexMarks::CORNER_AND_DASH_POINT, VertexMarks::NONE]
+        );
     }
 }
 

@@ -1,6 +1,6 @@
 use super::{PointSymbol, SymbolCommon};
 use crate::{
-    Code, NonNegativeF64,
+    Code, NonNegativeF64, UnitF64,
     colors::{ColorId, SymbolColor},
 };
 
@@ -51,12 +51,12 @@ pub enum FillPattern {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Irregularity {
-    /// The variation along a row, in percent of the distance between points.
-    pub along_rows: u8,
-    /// The variation across the rows, in percent of the distance between
+    /// The variation along a row, as a share of the distance between points.
+    pub along_rows: UnitF64,
+    /// The variation across the rows, as a share of the distance between
     /// neighbouring rows. If every other row is shifted, those are in a second
     /// pattern.
-    pub across_rows: u8,
+    pub across_rows: UnitF64,
     /// The least distance there is to be between two points in mm.
     pub minimum_distance: NonNegativeF64,
 }
@@ -64,7 +64,7 @@ pub struct Irregularity {
 impl Irregularity {
     /// Whether no point strays from its place.
     pub fn is_regular(&self) -> bool {
-        self.along_rows == 0 && self.across_rows == 0
+        self.along_rows == UnitF64::zero() && self.across_rows == UnitF64::zero()
     }
 }
 

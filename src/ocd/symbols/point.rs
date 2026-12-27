@@ -6,16 +6,16 @@ use std::io::Cursor;
 use binrw::BinRead as _;
 use geo_types::{Coord, Point};
 
+use super::Reader;
 use super::icon::Picture;
 use super::raw::{
-    BaseSymbol, Element as FileElement, ElementHeader, ElementType, PointTail, SymbolType,
-    read_elements,
+    BaseSymbol, Element as FileElement, ElementHeader, ElementType, LineStyle, PointTail,
+    SymbolType, read_elements,
 };
 use super::write::{SymbolBytes, Writer, has_point_symbols};
-use super::{BEVEL_FLAT, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
 use crate::objects::{AreaObject, LineObject, PointObject};
-use crate::ocd::geometry::{BothMarks, closes, read_polygon, read_rings, write_rings};
+use crate::ocd::geometry::{CornerDashPoint, closes, read_polygon, read_rings, write_rings};
 use crate::ocd::units::{FileCoord, length, to_units};
 use crate::ocd::{Error, Result};
 use crate::symbols::{
@@ -71,7 +71,9 @@ impl Reader<'_> {
                     if header.line_width <= 0 {
                         continue;
                     }
-                    let (cap_style, join_style) = read_line_style(PLAIN_LINE_STYLES, header.flags)
+                    let (cap_style, join_style) = header
+                        .line_style
+                        .unpointed_caps_and_joins()
                         .unwrap_or((CapStyle::Flat, JoinStyle::Bevel));
                     let line = LineSymbol::new(Code::default(), "")
                         .with_color(self.color(header.color))
@@ -183,18 +185,17 @@ impl Writer<'_> {
     }
 
     /// The style of a line in a point symbol: its own, or the nearest there is.
-    fn element_line_style(&mut self, code: Code, line: &LineSymbol) -> u16 {
+    fn element_line_style(&mut self, code: Code, line: &LineSymbol) -> LineStyle {
         let (cap, join) = (line.cap_style, line.join_style);
-        let style = |cap, join| line_style(PLAIN_LINE_STYLES, cap, join);
-        let nearest = style(cap, join).or_else(|| {
+        let nearest = LineStyle::unpointed(cap, join).or_else(|| {
             self.warnings.symbol(code, Issue::ElementCapsAndJoins);
             if cap == CapStyle::Round || join == JoinStyle::Round {
-                style(CapStyle::Round, JoinStyle::Round)
+                Some(LineStyle::RoundRound)
             } else {
-                style(CapStyle::Flat, join)
+                LineStyle::new(CapStyle::Flat, join)
             }
         });
-        nearest.unwrap_or(BEVEL_FLAT)
+        nearest.unwrap_or_default()
     }
 
     /// The elements that draw `point`, placed at `offset`.
@@ -255,19 +256,19 @@ impl Writer<'_> {
                     {
                         self.warnings.symbol(code, Issue::ElementLineStyle);
                     }
-                    let flags = self.element_line_style(code, symbol);
+                    let line_style = self.element_line_style(code, symbol);
                     let mut shifted = object.geometry.clone();
                     shifted.transform(|c| c + offset);
                     if closes(&shifted) {
                         self.warnings.symbol(code, Issue::OpenPathClosed);
                     }
-                    let coords = write_rings([&shifted], BothMarks::AsCorner)?;
+                    let coords = write_rings([&shifted], CornerDashPoint::AsCorner)?;
                     if coords.is_empty() {
                         continue;
                     }
                     let header = ElementHeader {
                         element_type: ElementType::Line,
-                        flags,
+                        line_style,
                         color,
                         line_width: bytes.units_i16(symbol.line_width.get()),
                         ..ElementHeader::default()
@@ -283,7 +284,7 @@ impl Writer<'_> {
                     }
                     let mut shifted = object.geometry.clone();
                     shifted.transform(|c| c + offset);
-                    let coords = write_rings(shifted.rings(), BothMarks::AsCorner)?;
+                    let coords = write_rings(shifted.rings(), CornerDashPoint::AsCorner)?;
                     if coords.is_empty() {
                         continue;
                     }

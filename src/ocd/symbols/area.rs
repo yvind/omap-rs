@@ -17,7 +17,6 @@ use super::raw::{
 };
 use super::write::{SymbolBytes, Writer};
 use super::{ReadSymbol, Reader};
-use crate::NonNegativeF64;
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::{length, radians, to_tenths_of_degree};
@@ -26,6 +25,7 @@ use crate::symbols::{
     Irregularity, PointSymbol, SymbolCommon,
 };
 use crate::warning::Issue;
+use crate::{NonNegativeF64, UnitF64};
 
 impl Reader<'_> {
     pub(super) fn area_symbol(
@@ -94,19 +94,23 @@ impl Reader<'_> {
     /// point, as Mapper reads them.
     fn structure(&mut self, area: &mut AreaSymbol, tail: &AreaTail, elements: &[Element]) {
         let code = area.common.code;
-        let clip_options = STRUCTURE_CLIPPING
-            .iter()
-            .find(|(number, _)| *number == tail.structure_draw)
-            .map_or(ClippingOption::ClipElementsAtBoundary, |(_, clipping)| {
-                *clipping
-            });
+        let clip_options = match tail.structure_draw {
+            1 => ClippingOption::NoClippingIfCompletelyInside,
+            2 => ClippingOption::NoClippingIfCenterInside,
+            3 => ClippingOption::NoClippingIfPartiallyInside,
+            _ => ClippingOption::ClipElementsAtBoundary,
+        };
         let point = self.point_pattern(code, elements);
         let shifted = tail.structure_mode == StructureMode::Shifted;
         let rows = if shifted { 2. } else { 1. };
         let line_spacing = length(f64::from(tail.structure_height) * rows);
+        if tail.structure_variation_x > 100 || tail.structure_variation_y > 100 {
+            self.warnings.symbol(code, Issue::IrregularityOver100);
+        }
+        let share = |percent| UnitF64::clamped_from(f64::from(percent) / 100.);
         let irregularity = Irregularity {
-            along_rows: tail.structure_variation_x,
-            across_rows: tail.structure_variation_y,
+            along_rows: share(tail.structure_variation_x),
+            across_rows: share(tail.structure_variation_y),
             minimum_distance: length(tail.structure_minimum_distance),
         };
         let pattern = |line_offset, offset_along_line| FillPattern::PointPattern {
@@ -130,15 +134,6 @@ impl Reader<'_> {
         }
     }
 }
-
-/// The ways to draw a structure at the edge of its area, and the clipping they
-/// stand for.
-const STRUCTURE_CLIPPING: [(u8, ClippingOption); 4] = [
-    (0, ClippingOption::ClipElementsAtBoundary),
-    (1, ClippingOption::NoClippingIfCompletelyInside),
-    (2, ClippingOption::NoClippingIfCenterInside),
-    (3, ClippingOption::NoClippingIfPartiallyInside),
-];
 
 /// A pattern of lines, to be written as hatching.
 struct Hatch {
@@ -322,16 +317,14 @@ impl Writer<'_> {
         } else {
             StructureMode::Aligned
         };
-        tail.structure_draw = STRUCTURE_CLIPPING
-            .iter()
-            .find(|(_, clipping)| *clipping == first.clipping)
-            .map_or(0, |(number, _)| *number);
+        tail.structure_draw = first.clipping as u8;
         tail.structure_width = bytes.units_u16(first.distance.get());
         tail.structure_height = bytes.units_u16(first.spacing.get() / rows);
         tail.structure_angle = to_tenths_of_degree(first.angle);
         let irregularity = first.irregularity;
-        tail.structure_variation_x = irregularity.along_rows;
-        tail.structure_variation_y = irregularity.across_rows;
+        let percent = |share: UnitF64| (share.get() * 100.).round() as u8;
+        tail.structure_variation_x = percent(irregularity.along_rows);
+        tail.structure_variation_y = percent(irregularity.across_rows);
         tail.structure_minimum_distance = bytes.units_u16(irregularity.minimum_distance.get());
         tail.data_size = data_size(&elements)?;
         Ok(elements)

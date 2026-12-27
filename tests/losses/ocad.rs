@@ -17,7 +17,7 @@ use omap::templates::{
     TemplateTransformations,
 };
 use omap::view::GridUnit;
-use omap::{Code, Omap, ocd};
+use omap::{Code, Omap, UnitF64, ocd};
 
 use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
 
@@ -491,8 +491,8 @@ fn an_irregular_pattern_stays_irregular() {
         let mut pattern = dots(dot(black, 0.1), offset);
         if let FillPattern::PointPattern { irregularity, .. } = &mut pattern {
             *irregularity = Irregularity {
-                along_rows: 30,
-                across_rows: 15,
+                along_rows: UnitF64::clamped_from(0.3),
+                across_rows: UnitF64::clamped_from(0.15),
                 minimum_distance: mm(0.5),
             };
         }
@@ -975,7 +975,7 @@ fn imported_objects_keep_their_layer() {
     let mut map = map().0;
     for layer in layers {
         let mut point = PointObject::new(None, Point::new(0., 0.));
-        let tags = layer.map(|name| ("Layer".to_owned(), name.to_owned()));
+        let tags = layer.map(|name| ("OCAD_import_layer".to_owned(), name.to_owned()));
         point.tags.extend(tags);
         add(&mut map, point);
     }
@@ -983,7 +983,7 @@ fn imported_objects_keep_their_layer() {
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.tags().get("Layer").map(String::as_str))
+        .map(|object| object.tags().get("OCAD_import_layer").map(String::as_str))
         .collect();
     assert_eq!(read, layers);
 }
@@ -1196,7 +1196,7 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
         let mut map = map.clone();
         let symbol = map.symbol_set.add_line_symbol(line);
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (5., 0.)]));
-        assert!(path.set_vertex_marks(0, VertexMarks::BOTH));
+        assert!(path.set_vertex_marks(0, VertexMarks::CORNER_AND_DASH_POINT));
         add(&mut map, LineObject::new(Some(symbol.into()), path));
         let (map, warnings) = through("ocd", &map);
         (marks_of_first_line(&map)[0], warnings)
@@ -1229,7 +1229,7 @@ fn empty_point_symbols_on_a_line_make_no_difference() {
         let mut map = empty_map();
         let symbol = map.symbol_set.add_line_symbol(line);
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
-        assert!(path.set_vertex_marks(0, VertexMarks::BOTH));
+        assert!(path.set_vertex_marks(0, VertexMarks::CORNER_AND_DASH_POINT));
         add(&mut map, LineObject::new(Some(symbol.into()), path));
         written(&map)
     };

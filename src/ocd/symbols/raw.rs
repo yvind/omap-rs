@@ -159,6 +159,27 @@ pub(crate) enum DecreaseMode {
     Unknown(u16),
 }
 
+/// The caps and joins of a line, in that order.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum LineStyle {
+    #[default]
+    #[brw(magic = 0u16)]
+    FlatBevel,
+    #[brw(magic = 1u16)]
+    RoundRound,
+    #[brw(magic = 2u16)]
+    PointedBevel,
+    #[brw(magic = 3u16)]
+    PointedRound,
+    #[brw(magic = 4u16)]
+    FlatMiter,
+    #[brw(magic = 6u16)]
+    PointedMiter,
+    Unknown(u16),
+}
+
 /// What follows the base of a line symbol.
 #[binrw]
 #[brw(little)]
@@ -166,7 +187,7 @@ pub(crate) enum DecreaseMode {
 pub(crate) struct LineTail {
     pub line_color: u16,
     pub line_width: u16,
-    pub line_style: u16,
+    pub line_style: LineStyle,
     pub distance_from_start: i16,
     pub distance_to_end: i16,
     pub main_length: i16,
@@ -200,7 +221,7 @@ pub(crate) struct LineTail {
     pub decrease_width: u8,
     pub framing_color: u16,
     pub framing_width: i16,
-    pub framing_style: u16,
+    pub framing_style: LineStyle,
     pub primary_data_size: u16,
     pub secondary_data_size: u16,
     pub corner_data_size: u16,
@@ -531,7 +552,8 @@ impl Default for ElementType {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ElementHeader {
     pub element_type: ElementType,
-    pub flags: u16,
+    /// The style of a line. Other elements do not have one.
+    pub line_style: LineStyle,
     pub color: u16,
     pub line_width: i16,
     pub diameter: i16,

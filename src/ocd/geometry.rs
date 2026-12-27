@@ -100,7 +100,7 @@ pub(super) fn rotate(at: Coord, angle: f64) -> Coord {
 /// What a vertex that is both a corner and a dash point is written as. OCAD has
 /// no way to say both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum BothMarks {
+pub(super) enum CornerDashPoint {
     AsCorner,
     AsDashPoint,
 }
@@ -108,15 +108,15 @@ pub(super) enum BothMarks {
 /// The coordinates of `rings`, each after the first starting a hole.
 pub(super) fn write_rings<'a>(
     rings: impl IntoIterator<Item = &'a BezierPath>,
-    both: BothMarks,
+    corner_dash_points: CornerDashPoint,
 ) -> Result<Vec<FileCoord>> {
     let flag = |marks: VertexMarks| match (marks.is_corner, marks.is_dash_point) {
         (false, false) => 0,
         (true, false) => FileCoord::CORNER_POINT,
         (false, true) => FileCoord::DASH_POINT,
-        (true, true) => match both {
-            BothMarks::AsCorner => FileCoord::CORNER_POINT,
-            BothMarks::AsDashPoint => FileCoord::DASH_POINT,
+        (true, true) => match corner_dash_points {
+            CornerDashPoint::AsCorner => FileCoord::CORNER_POINT,
+            CornerDashPoint::AsDashPoint => FileCoord::DASH_POINT,
         },
     };
     let mut coords = Vec::new();

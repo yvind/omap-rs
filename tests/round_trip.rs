@@ -186,6 +186,16 @@ impl Node {
                     (has_mid || !is_of_mid) && (has_dash || !name.contains("dash_symbol"))
                 });
             }
+            // Mapper writes a pattern for lines too. One that is neither turned nor
+            // moved says nothing.
+            "object" if self.attribute("type") == "1" => self.children.retain(|child| {
+                child.name != "pattern"
+                    || child.attribute("rotation").parse() != Ok(0.)
+                    || child
+                        .children
+                        .iter()
+                        .any(|origin| ["x", "y"].map(|name| origin.attribute(name)) != ["0", "0"])
+            }),
             // A code is compared by its numbers.
             "symbol" => {
                 if let Some(code) = self.attributes.get_mut("code") {

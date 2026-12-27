@@ -10,11 +10,13 @@ use std::io::Cursor;
 
 use binrw::BinRead as _;
 
+use super::Reader;
 use super::icon::Picture;
 use super::point::{data_size, extent, is_empty};
-use super::raw::{DecreaseMode, DoubleMode, Element, LineTail, SymbolType, read_elements};
+use super::raw::{
+    DecreaseMode, DoubleMode, Element, LineStyle, LineTail, SymbolType, read_elements,
+};
 use super::write::{LineParts, SymbolBytes, Writer};
-use super::{BEVEL_FLAT, LINE_STYLES, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
 use crate::ocd::Result;
 use crate::ocd::units::length;
@@ -89,11 +91,10 @@ impl Reader<'_> {
         } else {
             SymbolColor::NoColor
         };
-        let (cap_style, join_style) = read_line_style(&LINE_STYLES, tail.line_style)
-            .unwrap_or_else(|| {
-                self.warnings.symbol(code, Issue::UnknownLineStyle);
-                (CapStyle::Flat, JoinStyle::Bevel)
-            });
+        let (cap_style, join_style) = tail.line_style.caps_and_joins().unwrap_or_else(|| {
+            self.warnings.symbol(code, Issue::UnknownLineStyle);
+            (CapStyle::Flat, JoinStyle::Bevel)
+        });
         symbol.cap_style = cap_style;
         // OCAD draws round joins whenever the caps are pointed.
         symbol.join_style = if matches!(cap_style, CapStyle::Pointed) {
@@ -258,7 +259,7 @@ impl Reader<'_> {
     fn framing_line(&mut self, symbol: &mut LineSymbol, tail: &LineTail) {
         symbol.line_width = length(tail.framing_width);
         symbol.color = self.color(tail.framing_color);
-        match read_line_style(PLAIN_LINE_STYLES, tail.framing_style) {
+        match tail.framing_style.unpointed_caps_and_joins() {
             Some(style) => (symbol.cap_style, symbol.join_style) = style,
             None => self
                 .warnings
@@ -382,10 +383,10 @@ impl Writer<'_> {
                 tail.line_color = color;
                 tail.line_width = bytes.units_u16(main.line_width.get());
             }
-            let style = line_style(&LINE_STYLES, main.cap_style, main.join_style);
+            let style = LineStyle::new(main.cap_style, main.join_style);
             tail.line_style = style.unwrap_or_else(|| {
                 self.warnings.symbol(code, Issue::LineCapsAndJoins);
-                BEVEL_FLAT
+                LineStyle::FlatBevel
             });
             self.dash_pattern(&mut bytes, main, &mut tail);
         } else if let Some(double) = parts.double
@@ -413,10 +414,10 @@ impl Writer<'_> {
         {
             tail.framing_color = color;
             tail.framing_width = bytes.units_i16(framing.line_width.get());
-            let style = line_style(PLAIN_LINE_STYLES, framing.cap_style, framing.join_style);
+            let style = LineStyle::unpointed(framing.cap_style, framing.join_style);
             tail.framing_style = style.unwrap_or_else(|| {
                 self.warnings.symbol(code, Issue::FramingCapsAndJoins);
-                BEVEL_FLAT
+                LineStyle::FlatBevel
             });
         }
         if let Some(double) = parts.double {

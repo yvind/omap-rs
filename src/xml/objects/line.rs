@@ -7,7 +7,7 @@ use super::{
     add_file_coords, parse_file_coords, parse_tags, paths_from_file_coords, write_file_coords,
     write_tags,
 };
-use crate::objects::{BezierPath, LineObject, PatternRotation, Tags};
+use crate::objects::{BezierPath, LineObject, Tags};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::{Error, Result, Section};
@@ -47,8 +47,6 @@ impl LineObject {
         let mut coords = Vec::new();
         add_file_coords(&self.geometry, &mut coords)?;
         write_file_coords(writer, &coords)?;
-        // Mapper writes one for lines too, where it has no effect.
-        PatternRotation::default().write(writer)?;
         writer.write_event(Event::End(BytesEnd::new("object")))?;
         Ok(())
     }

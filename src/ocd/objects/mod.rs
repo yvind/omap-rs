@@ -26,7 +26,7 @@ use crate::warning::{Issue, Warning, Warnings};
 
 /// The tag for the name of the layer an object was on in the file it was imported
 /// from, such as a DXF file. It is the only tag OCAD has a place for.
-const LAYER_TAG: &str = "Layer";
+const LAYER_TAG: &str = "OCAD_import_layer";
 
 /// An object index entry.
 #[binrw]

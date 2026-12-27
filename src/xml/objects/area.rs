@@ -159,10 +159,10 @@ mod tests {
         assert_eq!(
             area.geometry.exterior().vertex_marks(),
             [
-                VertexMarks::BOTH,
+                VertexMarks::CORNER_AND_DASH_POINT,
                 VertexMarks::NONE,
                 VertexMarks::NONE,
-                VertexMarks::BOTH
+                VertexMarks::CORNER_AND_DASH_POINT
             ]
         );
 
