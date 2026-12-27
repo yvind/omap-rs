@@ -308,9 +308,9 @@ mod tests {
         let mut line = LineObject::new(None, path.clone());
         let mut area = AreaObject::new(None, Polygon::new(path, Vec::new()));
         for tags in [
-            &mut point.extras.tags,
-            &mut line.extras.tags,
-            &mut area.extras.tags,
+            &mut point.metadata.tags,
+            &mut line.metadata.tags,
+            &mut area.metadata.tags,
         ] {
             let _old = tags.insert("key".to_owned(), "a < b".to_owned());
         }

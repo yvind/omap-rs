@@ -910,7 +910,7 @@ fn box_text_that_moves_to_the_top_is_reported() {
 fn tags_are_reported() {
     let mut point = PointObject::new(None, Point::new(0., 0.));
     point
-        .extras
+        .metadata
         .tags
         .insert("name".to_owned(), "hill".to_owned());
     assert_warns(&object_warnings(map().0, point), &["object tags"]);
@@ -978,14 +978,14 @@ fn imported_objects_keep_their_layer() {
     for layer in layers {
         let mut point = PointObject::new(None, Point::new(0., 0.));
         let tags = layer.map(|name| ("Layer".to_owned(), name.to_owned()));
-        point.extras.tags.extend(tags);
+        point.metadata.tags.extend(tags);
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.extras().tags.get("Layer").map(String::as_str))
+        .map(|object| object.metadata().tags.get("Layer").map(String::as_str))
         .collect();
     assert_eq!(read, layers);
 }
@@ -995,14 +995,14 @@ fn a_hidden_object_stays_hidden() {
     let mut map = map().0;
     for is_hidden in [true, false] {
         let mut point = PointObject::new(None, Point::new(0., 0.));
-        point.extras.is_hidden = is_hidden;
+        point.metadata.is_hidden = is_hidden;
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let hidden: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.extras().is_hidden)
+        .map(|object| object.metadata().is_hidden)
         .collect();
     assert_eq!(hidden, [true, false]);
 }

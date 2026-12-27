@@ -1,6 +1,6 @@
 use crate::{
     NonNegativeF64, Transformable,
-    objects::{BezierPath, BezierSegment, ObjectExtras},
+    objects::{BezierPath, BezierSegment, ObjectMetadata},
     symbols::TextSymbolId,
     utils::LocalTransform,
 };
@@ -119,10 +119,10 @@ impl VerticalAlign {
 pub struct TextObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectExtras::is_empty")
+        serde(default, skip_serializing_if = "ObjectMetadata::is_empty")
     )]
     /// The tags of the object, and what else few objects have.
-    pub extras: ObjectExtras,
+    pub metadata: ObjectMetadata,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
@@ -145,7 +145,7 @@ impl TextObject {
         text: impl Into<String>,
     ) -> Self {
         Self {
-            extras: ObjectExtras::default(),
+            metadata: ObjectMetadata::default(),
             symbol,
             geometry,
             text: text.into(),

@@ -134,7 +134,7 @@ fn main() -> omap::Result<()> {
         LineString::new(vec![Coord { x: 0., y: 0. }, Coord { x: 200., y: 100. }]),
     );
     // Add some tags to the object
-    ls.extras.tags.insert("Some Key".to_string(), "My value".to_string());
+    ls.metadata.tags.insert("Some Key".to_string(), "My value".to_string());
 
     // A map can have multiple parts let's add the object to the first one
     map.parts

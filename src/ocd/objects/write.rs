@@ -56,7 +56,7 @@ pub(crate) fn write_objects(
     let mut items = Vec::new();
     let mut layers = Layers::default();
     for (index, object) in map.iter_all_objects().enumerate() {
-        let tags = &object.extras().tags;
+        let tags = &object.metadata().tags;
         if tags.keys().any(|key| key != LAYER_TAG) {
             warnings.map(Issue::ObjectTags);
         }
@@ -122,7 +122,7 @@ pub(crate) fn write_objects(
                 warnings.map(Issue::NoGeometry);
             }
             for (mut entry, bytes) in written {
-                if object.extras().is_hidden {
+                if object.metadata().is_hidden {
                     entry.status = ObjectIndexEntry::HIDDEN;
                 }
                 entry.layer = layer;

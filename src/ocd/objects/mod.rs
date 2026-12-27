@@ -179,14 +179,14 @@ pub(super) fn read_objects(
         let mut read = reader.map_objects(object);
         for object in &mut read {
             if entry.status == ObjectIndexEntry::HIDDEN {
-                object.extras_mut().is_hidden = true;
+                object.metadata_mut().is_hidden = true;
             }
             if entry.layer > 0 {
                 // One without a name goes by its number.
                 let name = layers.get(&entry.layer).cloned();
                 let name = name.unwrap_or_else(|| entry.layer.to_string());
                 file.count_read(name.len())?;
-                let tags = &mut object.extras_mut().tags;
+                let tags = &mut object.metadata_mut().tags;
                 let _none = tags.insert(LAYER_TAG.to_owned(), name);
             }
         }

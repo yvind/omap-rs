@@ -153,9 +153,9 @@ fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
 fn hidden_objects_and_tags_survive() -> TestResult {
     let mut map = sample_map()?;
     let object = map.iter_all_objects_mut().next().expect("has an object");
-    object.extras_mut().is_hidden = true;
+    object.metadata_mut().is_hidden = true;
     let _old = object
-        .extras_mut()
+        .metadata_mut()
         .tags
         .insert("key".to_owned(), "value".to_owned());
 

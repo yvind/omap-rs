@@ -165,7 +165,7 @@ fn a_long_layer_name_on_many_objects_is_refused() {
     for _ in 0..1000 {
         let mut point = PointObject::new(None, geo_types::Point::new(0., 0.));
         let tag = ("Layer".to_owned(), "layer".repeat(10_000));
-        point.extras.tags.extend([tag]);
+        point.metadata.tags.extend([tag]);
         part.add_object(point);
     }
     let mut written = Vec::new();

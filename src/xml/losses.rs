@@ -5,7 +5,7 @@
 
 use crate::colors::BlendMode;
 use crate::objects::{
-    BezierPath, HorizontalAlign, MapObject, ObjectExtras, TextGeometry, VirtualGap,
+    BezierPath, HorizontalAlign, MapObject, ObjectMetadata, TextGeometry, VirtualGap,
 };
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
@@ -40,21 +40,21 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         {
             warnings.map(Issue::JustifiedText);
         }
-        for issue in object_issues(object.extras(), paths(object)) {
+        for issue in object_issues(object.metadata(), paths(object)) {
             warnings.map(issue);
         }
     }
     warnings.into_vec()
 }
 
-/// What Mapper lacks of an object with `extras` and `paths`, on the map or in a
+/// What Mapper lacks of an object with `metadata` and `paths`, on the map or in a
 /// point symbol.
 fn object_issues<'a>(
-    extras: &ObjectExtras,
+    metadata: &ObjectMetadata,
     paths: impl IntoIterator<Item = &'a BezierPath>,
 ) -> Vec<Issue> {
     let mut issues = Vec::new();
-    if extras.is_hidden {
+    if metadata.is_hidden {
         issues.push(Issue::HiddenObjects);
     }
     let marks: Vec<_> = paths
@@ -105,15 +105,15 @@ fn point_issues(point: &PointSymbol) -> Vec<Issue> {
         match element {
             Element::Point { symbol, object } => {
                 issues.extend(point_issues(symbol));
-                issues.extend(object_issues(&object.extras, []));
+                issues.extend(object_issues(&object.metadata, []));
             }
             Element::Line { symbol, object } => {
                 issues.extend(line_issues(symbol));
-                issues.extend(object_issues(&object.extras, [&object.geometry]));
+                issues.extend(object_issues(&object.metadata, [&object.geometry]));
             }
             Element::Area { symbol, object } => {
                 issues.extend(area_issues(symbol));
-                issues.extend(object_issues(&object.extras, object.geometry.rings()));
+                issues.extend(object_issues(&object.metadata, object.geometry.rings()));
             }
         }
     }

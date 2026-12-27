@@ -121,7 +121,7 @@ fn a_rectangle_becomes_a_closed_line() {
         let symbol = map.symbol_set.add_rectangle_symbol(symbol);
         let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
         let _old = rectangle
-            .extras
+            .metadata
             .tags
             .insert("key".to_owned(), String::new());
         add(&mut map, rectangle);
@@ -135,7 +135,7 @@ fn a_rectangle_becomes_a_closed_line() {
             panic!("no line");
         };
         assert!(line.symbol.is_some());
-        assert_eq!(line.extras.tags.len(), 1);
+        assert_eq!(line.metadata.tags.len(), 1);
         let path = &line.geometry;
         assert!(path.is_closed());
         assert_eq!(path.num_vertices(), vertices);
@@ -179,11 +179,11 @@ fn text_along_a_path_becomes_straight() {
 #[test]
 fn a_hidden_object_becomes_visible() {
     let mut object = PointObject::new(None, Point::new(0., 0.));
-    object.extras.is_hidden = true;
+    object.metadata.is_hidden = true;
     let (map, warnings) = through("omap", &map_with(object));
     assert_warns(&warnings, &["cannot hide single objects"]);
     let object = map.iter_all_objects().next().expect("is kept");
-    assert!(!object.extras().is_hidden);
+    assert!(!object.metadata().is_hidden);
 }
 
 fn point() -> PointSymbol {

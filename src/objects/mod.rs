@@ -462,11 +462,11 @@ fn join_seam(marks: &mut [VertexMarks]) {
     }
 }
 
-/// What few objects have.
+/// What an object has besides its geometry and symbol. Most objects have none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(default))]
-pub struct Extras {
+pub struct Metadata {
     /// The tags of the object.
     pub tags: Tags,
     /// Whether this object is hidden, whatever its symbol. An object is also not
@@ -474,43 +474,43 @@ pub struct Extras {
     pub is_hidden: bool,
 }
 
-/// The [`Extras`] of an object. Boxed, as most objects have none: changing them
-/// allocates them, reading does not.
+/// The [`Metadata`] of an object. Boxed, as most objects have none: changing it
+/// allocates it, reading does not.
 #[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct ObjectExtras(Option<Box<Extras>>);
+pub struct ObjectMetadata(Option<Box<Metadata>>);
 
-impl std::ops::Deref for ObjectExtras {
-    type Target = Extras;
+impl std::ops::Deref for ObjectMetadata {
+    type Target = Metadata;
 
-    fn deref(&self) -> &Extras {
-        static NONE: std::sync::LazyLock<Extras> = std::sync::LazyLock::new(Extras::default);
+    fn deref(&self) -> &Metadata {
+        static NONE: std::sync::LazyLock<Metadata> = std::sync::LazyLock::new(Metadata::default);
         self.0.as_deref().unwrap_or(&NONE)
     }
 }
 
-impl std::ops::DerefMut for ObjectExtras {
-    fn deref_mut(&mut self) -> &mut Extras {
+impl std::ops::DerefMut for ObjectMetadata {
+    fn deref_mut(&mut self) -> &mut Metadata {
         self.0.get_or_insert_with(Box::default)
     }
 }
 
-impl ObjectExtras {
-    /// Whether the object has nothing of them.
+impl ObjectMetadata {
+    /// Whether the object has no tags and is not hidden.
     pub fn is_empty(&self) -> bool {
-        **self == Extras::default()
+        **self == Metadata::default()
     }
 }
 
-/// No extras are equal to ones with nothing in them.
-impl PartialEq for ObjectExtras {
+/// No metadata is equal to metadata with nothing in it.
+impl PartialEq for ObjectMetadata {
     fn eq(&self, other: &Self) -> bool {
         **self == **other
     }
 }
 
-impl Eq for ObjectExtras {}
+impl Eq for ObjectMetadata {}
 
 #[cfg(test)]
 mod tests {
@@ -531,17 +531,20 @@ mod tests {
     }
 
     #[test]
-    fn extras_that_are_removed_are_equal_to_none() {
+    fn metadata_that_is_removed_is_equal_to_none() {
         let object = PointObject::new(None, geo_types::Point::new(0., 0.));
         let mut changed = object.clone();
-        let _old = changed.extras.tags.insert("key".to_owned(), String::new());
+        let _old = changed
+            .metadata
+            .tags
+            .insert("key".to_owned(), String::new());
         assert_ne!(changed, object);
-        changed.extras.tags.clear();
+        changed.metadata.tags.clear();
         assert_eq!(changed, object);
 
-        changed.extras.is_hidden = true;
+        changed.metadata.is_hidden = true;
         assert_ne!(changed, object);
-        changed.extras.is_hidden = false;
+        changed.metadata.is_hidden = false;
         assert_eq!(changed, object);
     }
 
