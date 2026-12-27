@@ -151,12 +151,6 @@ pub fn read_objects(
         if object.header.database_link_length != 0 {
             warnings.map(Issue::DatabaseLinks);
         }
-        if object.coords.iter().any(|coord| coord.lacks_border()) {
-            warnings.map(Issue::BorderGaps);
-        }
-        if object.coords.iter().any(|coord| coord.has_virtual_gap()) {
-            warnings.map(Issue::LineGaps);
-        }
         let mut reader = ObjectReader {
             symbols,
             numbers,

@@ -430,10 +430,6 @@ impl SymbolBytes {
         nearest
     }
 
-    pub(super) fn fit_u8(&mut self, value: f64) -> u8 {
-        self.fit(value, u8::MIN, u8::MAX) as u8
-    }
-
     pub(super) fn fit_i16(&mut self, value: f64) -> i16 {
         self.fit(value, i16::MIN, i16::MAX) as i16
     }

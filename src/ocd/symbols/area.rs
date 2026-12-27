@@ -102,13 +102,9 @@ impl Reader<'_> {
         let shifted = tail.structure_mode == AreaTail::STRUCTURE_SHIFTED;
         let rows = if shifted { 2. } else { 1. };
         let line_spacing = length(f64::from(tail.structure_height) * rows);
-        // The variation is in percent.
         let irregularity = Irregularity {
-            along_rows: NonNegativeF64::clamped_from(f64::from(tail.structure_variation_x) / 100.),
-            // Of each of the two patterns, every other row is missing.
-            across_rows: NonNegativeF64::clamped_from(
-                f64::from(tail.structure_variation_y) / 100. / rows,
-            ),
+            along_rows: tail.structure_variation_x,
+            across_rows: tail.structure_variation_y,
             minimum_distance: length(tail.structure_minimum_distance),
         };
         let pattern = |line_offset, offset_along_line| FillPattern::PointPattern {
@@ -331,10 +327,9 @@ impl Writer<'_> {
         tail.structure_width = bytes.units_u16(first.distance.get());
         tail.structure_height = bytes.units_u16(first.spacing.get() / rows);
         tail.structure_angle = to_tenths_of_degree(first.angle);
-        // In percent.
         let irregularity = first.irregularity;
-        tail.structure_variation_x = bytes.fit_u8(irregularity.along_rows.get() * 100.);
-        tail.structure_variation_y = bytes.fit_u8(irregularity.across_rows.get() * rows * 100.);
+        tail.structure_variation_x = irregularity.along_rows;
+        tail.structure_variation_y = irregularity.across_rows;
         tail.structure_minimum_distance = bytes.units_u16(irregularity.minimum_distance.get());
         tail.data_size = data_size(&elements)?;
         Ok(elements)

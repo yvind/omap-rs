@@ -3,7 +3,7 @@ use omap::colors::{Cmyk, MixedColor, MixedColorValues, Source, SpotColor, Symbol
 use omap::objects::{
     AreaObject, BezierPath, BezierPolygon, BezierSegment, BezierString, HorizontalAlign,
     LineObject, MapObject, PointObject, RectangleObject, TextGeometry, TextObject, VertexMarks,
-    VerticalAlign, WrapBox,
+    VerticalAlign, VirtualGap, WrapBox,
 };
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
@@ -490,8 +490,8 @@ fn an_irregular_pattern_stays_irregular() {
         let mut pattern = dots(dot(black, 0.1), offset);
         if let FillPattern::PointPattern { irregularity, .. } = &mut pattern {
             *irregularity = Irregularity {
-                along_rows: mm(0.3),
-                across_rows: mm(0.2),
+                along_rows: 30,
+                across_rows: 15,
                 minimum_distance: mm(0.5),
             };
         }
@@ -1164,19 +1164,46 @@ fn corner_points_and_dash_points_stay_apart() {
 }
 
 #[test]
-fn borders_and_gaps_along_a_part_of_a_line_are_reported() {
-    const LEFT_OUT: u8 = 4;
-    const GAP: u8 = 8;
+fn virtual_gaps_are_kept() {
+    let (left, right, line) = (4, 4, 8);
     // The lowest bytes of the first point's x and y.
-    for (offset, flag, expected) in [
-        (0, LEFT_OUT, "one border of a double line"),
-        (4, LEFT_OUT, "one border of a double line"),
-        (0, GAP, "gaps in lines and area borders"),
+    for (offset, flag, gap) in [
+        (
+            0,
+            left,
+            VirtualGap {
+                left_border: true,
+                ..VirtualGap::NONE
+            },
+        ),
+        (
+            4,
+            right,
+            VirtualGap {
+                right_border: true,
+                ..VirtualGap::NONE
+            },
+        ),
+        (
+            0,
+            line,
+            VirtualGap {
+                line: true,
+                ..VirtualGap::NONE
+            },
+        ),
     ] {
         let mut file = line_file();
         file.bytes[file.coords + offset] |= flag;
-        let (_, warnings) = read_warnings(&file.bytes);
-        assert_warns(&warnings, &[expected]);
+        let (map, warnings) = read_warnings(&file.bytes);
+        assert_warns(&warnings, &[]);
+        let marks = marks_of_first_line(&map);
+        assert_eq!(marks[0], VertexMarks::NONE.with_gap(gap));
+        assert!(marks[1..].iter().all(|marks| *marks == VertexMarks::NONE));
+
+        let (map, warnings) = through("ocd", &map);
+        assert_warns(&warnings, &[]);
+        assert_eq!(marks_of_first_line(&map), marks);
     }
 }
 

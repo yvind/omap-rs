@@ -97,7 +97,7 @@ fn an_irregular_pattern_becomes_regular() {
     let (read, warnings) = symbol_through(
         "omap",
         area(Irregularity {
-            along_rows: mm(1.),
+            along_rows: 100,
             ..Irregularity::default()
         }),
         &empty_map(),

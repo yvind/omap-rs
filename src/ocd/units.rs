@@ -9,7 +9,7 @@ use binrw::binrw;
 use geo_types::Coord;
 
 use crate::NonNegativeF64;
-use crate::objects::VertexMarks;
+use crate::objects::{VertexMarks, VirtualGap};
 use crate::ocd::{Error, Result};
 
 /// File length units in one millimetre.
@@ -71,7 +71,7 @@ impl FileCoord {
     /// Flag on y: a double line has no right border up to the next point.
     const NO_RIGHT_BORDER: i32 = 0x04;
 
-    /// Flag on x: the border of an area, or a line, has a gap here.
+    /// Flag on x: a line, or the border of an area, has a gap up to the next point.
     const VIRTUAL_GAP: i32 = 0x08;
 
     /// The largest coordinate value in file units, which has 24 bits.
@@ -109,22 +109,25 @@ impl FileCoord {
         self.y & Self::HOLE_START != 0
     }
 
-    /// Whether a double line lacks a border from this point to the next.
-    pub fn lacks_border(self) -> bool {
-        self.x & Self::NO_LEFT_BORDER != 0 || self.y & Self::NO_RIGHT_BORDER != 0
+    /// This point with `gap` up to the next.
+    pub fn with_gap(mut self, gap: VirtualGap) -> Self {
+        let flag = |is_on, flag| if is_on { flag } else { 0 };
+        self.x |= flag(gap.line, Self::VIRTUAL_GAP);
+        self.x |= flag(gap.left_border, Self::NO_LEFT_BORDER);
+        self.y |= flag(gap.right_border, Self::NO_RIGHT_BORDER);
+        self
     }
 
-    /// Whether a line, or the border of an area, has a gap here that its symbol
-    /// does not make.
-    pub fn has_virtual_gap(self) -> bool {
-        self.x & Self::VIRTUAL_GAP != 0
-    }
-
-    /// Whether this is a corner point or a dash point.
+    /// Whether this is a corner point or a dash point, and the gap after it.
     pub fn marks(self) -> VertexMarks {
         VertexMarks {
             is_corner: self.y & Self::CORNER_POINT != 0,
             is_dash_point: self.y & Self::DASH_POINT != 0,
+            gap: VirtualGap {
+                line: self.x & Self::VIRTUAL_GAP != 0,
+                left_border: self.x & Self::NO_LEFT_BORDER != 0,
+                right_border: self.y & Self::NO_RIGHT_BORDER != 0,
+            },
         }
     }
 }

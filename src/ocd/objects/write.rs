@@ -233,7 +233,8 @@ fn becomes_closed(object: &MapObject) -> bool {
 }
 
 fn has_both_marks(object: &MapObject) -> bool {
-    let has_both = |path: &BezierPath| path.vertex_marks().contains(&VertexMarks::BOTH);
+    let is_both = |marks: &VertexMarks| marks.is_corner && marks.is_dash_point;
+    let has_both = |path: &BezierPath| path.vertex_marks().iter().any(is_both);
     match object {
         MapObject::Line(line) => has_both(&line.geometry),
         MapObject::Area(area) => area.geometry.rings().any(has_both),

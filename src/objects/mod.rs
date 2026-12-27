@@ -24,6 +24,45 @@ use super::{Error, Result};
 /// The tags of an object, in the order they were added.
 pub type Tags = IndexMap<String, String>;
 
+/// The parts of a line that are not drawn between a vertex and the next. OCAD
+/// calls it a virtual gap: the path goes on, but its symbol is not drawn there.
+///
+/// On the ring of an area it is a gap in the border.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VirtualGap {
+    /// The line itself.
+    pub line: bool,
+    /// The border on its left, seen along the path.
+    pub left_border: bool,
+    /// The border on its right, seen along the path.
+    pub right_border: bool,
+}
+
+impl VirtualGap {
+    /// Everything is drawn.
+    pub const NONE: Self = Self {
+        line: false,
+        left_border: false,
+        right_border: false,
+    };
+    /// Nothing is drawn, as OCAD cuts a line.
+    pub const ALL: Self = Self {
+        line: true,
+        left_border: true,
+        right_border: true,
+    };
+
+    /// The same gap, seen along the reversed path.
+    const fn reversed(self) -> Self {
+        Self {
+            line: self.line,
+            left_border: self.right_border,
+            right_border: self.left_border,
+        }
+    }
+}
+
 /// How a line symbol treats a vertex of a path.
 ///
 /// Mapper has one kind of dash point, which does both: it takes the line's dash
@@ -36,6 +75,10 @@ pub struct VertexMarks {
     pub is_corner: bool,
     /// The dashes of the line are fitted to this vertex.
     pub is_dash_point: bool,
+    /// The gap from this vertex to the next. Has no effect at the end of an open
+    /// path.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub gap: VirtualGap,
 }
 
 impl VertexMarks {
@@ -43,39 +86,40 @@ impl VertexMarks {
     pub const NONE: Self = Self {
         is_corner: false,
         is_dash_point: false,
+        gap: VirtualGap::NONE,
     };
     /// Only the corner mark.
     pub const CORNER: Self = Self {
         is_corner: true,
         is_dash_point: false,
+        gap: VirtualGap::NONE,
     };
     /// Only the dash point mark.
     pub const DASH_POINT: Self = Self {
         is_corner: false,
         is_dash_point: true,
+        gap: VirtualGap::NONE,
     };
     /// Both marks, as a dash point in Mapper.
     pub const BOTH: Self = Self {
         is_corner: true,
         is_dash_point: true,
+        gap: VirtualGap::NONE,
     };
 
-    /// Whether the vertex has either mark.
+    /// Whether the vertex is a corner or a dash point.
     pub const fn is_marked(self) -> bool {
         self.is_corner || self.is_dash_point
     }
 
-    /// Whether the vertex has one mark and not the other.
+    /// Whether the vertex is a corner or a dash point, but not both.
     pub const fn is_single(self) -> bool {
         self.is_corner != self.is_dash_point
     }
 
-    /// The marks either has.
-    pub(crate) const fn or(self, other: Self) -> Self {
-        Self {
-            is_corner: self.is_corner || other.is_corner,
-            is_dash_point: self.is_dash_point || other.is_dash_point,
-        }
+    /// The same marks with `gap` after the vertex.
+    pub const fn with_gap(self, gap: VirtualGap) -> Self {
+        Self { gap, ..self }
     }
 }
 
@@ -274,7 +318,8 @@ impl BezierPath {
         self.is_closed = false;
     }
 
-    /// Reverse the path while keeping marks attached to their vertices.
+    /// Reverse the path while keeping marks attached to their vertices, and gaps
+    /// to their segments.
     pub fn reverse(&mut self) {
         self.geometry.0 = self
             .geometry
@@ -287,11 +332,21 @@ impl BezierPath {
                 BezierSegment::Line(line) => BezierSegment::new(line.end, None, line.start),
             })
             .collect();
+        // The gap of a segment is on its first vertex, which was its last.
+        let gaps: Vec<_> = self.vertex_marks.iter().map(|marks| marks.gap).collect();
         self.vertex_marks.reverse();
+        let mut gaps = gaps.into_iter().rev().skip(1).map(VirtualGap::reversed);
+        for marks in &mut self.vertex_marks {
+            marks.gap = gaps.next().unwrap_or_default();
+        }
+        if self.is_closed {
+            join_seam(&mut self.vertex_marks);
+        }
     }
 
     /// The path with its curves replaced by straight segments, at most
-    /// `allowed_error` from them. The vertices this adds have no marks.
+    /// `allowed_error` from them. The vertices this adds are no corner or dash
+    /// points, and gaps go on over them.
     ///
     /// # Errors
     ///
@@ -305,6 +360,7 @@ impl BezierPath {
         let mut marks = vec![VertexMarks::NONE; line_string.0.len()];
         let vertices = std::iter::once(0).chain(segment_ends);
         for (index, vertex) in vertices.zip(&self.vertex_marks) {
+            marks[index..].fill(VertexMarks::NONE.with_gap(vertex.gap));
             marks[index] = *vertex;
         }
         Self::from_parts(straight_segments(&line_string), marks, self.is_closed)
@@ -396,10 +452,12 @@ fn ends_meet(geometry: &BezierString) -> bool {
     !geometry.is_empty() && geometry.is_closed()
 }
 
-/// Gives both ends of a closed path the marks either has.
+/// Gives both ends of a closed path the marks either has, and the gap after the
+/// first.
 fn join_seam(marks: &mut [VertexMarks]) {
     if let [first, .., last] = marks {
-        *first = first.or(*last);
+        first.is_corner |= last.is_corner;
+        first.is_dash_point |= last.is_dash_point;
         *last = *first;
     }
 }

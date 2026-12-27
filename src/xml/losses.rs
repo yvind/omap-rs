@@ -4,7 +4,9 @@
 //! They are reported here, in one place for the whole map.
 
 use crate::colors::BlendMode;
-use crate::objects::{BezierPath, HorizontalAlign, MapObject, ObjectExtras, TextGeometry};
+use crate::objects::{
+    BezierPath, HorizontalAlign, MapObject, ObjectExtras, TextGeometry, VirtualGap,
+};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
     OuterDashes, PointSymbol, Symbol, TextSymbol,
@@ -58,11 +60,15 @@ fn object_issues<'a>(
     if extras.is_hidden {
         issues.push(Issue::HiddenObjects);
     }
-    if paths
+    let marks: Vec<_> = paths
         .into_iter()
-        .any(|path| path.vertex_marks().iter().any(|marks| marks.is_single()))
-    {
+        .flat_map(BezierPath::vertex_marks)
+        .collect();
+    if marks.iter().any(|marks| marks.is_single()) {
         issues.push(Issue::SingleVertexMarks);
+    }
+    if marks.iter().any(|marks| marks.gap != VirtualGap::NONE) {
+        issues.push(Issue::VirtualGaps);
     }
     issues
 }

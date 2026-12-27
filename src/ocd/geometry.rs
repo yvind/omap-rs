@@ -110,11 +110,11 @@ pub fn write_rings<'a>(
     rings: impl IntoIterator<Item = &'a BezierPath>,
     both: BothMarks,
 ) -> Result<Vec<FileCoord>> {
-    let flag = |marks: VertexMarks| match marks {
-        VertexMarks::NONE => 0,
-        VertexMarks::CORNER => FileCoord::CORNER_POINT,
-        VertexMarks::DASH_POINT => FileCoord::DASH_POINT,
-        VertexMarks::BOTH => match both {
+    let flag = |marks: VertexMarks| match (marks.is_corner, marks.is_dash_point) {
+        (false, false) => 0,
+        (true, false) => FileCoord::CORNER_POINT,
+        (false, true) => FileCoord::DASH_POINT,
+        (true, true) => match both {
             BothMarks::AsCorner => FileCoord::CORNER_POINT,
             BothMarks::AsDashPoint => FileCoord::DASH_POINT,
         },
@@ -122,26 +122,24 @@ pub fn write_rings<'a>(
     let mut coords = Vec::new();
     for (ring_index, ring) in rings.into_iter().enumerate() {
         let marks = ring.vertex_marks();
-        let mut segments = ring.geometry().segments();
-        let Some(first) = segments.next() else {
-            continue;
-        };
-        let mut start = FileCoord::from_coord(first.start())?;
-        if ring_index > 0 {
-            start.y |= FileCoord::HOLE_START;
-        }
-        start.y |= flag(marks.first().copied().unwrap_or_default());
-        coords.push(start);
-        for (index, segment) in std::iter::once(first).chain(segments).enumerate() {
+        for (index, (segment, marks)) in ring.segments().enumerate() {
+            let mut start = FileCoord::from_coord(segment.start())?;
+            if ring_index > 0 && index == 0 {
+                start.y |= FileCoord::HOLE_START;
+            }
+            start.y |= flag(marks);
+            coords.push(start.with_gap(marks.gap));
             if let BezierSegment::Bezier(curve) = segment {
                 let mut first = FileCoord::from_coord(curve.handle1)?;
                 first.x |= FileCoord::FIRST_CONTROL_POINT;
                 let mut second = FileCoord::from_coord(curve.handle2)?;
                 second.x |= FileCoord::SECOND_CONTROL_POINT;
-                coords.extend([first, second]);
+                coords.extend([first, second].map(|handle| handle.with_gap(marks.gap)));
             }
+        }
+        if let (Some(segment), Some(marks)) = (ring.geometry().segments().last(), marks.last()) {
             let mut end = FileCoord::from_coord(segment.end())?;
-            end.y |= flag(marks.get(index + 1).copied().unwrap_or_default());
+            end.y |= flag(*marks);
             coords.push(end);
         }
     }
