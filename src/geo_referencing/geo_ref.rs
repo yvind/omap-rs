@@ -107,17 +107,20 @@ impl GeoRef {
     /// Initialise full georeferencing from a projected reference point, CRS, elevation and scale.
     ///
     /// Computes declination, convergence and scale factors automatically.
-    /// Requires the `geo_ref` feature.
+    /// `date` is the day to compute the declination for, as magnetic north
+    /// moves. The magnetic model covers 2020 to 2029. Not used with
+    /// [`CrsType::Local`]. Requires the `geo_ref` feature.
     ///
     /// # Errors
     ///
     /// Returns an error if the CRS cannot be parsed or transformed, the
-    /// reference point is invalid, or magnetic-model data cannot be computed.
+    /// reference point is invalid, or `date` is outside the magnetic model.
     pub fn initialize(
         projected_ref_point: Coord,
         crs: CrsType,
         meters_above_sea: f64,
         scale: NonZeroU32,
+        date: chrono::NaiveDate,
     ) -> Result<Self> {
         if matches!(crs, CrsType::Local) {
             let mut gr = Self::new(scale);
@@ -132,7 +135,8 @@ impl GeoRef {
 
         let geographic_ref_point_deg = transform.convert(projected_ref_point)?;
 
-        let declination_deg = Self::get_declination(geographic_ref_point_deg, meters_above_sea)?;
+        let declination_deg =
+            Self::get_declination(geographic_ref_point_deg, meters_above_sea, date)?;
         let auxiliary_scale_factor =
             Self::get_elevation_scale_factor(geographic_ref_point_deg, meters_above_sea);
 
@@ -220,7 +224,11 @@ impl GeoRef {
     }
 
     #[cfg(feature = "geo_ref")]
-    fn get_declination(geo_ref_point_deg: Coord, meters_above_sea_level: f64) -> Result<f64> {
+    fn get_declination(
+        geo_ref_point_deg: Coord,
+        meters_above_sea_level: f64,
+        date: chrono::NaiveDate,
+    ) -> Result<f64> {
         use chrono::Datelike as _;
         use world_magnetic_model::{
             GeomagneticField,
@@ -231,12 +239,7 @@ impl GeoRef {
             },
         };
 
-        let date = chrono::Local::now();
-        let year = date.year();
-        let day = date.ordinal() as u16;
-
-        let model_date = Date::from_ordinal_date(year, day)
-            .or_else(|_| Date::from_ordinal_date(2026, 180))
+        let model_date = Date::from_ordinal_date(date.year(), date.ordinal() as u16)
             .map_err(|_invalid_date| Error::InvalidGeoreferencing)?;
 
         let field = GeomagneticField::new(
@@ -248,5 +251,32 @@ impl GeoRef {
         let dec = field.declination().get::<degree>();
 
         Ok(dec as f64)
+    }
+}
+
+#[cfg(all(test, feature = "geo_ref"))]
+mod tests {
+    use std::num::NonZeroU32;
+
+    use geo_types::Coord;
+
+    use super::{CrsType, GeoRef};
+
+    #[test]
+    fn the_declination_is_that_of_the_date() {
+        let declination = |year| {
+            let date = chrono::NaiveDate::from_ymd_opt(year, 6, 1).expect("a date");
+            let center = Coord {
+                x: 463_575.5,
+                y: 6_833_849.6,
+            };
+            let scale = NonZeroU32::new(15_000).expect("nonzero");
+            GeoRef::initialize(center, CrsType::Epsg(25832), 0., scale, date)
+                .map(|geo_ref| geo_ref.declination_deg)
+        };
+
+        let change = declination(2028).expect("in range") - declination(2021).expect("in range");
+        assert!((0.5..3.).contains(&change), "moved {change} degrees");
+        assert!(matches!(declination(2019), Err(crate::Error::WmmError(_))));
     }
 }

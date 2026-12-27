@@ -1,8 +1,10 @@
+use geo_types::Coord;
 use std::path::PathBuf;
 
-use super::template_transform::{AdjustmentState, TemplateTransformations};
+use super::template_transform::TemplateTransformations;
 use crate::{
-    Result,
+    Result, Transformable,
+    geo_referencing::GeoRef,
     templates::template_transform::{PassPoint, TemplateTransform},
 };
 
@@ -28,6 +30,8 @@ pub enum Template {
 pub struct ImageTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
+    /// Coordinate reference system of the image, if georeferenced.
+    pub crs_spec: Option<String>,
 }
 
 /// A map file template.
@@ -44,10 +48,8 @@ pub struct MapTemplate {
 pub struct TrackTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the track data.
-    pub track_crs_spec: String,
-    /// Projected coordinate reference system used for the track.
-    pub projected_crs_spec: String,
+    /// How the track is georeferenced.
+    pub georeferencing: VectorGeoreferencing,
 }
 
 /// A geospatial raster data template (via GDAL).
@@ -56,8 +58,8 @@ pub struct TrackTemplate {
 pub struct GdalTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the raster data.
-    pub crs_spec: String,
+    /// Coordinate reference system of the raster data, if georeferenced.
+    pub crs_spec: Option<String>,
 }
 
 /// A geospatial vector data template (via OGR).
@@ -66,12 +68,20 @@ pub struct GdalTemplate {
 pub struct OgrTemplate {
     /// Fields shared by every template kind.
     pub common: TemplateCommon,
-    /// Coordinate reference system of the vector data.
-    pub crs_spec: String,
-    /// Coordinate reference system of any associated track data.
-    pub track_crs_spec: String,
+    /// How the data is georeferenced.
+    pub georeferencing: VectorGeoreferencing,
+}
+
+/// How a track or other vector data is georeferenced, if other than as the map.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VectorGeoreferencing {
+    /// Coordinate reference system of the data.
+    pub crs_spec: Option<String>,
     /// Projected coordinate reference system used for the data.
-    pub projected_crs_spec: String,
+    pub projected_crs_spec: Option<String>,
+    /// A georeferencing of its own.
+    pub explicit: Option<Box<GeoRef>>,
 }
 
 impl Template {
@@ -97,45 +107,6 @@ impl Template {
         }
     }
 
-    /// Transform a non-georeferenced template in map coordinates.
-    ///
-    /// Georeferenced templates are left unchanged because their placement is
-    /// derived from CRS metadata. For non-georeferenced templates, map-space
-    /// transform parameters and passpoint map coordinates are transformed, and
-    /// the adjustment state is marked dirty.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(geo_types::Coord) -> geo_types::Coord,
-    {
-        if self.common().is_georeferenced {
-            return;
-        }
-        if let Some(transformations) = &mut self.common_mut().transformations {
-            transformations.transform(transform);
-        }
-    }
-
-    /// Try to transform a non-georeferenced template in map coordinates.
-    ///
-    /// Georeferenced templates are left unchanged because their placement is
-    /// derived from CRS metadata. The template is unchanged on failure.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
-    {
-        if self.common().is_georeferenced {
-            return Ok(());
-        }
-        if let Some(transformations) = &mut self.common_mut().transformations {
-            transformations.try_transform(transform)?;
-        }
-        Ok(())
-    }
-
     /// Returns the template type name as used in the XML format.
     pub fn type_name(&self) -> &'static str {
         match self {
@@ -144,6 +115,20 @@ impl Template {
             Self::Track(_) => "TemplateTrack",
             Self::Gdal(_) => "GdalTemplate",
             Self::Ogr(_) => "OgrTemplate",
+        }
+    }
+}
+
+/// A georeferenced template is left where it is, as its placement is derived from
+/// CRS metadata.
+impl Transformable for Template {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        let common = self.common_mut();
+        match &mut common.transformations {
+            Some(transformations) if !common.is_georeferenced => {
+                transformations.try_transform(transform)
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -182,10 +167,5 @@ impl TemplateCommon {
     /// Returns the pass-points, if any.
     pub fn passpoints(&self) -> &[PassPoint] {
         self.transformations.as_ref().map_or(&[], |t| &t.passpoints)
-    }
-
-    /// Returns the adjustment state.
-    pub fn adjustment_state(&self) -> Option<&AdjustmentState> {
-        self.transformations.as_ref().map(|t| &t.adjustment)
     }
 }

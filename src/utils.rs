@@ -1,10 +1,10 @@
-use std::{convert::Infallible, str::FromStr};
+use std::{f64::consts::PI, str::FromStr};
 
 use geo_types::Coord;
 
 use crate::{Error, Result};
 
-/// A three-part version or symbol code of the form `A.B.C`.
+/// A symbol code of the form `A.B.C`, where `C` and `B` can be left out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Code {
@@ -17,8 +17,8 @@ pub struct Code {
 }
 
 impl Code {
-    /// Construct a new Code
-    pub fn new(major: u16, minor: u16, patch: u16) -> Self {
+    /// Construct a new Code. Trailing zeros are left out when it is displayed.
+    pub const fn new(major: u16, minor: u16, patch: u16) -> Self {
         Self {
             major,
             minor,
@@ -30,40 +30,21 @@ impl Code {
 impl FromStr for Code {
     type Err = Error;
     fn from_str(value: &str) -> Result<Self> {
-        let mut parts = value.split('.');
-
-        let major = parts.next().ok_or(Error::BadCode)?.parse()?;
-        let minor = if let Some(part) = parts.next() {
-            part.parse()?
-        } else {
-            0
-        };
-        let patch = if let Some(part) = parts.next() {
-            part.parse()?
-        } else {
-            0
-        };
-
-        if parts.next().is_some() {
-            return Err(Error::BadCode);
+        let mut numbers = [0; 3];
+        for (index, part) in value.split('.').enumerate() {
+            *numbers.get_mut(index).ok_or(Error::BadCode)? = part.parse()?;
         }
-
-        Ok(Self {
-            major,
-            minor,
-            patch,
-        })
+        let [major, minor, patch] = numbers;
+        Ok(Self::new(major, minor, patch))
     }
 }
 
 impl std::fmt::Display for Code {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.patch > 0 {
-            write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
-        } else if self.minor > 0 {
-            write!(f, "{}.{}", self.major, self.minor)
-        } else {
-            write!(f, "{}", self.major)
+        match (self.minor, self.patch) {
+            (0, 0) => write!(f, "{}", self.major),
+            (minor, 0) => write!(f, "{}.{minor}", self.major),
+            (minor, patch) => write!(f, "{}.{minor}.{patch}", self.major),
         }
     }
 }
@@ -192,42 +173,66 @@ impl TryFrom<f64> for NonNegativeF64 {
     }
 }
 
-/// Transform a position and estimate the transform's local rotation and scale.
-pub(crate) fn transform_position<F>(position: Coord, transform: F) -> (Coord, f64, f64)
-where
-    F: Fn(Coord) -> Coord,
-{
-    match try_transform_position(position, |coord| Ok::<_, Infallible>(transform(coord))) {
-        Ok(transformed) => transformed,
-        Err(never) => match never {},
+/// A transformed position, and what the transform does around it.
+pub(crate) struct LocalTransform {
+    pub(crate) position: Coord,
+    /// What a step along the x-axis becomes.
+    pub(crate) x_axis: Coord,
+    /// What a step along the y-axis becomes.
+    pub(crate) y_axis: Coord,
+}
+
+impl LocalTransform {
+    pub(crate) fn is_mirrored(&self) -> bool {
+        self.x_axis.x * self.y_axis.y < self.x_axis.y * self.y_axis.x
+    }
+
+    /// The rotation of something that cannot be mirrored, such as a point
+    /// symbol, from its rotation before. If mirrored, the direction it faces
+    /// is mirrored.
+    pub(crate) fn rotate(&self, rotation: f64) -> f64 {
+        let (x, y) = (self.x_axis, self.y_axis);
+        if self.is_mirrored() {
+            (x.y + y.x).atan2(x.x - y.y) - PI - rotation
+        } else {
+            (x.y - y.x).atan2(x.x + y.y) + rotation
+        }
+    }
+
+    /// Transform `position` and estimate the transform around it.
+    pub(crate) fn try_at<E, F>(position: Coord, transform: F) -> Result<Self, E>
+    where
+        F: Fn(Coord) -> Result<Coord, E>,
+    {
+        let delta = |half: Coord| -> Result<Coord, E> {
+            Ok(transform(position + half)? - transform(position - half)?)
+        };
+        let x_axis = delta(Coord { x: 0.5, y: 0. })?;
+        let y_axis = delta(Coord { x: 0., y: 0.5 })?;
+        Ok(Self {
+            position: transform(position)?,
+            x_axis,
+            y_axis,
+        })
     }
 }
 
-/// Try to transform a position and estimate the transform's local rotation and scale.
-pub(crate) fn try_transform_position<E, F>(
-    position: Coord,
-    transform: F,
-) -> Result<(Coord, f64, f64), E>
-where
-    F: Fn(Coord) -> Result<Coord, E>,
-{
-    const D: f64 = 1.;
-    let meridian = (
-        position + Coord { x: 0., y: -D / 2. },
-        position + Coord { x: 0., y: D / 2. },
-    );
-    let parallel = (
-        position + Coord { x: -D / 2., y: 0. },
-        position + Coord { x: D / 2., y: 0. },
-    );
+#[cfg(test)]
+mod tests {
+    use super::Code;
 
-    let transformed_position = transform(position)?;
-    let transformed_meridian = (transform(meridian.0)?, transform(meridian.1)?);
-    let transformed_parallel = (transform(parallel.0)?, transform(parallel.1)?);
-    let meridian_delta = (transformed_meridian.1 - transformed_meridian.0) / D;
-    let parallel_delta = (transformed_parallel.1 - transformed_parallel.0) / D;
-    let determinant = parallel_delta.x * meridian_delta.y - parallel_delta.y * meridian_delta.x;
-    let rotation = (parallel_delta.y - meridian_delta.x).atan2(parallel_delta.x + meridian_delta.y);
-
-    Ok((transformed_position, rotation, determinant.sqrt()))
+    #[test]
+    fn a_code_is_parsed_and_displayed_without_trailing_zeros() {
+        for (text, displayed) in [
+            ("101", "101"),
+            ("101.0", "101"),
+            ("101.2", "101.2"),
+            ("101.0.3", "101.0.3"),
+        ] {
+            let code: Code = text.parse().expect("is a code");
+            assert_eq!(code.to_string(), displayed);
+        }
+        assert!("1.2.3.4".parse::<Code>().is_err());
+        assert!("101.".parse::<Code>().is_err());
+    }
 }

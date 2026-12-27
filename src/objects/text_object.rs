@@ -1,42 +1,53 @@
-use std::collections::HashMap;
-
 use crate::{
-    NonNegativeF64, Result,
+    NonNegativeF64, Transformable,
+    objects::{BezierPath, BezierSegment, Tags},
     symbols::TextSymbolId,
-    utils::{transform_position, try_transform_position},
+    utils::LocalTransform,
 };
 use geo_types::Coord;
 
 /// The geometry of a text object, which is either a single anchor or a wrap box.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum TextGeometry {
     /// A single anchor point.
     SingleAnchor(Coord),
     /// A rectangular bounding box for wrapped text.
     WrapBox(WrapBox),
+    /// A path the text runs along, from its start to its end. Boxed to keep the
+    /// others small.
+    Path(Box<BezierPath>),
 }
 
 impl TextGeometry {
-    /// Get a shared reference to the anchor coordinate.
-    pub fn anchor_coord(&self) -> &Coord {
+    /// Get a shared reference to the anchor coordinate. Text along a path has
+    /// none.
+    pub fn anchor_coord(&self) -> Option<&Coord> {
         match self {
-            Self::SingleAnchor(coord) => coord,
-            Self::WrapBox(wrap_box) => &wrap_box.anchor,
+            Self::SingleAnchor(coord) => Some(coord),
+            Self::WrapBox(wrap_box) => Some(&wrap_box.anchor),
+            Self::Path(_) => None,
         }
     }
 
-    /// Get a mutable reference to the anchor coordinate.
-    pub fn anchor_coord_mut(&mut self) -> &mut Coord {
+    /// Get a mutable reference to the anchor coordinate. Text along a path has
+    /// none.
+    pub fn anchor_coord_mut(&mut self) -> Option<&mut Coord> {
         match self {
-            Self::SingleAnchor(coord) => coord,
-            Self::WrapBox(wrap_box) => &mut wrap_box.anchor,
+            Self::SingleAnchor(coord) => Some(coord),
+            Self::WrapBox(wrap_box) => Some(&mut wrap_box.anchor),
+            Self::Path(_) => None,
         }
+    }
+
+    /// Whether this is a path without any segments.
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::Path(path) if path.is_empty())
     }
 }
 
 /// A rectangular bounding box for wrapped text.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct WrapBox {
     /// The anchor (origin) coordinate of the box.
@@ -58,6 +69,21 @@ pub enum HorizontalAlign {
     HCenter = 1,
     /// Align to the right.
     Right = 2,
+    /// Stretch the spaces so that every line but the last of a paragraph fills
+    /// the width of the box. Text along a path fills all of it.
+    Justified = 3,
+}
+
+impl HorizontalAlign {
+    /// The alignment on the other side of the anchor.
+    fn mirrored(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::HCenter => Self::HCenter,
+            Self::Right => Self::Left,
+            Self::Justified => Self::Justified,
+        }
+    }
 }
 
 /// Vertical text alignment.
@@ -75,19 +101,28 @@ pub enum VerticalAlign {
     Bottom = 3,
 }
 
+impl VerticalAlign {
+    /// The alignment on the other side of the anchor. Nothing hangs from the
+    /// baseline, so text above it comes to hang from its top.
+    fn mirrored(self) -> Self {
+        match self {
+            Self::Baseline | Self::Bottom => Self::Top,
+            Self::Top => Self::Bottom,
+            Self::VCenter => Self::VCenter,
+        }
+    }
+}
+
 /// A text object placed on the map.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "Option::is_none")
+        serde(default, skip_serializing_if = "Tags::is_empty")
     )]
-    #[expect(
-        clippy::box_collection,
-        reason = "the map header is 48 bytes inline and most objects carry no tags"
-    )]
-    pub(crate) tags: Option<Box<HashMap<String, String>>>,
+    /// The tags of the object.
+    pub tags: Tags,
     /// Weak reference to the text symbol used to render this object.
     pub symbol: Option<TextSymbolId>,
     /// Where the object is, in mm of paper.
@@ -98,7 +133,7 @@ pub struct TextObject {
     pub h_align: HorizontalAlign,
     /// Vertical alignment.
     pub v_align: VerticalAlign,
-    /// Rotation of the text in radians.
+    /// Rotation of the text in radians. Has no effect on text along a path.
     pub rotation: f64,
 }
 
@@ -110,7 +145,7 @@ impl TextObject {
         text: impl Into<String>,
     ) -> Self {
         Self {
-            tags: None,
+            tags: Tags::default(),
             symbol,
             geometry,
             text: text.into(),
@@ -120,58 +155,53 @@ impl TextObject {
         }
     }
 
-    /// The tags associated with the object.
-    pub fn tags(&self) -> &HashMap<String, String> {
-        match &self.tags {
-            Some(tags) => tags,
-            None => super::empty_tags(),
+    /// Turns the text with a transform around its anchor. If mirrored, it runs
+    /// along the mirrored line, but not upside down if it was not before, and its
+    /// alignment changes to keep it on the mirrored side.
+    fn turn(&mut self, local: &LocalTransform) {
+        let before = self.rotation;
+        self.rotation = local.rotate(before);
+        if !local.is_mirrored() {
+            return;
         }
-    }
-
-    /// Mutably access the tags, allocating the map on first use.
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
-        self.tags.get_or_insert_with(Box::default)
-    }
-
-    /// Transform the text anchor and rotation.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        let anchor = match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor,
+        // Which way is up: by the sine if the text is vertical, so that its
+        // cosine is only a rounding error.
+        let is_turned = if before.cos().abs() > 1e-9 {
+            self.rotation.cos() * before.cos() < 0.
+        } else {
+            self.rotation.sin() * before.sin() < 0.
         };
-        let (anchor, rotation, _) = transform_position(anchor, transform);
-
-        match &mut self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord = anchor,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor = anchor,
+        if is_turned {
+            self.rotation += std::f64::consts::PI;
+            self.v_align = self.v_align.mirrored();
+        } else {
+            self.h_align = self.h_align.mirrored();
         }
-        self.rotation += rotation;
     }
+}
 
-    /// Try to transform the text anchor and rotation.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`. The object is unchanged on
-    /// failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let anchor = match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor,
-        };
-        let (anchor, rotation, _) = try_transform_position(anchor, transform)?;
-
+impl Transformable for TextObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         match &mut self.geometry {
-            TextGeometry::SingleAnchor(coord) => *coord = anchor,
-            TextGeometry::WrapBox(wrap_box) => wrap_box.anchor = anchor,
+            TextGeometry::SingleAnchor(anchor) | TextGeometry::WrapBox(WrapBox { anchor, .. }) => {
+                let local = LocalTransform::try_at(*anchor, transform)?;
+                *anchor = local.position;
+                self.turn(&local);
+            }
+            TextGeometry::Path(path) => {
+                let Some(start) = path.geometry().segments().next().map(BezierSegment::start)
+                else {
+                    return Ok(());
+                };
+                let local = LocalTransform::try_at(start, &transform)?;
+                path.try_transform(transform)?;
+                // The text still runs from start to end, with its other side to
+                // the path.
+                if local.is_mirrored() {
+                    self.v_align = self.v_align.mirrored();
+                }
+            }
         }
-        self.rotation += rotation;
         Ok(())
     }
 }

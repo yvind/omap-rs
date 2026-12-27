@@ -6,8 +6,12 @@ use crate::{
     symbols::SymbolCommon,
 };
 
-/// An element within a point symbol definition.
-#[derive(Debug, Clone)]
+/// An element within a point symbol definition: a symbol of its own, and an
+/// object drawn with it, in mm from the point symbol's origin.
+///
+/// The object's `symbol` field is not used, as the element's symbol is not in
+/// the symbol set.
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Element {
     /// A nested point sub-symbol with its object.
@@ -33,22 +37,8 @@ pub enum Element {
     },
 }
 
-impl Element {
-    pub(crate) fn is_empty(&self) -> bool {
-        match self {
-            Self::Point { symbol, .. } => {
-                symbol.inner_color == SymbolColor::NoColor
-                    && symbol.outer_color == SymbolColor::NoColor
-                    && symbol.elements.is_empty()
-            }
-            Self::Line { object, .. } => object.geometry_is_empty(),
-            Self::Area { object, .. } => object.geometry_is_empty(),
-        }
-    }
-}
-
 /// A point symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PointSymbol {
     /// Common symbol properties.
@@ -119,9 +109,7 @@ impl PointSymbol {
 
     /// Add a graphical element (builder-style).
     pub fn with_element(mut self, element: Element) -> Self {
-        if !element.is_empty() {
-            self.elements.push(element);
-        }
+        self.elements.push(element);
         self
     }
 
@@ -137,24 +125,8 @@ impl PointSymbol {
         self
     }
 
+    /// Every color used in this symbol definition, its elements' included.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.inner_color {
-            colors.push(*id);
-        }
-        if let SymbolColor::Color(id) = &self.outer_color {
-            colors.push(*id);
-        }
-
-        for element in &self.elements {
-            colors.extend(match element {
-                Element::Point { symbol, object: _ } => symbol.colors(),
-                Element::Line { symbol, object: _ } => symbol.colors(),
-                Element::Area { symbol, object: _ } => symbol.colors(),
-            });
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

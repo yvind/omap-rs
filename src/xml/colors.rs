@@ -6,19 +6,34 @@ use quick_xml::{Reader, Writer};
 use crate::NonNegativeF64;
 use crate::arena::Arena;
 use crate::colors::{
-    Cmyk, Color, ColorComponent, ColorSet, ColorValues, MixedColor, MixedColorValues, Rgb, Source,
-    SpotColor, SpotColorValues,
+    BlendMode, Cmyk, Color, ColorComponent, ColorId, ColorSet, ColorValues, MixedColor,
+    MixedColorValues, Rgb, Source, SpotColor, SpotColorValues, SymbolColor,
 };
 use crate::utils::UnitF64;
 use crate::xml::attrs::{parse_attr, parse_attr_raw, try_get_attr_raw};
 use crate::xml::read_text;
+use crate::xml::units::rounded;
 use crate::xml::{Error, Result, Section};
 
+/// The colors read from a file, in the order of the file. Symbols refer to a
+/// color by its place there, whatever its priority.
+#[derive(Debug, Default)]
+pub(in crate::xml) struct FileColors(Vec<ColorId>);
+
+impl FileColors {
+    /// The color at `index` in the file.
+    pub(in crate::xml) fn get(&self, index: i32) -> Option<ColorId> {
+        self.0.get(usize::try_from(index).ok()?).copied()
+    }
+}
+
 impl ColorSet {
+    /// Reads the colors, which the set orders by priority, and their order in
+    /// the file. The two are the same unless the file's priorities are unusual.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut Reader<R>,
         element: &BytesStart<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, FileColors)> {
         let num_colors = try_get_attr_raw(element, "count")?.ok_or(Error::ColorError)?;
         let mut colors_and_components = Vec::with_capacity(num_colors);
 
@@ -42,17 +57,27 @@ impl ColorSet {
             }
         }
 
-        // Colors are pushed in priority order first so that a mixed color's
-        // components can be resolved by priority afterwards.
-        let mut pending = colors_and_components;
-        pending.sort_by_key(|(priority, _, _)| *priority);
-
-        let mut color_set = Self(Arena::with_capacity(pending.len()));
-        let mut all_components = Vec::with_capacity(pending.len());
-        for (_, color, components) in pending {
-            let _id = color_set.push(color);
+        let mut colors_and_components: Vec<_> =
+            colors_and_components.into_iter().enumerate().collect();
+        colors_and_components.sort_by_key(|(_, (priority, _, _))| *priority);
+        let mut color_set = Self(Arena::with_capacity(colors_and_components.len()));
+        let mut by_index = Vec::with_capacity(colors_and_components.len());
+        let mut by_priority = Vec::with_capacity(colors_and_components.len());
+        let mut all_components = Vec::with_capacity(colors_and_components.len());
+        for (index, (priority, color, components)) in colors_and_components {
+            let id = color_set.push(color);
+            by_index.push((index, id));
+            by_priority.push((priority, id));
             all_components.push(components);
         }
+        by_index.sort_by_key(|&(index, _)| index);
+        let file_colors = FileColors(by_index.into_iter().map(|(_, id)| id).collect());
+        // Unlike a symbol, a mixed color refers to its components by priority.
+        let color_of = |priority: i32| {
+            let priority = usize::try_from(priority).ok()?;
+            let found = by_priority.binary_search_by_key(&priority, |&(p, _)| p);
+            Some(by_priority[found.ok()?].1)
+        };
 
         for (position, components) in all_components.into_iter().enumerate() {
             if components.is_empty() {
@@ -61,8 +86,7 @@ impl ColorSet {
             let resolved: Vec<ColorComponent> = components
                 .into_iter()
                 .filter_map(|(priority, factor)| {
-                    let priority = usize::try_from(priority).ok()?;
-                    let color = color_set.find_by_priority(priority)?.as_spot()?;
+                    let color = color_set.get(color_of(priority)?)?.as_spot()?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
                         color,
@@ -74,7 +98,7 @@ impl ColorSet {
             }
         }
 
-        Ok(color_set)
+        Ok((color_set, file_colors))
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
@@ -112,6 +136,7 @@ impl Color {
         let mut name = String::new();
         let mut cmyk = Cmyk::default();
         let mut id = usize::MAX;
+        let mut opacity = UnitF64::one();
 
         for attr in element.attributes().filter_map(Result::ok) {
             match attr.key.local_name().as_ref() {
@@ -138,6 +163,11 @@ impl Color {
                 "k" => {
                     cmyk.k = UnitF64::clamped_from(
                         parse_attr_raw(attr.value).unwrap_or_else(|_| cmyk.k.get()),
+                    );
+                }
+                "opacity" => {
+                    opacity = UnitF64::clamped_from(
+                        parse_attr_raw(attr.value).unwrap_or_else(|_| opacity.get()),
                     );
                 }
                 "priority" => id = parse_attr_raw(attr.value).unwrap_or(id),
@@ -284,6 +314,8 @@ impl Color {
             let color = SpotColor {
                 name,
                 knockout,
+                opacity,
+                blend_mode: BlendMode::Normal,
                 values: SpotColorValues::from_sides(cmyk_side, rgb_side, cmyk),
                 spotcolor_name,
                 screen_frequency: NonNegativeF64::clamped_from(spot_frequency),
@@ -303,6 +335,8 @@ impl Color {
             let color = MixedColor {
                 name,
                 knockout,
+                opacity,
+                blend_mode: BlendMode::Normal,
                 values: MixedColorValues::from_sides(cmyk_side, rgb_side, Source::Given(cmyk)),
                 components: Vec::new(),
             };
@@ -321,11 +355,11 @@ impl SpotColor {
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
             ("name", self.name.as_str()),
-            ("c", format!("{:.3}", cmyk.c.get()).as_str()),
-            ("m", format!("{:.3}", cmyk.m.get()).as_str()),
-            ("y", format!("{:.3}", cmyk.y.get()).as_str()),
-            ("k", format!("{:.3}", cmyk.k.get()).as_str()),
-            ("opacity", "1"),
+            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
+            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
+            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
+            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
+            ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
         writer.write_event(Event::Start(
             BytesStart::new("spotcolors")
@@ -333,13 +367,10 @@ impl SpotColor {
         ))?;
         writer.write_event(Event::Start(BytesStart::new("namedcolor").with_attributes(
             [
-                (
-                    "screen_angle",
-                    format!("{:.1}", self.screen_angle_deg).as_str(),
-                ),
+                ("screen_angle", self.screen_angle_deg.to_string().as_str()),
                 (
                     "screen_frequency",
-                    format!("{:.1}", self.screen_frequency.get()).as_str(),
+                    self.screen_frequency.get().to_string().as_str(),
                 ),
             ],
         )))?;
@@ -347,7 +378,12 @@ impl SpotColor {
         writer.write_event(Event::End(BytesEnd::new("namedcolor")))?;
         writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
         let (cmyk, rgb) = self.values.sides();
-        write_sides(writer, cmyk.map(Source::Given), rgb.map(Source::Given))?;
+        write_sides(
+            writer,
+            cmyk.map(Source::Given),
+            rgb.map(Source::Given),
+            self.rgb(),
+        )?;
         writer.write_event(Event::End(BytesEnd::new("color")))?;
         Ok(())
     }
@@ -365,32 +401,61 @@ impl MixedColor {
         writer.write_event(Event::Start(BytesStart::new("color").with_attributes([
             ("priority", priority.to_string().as_str()),
             ("name", self.name.as_str()),
-            ("c", format!("{:.3}", cmyk.c.get()).as_str()),
-            ("m", format!("{:.3}", cmyk.m.get()).as_str()),
-            ("y", format!("{:.3}", cmyk.y.get()).as_str()),
-            ("k", format!("{:.3}", cmyk.k.get()).as_str()),
-            ("opacity", "1"),
+            ("c", rounded(cmyk.c.get(), 6).to_string().as_str()),
+            ("m", rounded(cmyk.m.get(), 6).to_string().as_str()),
+            ("y", rounded(cmyk.y.get(), 6).to_string().as_str()),
+            ("k", rounded(cmyk.k.get(), 6).to_string().as_str()),
+            ("opacity", self.opacity.get().to_string().as_str()),
         ])))?;
-        writer.write_event(Event::Start(
-            BytesStart::new("spotcolors")
-                .with_attributes([("knockout", self.knockout.to_string().as_str())]),
-        ))?;
-
-        for component in &self.components {
-            if let Some(priority) = color_set.priority_of(component.color.into()) {
+        let components: Vec<_> = self
+            .components
+            .iter()
+            .filter_map(|component| {
+                Some((
+                    component.factor,
+                    color_set.priority_of(component.color.into())?,
+                ))
+            })
+            .collect();
+        if self.knockout || !components.is_empty() {
+            writer.write_event(Event::Start(
+                BytesStart::new("spotcolors")
+                    .with_attributes([("knockout", self.knockout.to_string().as_str())]),
+            ))?;
+            for (factor, priority) in components {
                 writer.write_event(Event::Empty(BytesStart::new("component").with_attributes(
                     [
-                        ("factor", format!("{:.3}", component.factor.get()).as_str()),
+                        ("factor", rounded(factor.get(), 6).to_string().as_str()),
                         ("spotcolor", priority.to_string().as_str()),
                     ],
                 )))?;
             }
+            writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
         }
-        writer.write_event(Event::End(BytesEnd::new("spotcolors")))?;
         let (cmyk, rgb) = self.values.sides();
-        write_sides(writer, cmyk, rgb)?;
+        write_sides(writer, cmyk, rgb, self.rgb(color_set))?;
         writer.write_event(Event::End(BytesEnd::new("color")))?;
         Ok(())
+    }
+}
+
+impl SymbolColor {
+    /// Create a `SymbolColor` from a file color index.
+    /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
+    pub(in crate::xml) fn from_index(index: i32, colors: &FileColors) -> Self {
+        match index {
+            -900 => Self::RegistrationBlack,
+            _ => colors.get(index).map_or(Self::NoColor, Self::Color),
+        }
+    }
+
+    /// The number that the file has for this color.
+    pub(in crate::xml) fn to_index(self, colors: &ColorSet) -> i32 {
+        match self {
+            Self::Color(id) => colors.priority_of(id).map_or(-1, |place| place as i32),
+            Self::RegistrationBlack => -900,
+            Self::NoColor => -1,
+        }
     }
 }
 
@@ -418,13 +483,14 @@ impl<C, R> ColorValues<C, R> {
 }
 
 /// Writes the `<cmyk>` and `<rgb>` elements, which say where each value comes
-/// from. A value is `None` when converted from the other.
+/// from. A value is `None` when converted from the other. The CMYK value is
+/// on the `<color>` element instead, and `rgb_value` is the RGB value.
 fn write_sides<W: std::io::Write>(
     writer: &mut Writer<W>,
     cmyk: Option<Source<Cmyk>>,
     rgb: Option<Source<Rgb>>,
+    rgb_value: Rgb,
 ) -> Result<()> {
-    // A given CMYK value is written on the `<color>` element instead.
     let cmyk_method = match cmyk {
         None => "rgb",
         Some(Source::SpotColors) => "spotcolor",
@@ -434,18 +500,17 @@ fn write_sides<W: std::io::Write>(
         BytesStart::new("cmyk").with_attributes([("method", cmyk_method)]),
     ))?;
 
-    let element = BytesStart::new("rgb");
-    let element = match rgb {
-        None => element.with_attributes([("method", "cmyk")]),
-        Some(Source::SpotColors) => element.with_attributes([("method", "spotcolor")]),
-        Some(Source::Given(rgb)) => element.with_attributes([
-            ("method", "custom"),
-            ("r", format!("{:.3}", rgb.r.get()).as_str()),
-            ("g", format!("{:.3}", rgb.g.get()).as_str()),
-            ("b", format!("{:.3}", rgb.b.get()).as_str()),
-        ]),
+    let rgb_method = match rgb {
+        None => "cmyk",
+        Some(Source::SpotColors) => "spotcolor",
+        Some(Source::Given(_)) => "custom",
     };
-    writer.write_event(Event::Empty(element))?;
+    writer.write_event(Event::Empty(BytesStart::new("rgb").with_attributes([
+        ("method", rgb_method),
+        ("r", rounded(rgb_value.r.get(), 6).to_string().as_str()),
+        ("g", rounded(rgb_value.g.get(), 6).to_string().as_str()),
+        ("b", rounded(rgb_value.b.get(), 6).to_string().as_str()),
+    ])))?;
     Ok(())
 }
 
@@ -453,11 +518,13 @@ fn write_sides<W: std::io::Write>(
 mod tests {
     use quick_xml::{Reader, Writer, events::Event};
 
-    use super::{Color, ColorComponent, MixedColor, SpotColor};
+    use super::{Color, ColorComponent, MixedColor, SpotColor, SymbolColor};
+    use crate::colors::ColorId;
     use crate::{
         colors::{Cmyk, ColorSet, MixedColorValues, Rgb, Source, SpotColorValues},
         utils::UnitF64,
     };
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -480,7 +547,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        Ok(ColorSet::parse(&mut reader, &start)?)
+        Ok(ColorSet::parse(&mut reader, &start)?.0)
     }
 
     fn spot_xml(cmyk_method: &str, rgb_method: &str) -> String {
@@ -498,6 +565,78 @@ mod tests {
         format!(
             r#"<color priority="1" name="Mixed" c="0.1" m="0.2" y="0.3" k="0.4"><spotcolors knockout="false">{component}</spotcolors><cmyk method="{cmyk_method}"/><rgb method="{rgb_method}" r="0.5" g="0.25" b="0.75"/></color>"#
         )
+    }
+
+    #[test]
+    fn colors_keep_their_opacity() -> TestResult {
+        let spot = spot_xml("custom", "cmyk").replace("name=", r#"opacity="0.35" name="#);
+        let mixed = mixed_xml("custom", "cmyk", true).replace("name=", r#"opacity="0.5" name="#);
+        let set = parse_set(&format!("{spot}{mixed}"))?;
+        let opacities = |set: &ColorSet| -> Vec<f64> {
+            set.values().map(|color| color.opacity().get()).collect()
+        };
+        assert_eq!(opacities(&set), [0.35, 0.5]);
+
+        let mut writer = Writer::new(Vec::new());
+        set.write(&mut writer)?;
+        let written = String::from_utf8(writer.into_inner())?;
+        let (_, colors) = written.split_once('>').ok_or("no colors")?;
+        assert_eq!(
+            opacities(&parse_set(colors.trim_end_matches("</colors>"))?),
+            [0.35, 0.5]
+        );
+        assert_eq!(opacities(&parse_set(&spot_xml("custom", "cmyk"))?), [1.]);
+        Ok(())
+    }
+
+    #[test]
+    fn symbols_refer_to_a_color_by_its_place_in_the_file_and_mixed_colors_by_priority() -> TestResult
+    {
+        let color = |priority: usize, name: &str, spotcolors: &str| {
+            format!(
+                r#"<color priority="{priority}" name="{name}" c="0" m="0" y="0" k="1" opacity="1"><spotcolors knockout="false">{spotcolors}</spotcolors><cmyk method="spotcolor"/><rgb method="spotcolor"/></color>"#
+            )
+        };
+        let named = r#"<namedcolor screen_angle="0" screen_frequency="0">S</namedcolor>"#;
+        let xml = format!(
+            r#"<colors count="3">{}{}{}</colors>"#,
+            color(5, "B", named),
+            color(0, "A", named),
+            color(7, "Mixed", r#"<component factor="1" spotcolor="5"/>"#),
+        );
+        let mut reader = Reader::from_str(&xml);
+        reader.config_mut().expand_empty_elements = true;
+        let Event::Start(start) = reader.read_event()? else {
+            panic!("expected colors start");
+        };
+        let (set, file_colors) = ColorSet::parse(&mut reader, &start)?;
+        let names: Vec<_> = set.values().map(Color::name).collect();
+        assert_eq!(names, ["A", "B", "Mixed"], "ordered by priority");
+        let id = |name| {
+            set.iter()
+                .find(|color| color.name() == name)
+                .expect("read")
+                .id()
+        };
+        let (a, b) = (id("A"), id("B"));
+
+        for (index, color) in [(0, b), (1, a)] {
+            assert_eq!(
+                SymbolColor::from_index(index, &file_colors),
+                SymbolColor::Color(color),
+                "B is first in the file"
+            );
+        }
+        assert_eq!(
+            SymbolColor::from_index(5, &file_colors),
+            SymbolColor::NoColor
+        );
+        let Some(Color::Mixed(mixed)) = set.values().nth(2) else {
+            panic!("expected a mixed color");
+        };
+        let components: Vec<ColorId> = mixed.components.iter().map(|c| c.color.into()).collect();
+        assert_eq!(components, [b]);
+        Ok(())
     }
 
     fn spot_values(cmyk_method: &str, rgb_method: &str) -> TestResult<SpotColorValues> {
@@ -659,7 +798,7 @@ mod tests {
         let Event::Start(start) = reader.read_event()? else {
             panic!("expected colors start");
         };
-        let parsed = ColorSet::parse(&mut reader, &start)?;
+        let (parsed, _) = ColorSet::parse(&mut reader, &start)?;
 
         assert_eq!(parsed.len(), colors.len());
         for (written, read) in colors.values().zip(parsed.values()) {

@@ -9,17 +9,16 @@ use quick_xml::{Reader, Writer};
 use crate::geo_referencing::{CrsType, GeoRef};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
+use crate::xml::units::rounded;
 use crate::xml::{Error, Result, Section};
 
 impl GeoRef {
     pub(in crate::xml) fn write<W: std::io::Write>(&self, writer: &mut Writer<W>) -> Result<()> {
         let mut bytes_start = BytesStart::new("georeferencing")
             .with_attributes([("scale", self.scale_denominator.to_string().as_str())]);
-        if self.combined_scale_factor() != 1. {
-            bytes_start.push_attribute((
-                "grid_scale_factor",
-                self.combined_scale_factor().to_string().as_str(),
-            ));
+        let scale_factor = rounded(self.combined_scale_factor(), 12);
+        if scale_factor != 1. {
+            bytes_start.push_attribute(("grid_scale_factor", scale_factor.to_string().as_str()));
         }
         if self.auxiliary_scale_factor.get() != 1. {
             bytes_start.push_attribute((
@@ -30,8 +29,9 @@ impl GeoRef {
         if self.declination_deg != 0. {
             bytes_start.push_attribute(("declination", self.declination_deg.to_string().as_str()));
         }
-        if self.grivation_deg() != 0. {
-            bytes_start.push_attribute(("grivation", self.grivation_deg().to_string().as_str()));
+        let grivation = rounded(self.grivation_deg(), 12);
+        if grivation != 0. {
+            bytes_start.push_attribute(("grivation", grivation.to_string().as_str()));
         }
 
         writer.write_event(Event::Start(bytes_start))?;
@@ -355,5 +355,17 @@ mod tests {
         };
 
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn a_rounding_error_is_not_written_as_a_grivation() {
+        let mut georef = GeoRef::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        georef.declination_deg = 0.3;
+        georef.convergence_deg = 0.1 + 0.2;
+        assert!(georef.grivation_deg() < 0.);
+        let mut writer = quick_xml::Writer::new(Vec::new());
+        georef.write(&mut writer).expect("writes");
+        let written = String::from_utf8(writer.into_inner()).expect("is UTF-8");
+        assert!(!written.contains("grivation"), "{written}");
     }
 }

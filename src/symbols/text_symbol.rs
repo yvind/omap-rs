@@ -1,57 +1,72 @@
 use geo_types::Coord;
 
-use super::SymbolCommon;
+use super::{JoinStyle, PointSymbolId, SymbolCommon};
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
 };
 
-/// The framing mode for a text symbol.
-#[derive(Debug, Clone, Default)]
+/// How a text symbol is framed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
-    /// No framing.
-    #[default]
-    NoFraming,
-    /// An outline framing around each character.
-    LineFraming(LineFraming),
-    /// A shadow behind the text.
-    ShadowFraming(ShadowFraming),
+    /// An outline around each character, [`Framing::line_half_width`] wide.
+    Line = 1,
+    /// A shadow behind the text, moved by [`Framing::shadow_offset`].
+    Shadow = 2,
+    /// A filled rectangle behind the text, larger by [`Framing::margins`].
+    Rectangle = 3,
 }
 
-impl FramingMode {
-    /// Get the numeric identifier for this framing mode.
-    pub fn id(&self) -> u8 {
-        match self {
-            Self::NoFraming => 0,
-            Self::LineFraming(_) => 1,
-            Self::ShadowFraming(_) => 2,
+/// How far the rectangle that frames a text reaches beyond it, in mm.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TextMargins {
+    /// To the left.
+    pub left: NonNegativeF64,
+    /// Below.
+    pub bottom: NonNegativeF64,
+    /// To the right.
+    pub right: NonNegativeF64,
+    /// Above.
+    pub top: NonNegativeF64,
+}
+
+/// Framing around or behind text characters. The settings of the other modes
+/// have no effect.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Framing {
+    /// Whether the framing is a line, a shadow or a rectangle.
+    pub mode: FramingMode,
+    /// Color of the line, shadow or rectangle.
+    pub color: SymbolColor,
+    /// Half-width of the framing line in mm.
+    pub line_half_width: NonNegativeF64,
+    /// How the corners of the framing line look.
+    pub line_join: JoinStyle,
+    /// Offset of the shadow from the text in mm, with positive y upwards.
+    pub shadow_offset: Coord,
+    /// The size of the rectangle.
+    pub margins: TextMargins,
+}
+
+/// A line in no color.
+impl Default for Framing {
+    fn default() -> Self {
+        Self {
+            mode: FramingMode::Line,
+            color: SymbolColor::NoColor,
+            line_half_width: NonNegativeF64::default(),
+            line_join: JoinStyle::default(),
+            shadow_offset: Coord::zero(),
+            margins: TextMargins::default(),
         }
     }
 }
 
-/// Line-based framing (halo) around text characters.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct LineFraming {
-    /// Color of the framing line.
-    pub color: SymbolColor,
-    /// Half-width of the framing line.
-    pub framing_line_half_width: NonNegativeF64,
-}
-
-/// Shadow framing behind text characters.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ShadowFraming {
-    /// Color of the shadow.
-    pub color: SymbolColor,
-    /// Offset of the shadow from the text.
-    pub shadow_offset: Coord<f64>,
-}
-
 /// A line drawn below the text (underline).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineBelow {
     /// Color of the line.
@@ -63,7 +78,7 @@ pub struct LineBelow {
 }
 
 /// A text symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextSymbol {
     /// The common symbol fields
@@ -84,17 +99,30 @@ pub struct TextSymbol {
     pub line_spacing: NonNegativeF64,
     /// as a factor of the space character width
     pub character_spacing: f64,
+    /// The width of the space between words, as a factor of the font's.
+    pub word_spacing: NonNegativeF64,
+    /// How far the first line of a paragraph is indented, in mm.
+    pub first_line_indent: NonNegativeF64,
+    /// How far the other lines of a paragraph are indented, in mm.
+    pub other_lines_indent: NonNegativeF64,
     /// this defines the font size in mm. How big the letters really are depends on the design of the font though
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
     pub paragraph_spacing: f64,
-    /// The framing mode (outline, shadow, or none).
-    pub framing_mode: Option<FramingMode>,
+    /// The framing, or `None` for no framing.
+    pub framing: Option<Framing>,
+    /// The point symbol drawn behind the text, such as a sign around the number
+    /// of a road.
+    pub framing_symbol: Option<PointSymbolId>,
 
+    /// Whether the symbol is meant for text along a path, see
+    /// [`crate::objects::TextGeometry::Path`]. OCAD has a kind of symbol for it.
+    pub follows_path: bool,
     /// is the text allowed to be rotated
     pub is_rotatable: bool,
-    /// bold text
-    pub bold: bool,
+    /// How heavy the font is: [`Self::NORMAL`], [`Self::BOLD`] or another
+    /// weight from 1 to 1000.
+    pub weight: u16,
     /// italix text
     pub italic: bool,
     /// underlined text
@@ -104,6 +132,16 @@ pub struct TextSymbol {
 }
 
 impl TextSymbol {
+    /// The weight of a normal font.
+    pub const NORMAL: u16 = 400;
+    /// The weight of a bold font.
+    pub const BOLD: u16 = 700;
+
+    /// Whether the weight is nearer to bold than to normal.
+    pub fn is_bold(&self) -> bool {
+        self.weight >= u16::midpoint(Self::NORMAL, Self::BOLD)
+    }
+
     /// Create a new text symbol with the given code, name, and font family.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         let common = SymbolCommon {
@@ -120,11 +158,16 @@ impl TextSymbol {
             line_below: None,
             line_spacing: NonNegativeF64::one(),
             character_spacing: 0.0,
+            word_spacing: NonNegativeF64::one(),
+            first_line_indent: NonNegativeF64::zero(),
+            other_lines_indent: NonNegativeF64::zero(),
             font_size: NonNegativeF64::clamped_from(4.0),
             paragraph_spacing: 0.0,
-            framing_mode: None,
+            framing: None,
+            framing_symbol: None,
+            follows_path: false,
             is_rotatable: false,
-            bold: false,
+            weight: Self::NORMAL,
             italic: false,
             underline: false,
             kerning: true,
@@ -156,7 +199,7 @@ impl TextSymbol {
 
     /// Set bold style (builder-style).
     pub fn with_bold(mut self, bold: bool) -> Self {
-        self.bold = bold;
+        self.weight = if bold { Self::BOLD } else { Self::NORMAL };
         self
     }
 
@@ -184,35 +227,9 @@ impl TextSymbol {
         self
     }
 
+    /// Every color used in this symbol definition. Those of
+    /// [`Self::framing_symbol`] are its own.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        if let Some(underline) = &self.line_below
-            && let SymbolColor::Color(id) = &underline.color
-        {
-            colors.push(*id);
-        }
-
-        if let Some(framing) = &self.framing_mode {
-            match framing {
-                FramingMode::NoFraming => (),
-                FramingMode::LineFraming(line_framing) => {
-                    if let SymbolColor::Color(id) = &line_framing.color {
-                        colors.push(*id);
-                    }
-                }
-                FramingMode::ShadowFraming(shadow_framing) => {
-                    if let SymbolColor::Color(id) = &shadow_framing.color {
-                        colors.push(*id);
-                    }
-                }
-            }
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

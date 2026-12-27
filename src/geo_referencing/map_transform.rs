@@ -42,13 +42,15 @@ struct Wgs84Transforms {
 
 impl MapTransform {
     /// Convert a geometry in projected (CRS) coordinates to map coordinates.
-    pub fn to_map<G: Transformable>(&self, projected: G) -> G {
-        projected.transform(|coord| self.coord_to_map(coord))
+    pub fn to_map<G: Transformable>(&self, mut projected: G) -> G {
+        projected.transform(|coord| self.coord_to_map(coord));
+        projected
     }
 
     /// Convert a geometry in map coordinates to projected (CRS) coordinates.
-    pub fn to_projected<G: Transformable>(&self, map: G) -> G {
-        map.transform(|coord| self.coord_to_projected(coord))
+    pub fn to_projected<G: Transformable>(&self, mut map: G) -> G {
+        map.transform(|coord| self.coord_to_projected(coord));
+        map
     }
 
     fn coord_to_map(&self, proj_coord: Coord) -> Coord {
@@ -183,9 +185,16 @@ impl MapTransform {
     ///
     /// Returns an error if the map's CRS cannot be related to WGS84, or if a
     /// coordinate falls outside the transform's domain.
-    pub fn to_wgs84<G: Transformable>(&self, map: G) -> Result<G> {
-        let wgs84 = self.wgs84()?;
-        map.try_transform(|coord| Ok(wgs84.to_wgs84.convert(self.coord_to_projected(coord))?))
+    pub fn to_wgs84<G: Transformable>(&self, mut map: G) -> Result<G> {
+        let transforms = self.wgs84()?;
+        map.try_transform(|coord| {
+            Ok::<_, Error>(
+                transforms
+                    .to_wgs84
+                    .convert(self.coord_to_projected(coord))?,
+            )
+        })?;
+        Ok(map)
     }
 
     /// Convert a geometry in WGS84 degrees, `x` longitude and `y` latitude, to
@@ -195,9 +204,12 @@ impl MapTransform {
     ///
     /// Returns an error if the map's CRS cannot be related to WGS84, or if a
     /// coordinate falls outside the transform's domain.
-    pub fn from_wgs84<G: Transformable>(&self, wgs84: G) -> Result<G> {
+    pub fn from_wgs84<G: Transformable>(&self, mut wgs84: G) -> Result<G> {
         let transforms = self.wgs84()?;
-        wgs84.try_transform(|coord| Ok(self.coord_to_map(transforms.from_wgs84.convert(coord)?)))
+        wgs84.try_transform(|coord| {
+            Ok::<_, Error>(self.coord_to_map(transforms.from_wgs84.convert(coord)?))
+        })?;
+        Ok(wgs84)
     }
 }
 
@@ -304,9 +316,9 @@ mod tests {
     }
 
     /// Every coordinate of `geometry`, in the order it transforms them.
-    fn coords<G: Transformable>(geometry: G) -> Vec<Coord> {
+    fn coords<G: Transformable>(mut geometry: G) -> Vec<Coord> {
         let seen = std::cell::RefCell::new(Vec::new());
-        let _same = geometry.transform(|coord| {
+        geometry.transform(|coord| {
             seen.borrow_mut().push(coord);
             coord
         });

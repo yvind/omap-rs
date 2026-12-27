@@ -56,6 +56,7 @@ impl<'a> SymbolRef<'a> {
     narrow!(as_area_path, AreaPathSymbolId, "an area path");
     narrow!(as_point, PointSymbolId, "a point");
     narrow!(as_text, TextSymbolId, "a text");
+    narrow!(as_rectangle, RectangleSymbolId, "a rectangle");
     narrow!(as_line, LineSymbolId, "a line");
     narrow!(as_area, AreaSymbolId, "an area");
     narrow!(as_combined_line, CombinedLineSymbolId, "a combined line");

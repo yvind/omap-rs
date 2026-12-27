@@ -1,10 +1,9 @@
-use super::{AreaObject, LineObject, PointObject, TextObject};
-use crate::symbols::SymbolId;
+use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
+use crate::{Result, Transformable, symbols::SymbolId};
+use geo_types::Coord;
 
-use std::collections::HashMap;
-
-/// A map object that can be a point, line, area, or text.
-#[derive(Debug, Clone)]
+/// A map object that can be a point, line, area, text or rectangle.
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum MapObject {
     /// A point object.
@@ -15,70 +14,53 @@ pub enum MapObject {
     Area(AreaObject),
     /// A text object.
     Text(TextObject),
+    /// A rectangle.
+    Rectangle(RectangleObject),
 }
 
 impl MapObject {
-    /// The symbol this object is rendered with, or `None` for the format's
-    /// unknown-symbol sentinel.
+    /// The symbol this object is rendered with, if it has one.
     pub fn symbol(&self) -> Option<SymbolId> {
         match self {
             Self::Point(object) => object.symbol.map(Into::into),
             Self::Line(object) => object.symbol.map(Into::into),
             Self::Area(object) => object.symbol.map(Into::into),
             Self::Text(object) => object.symbol.map(Into::into),
+            Self::Rectangle(object) => object.symbol.map(Into::into),
         }
     }
 
-    /// Get the tags of the object
-    pub fn tags(&self) -> &HashMap<String, String> {
+    /// The tags of the object.
+    pub fn tags(&self) -> &Tags {
         match self {
-            Self::Point(o) => o.tags(),
-            Self::Line(o) => o.tags(),
-            Self::Area(o) => o.tags(),
-            Self::Text(o) => o.tags(),
+            Self::Point(object) => &object.tags,
+            Self::Line(object) => &object.tags,
+            Self::Area(object) => &object.tags,
+            Self::Text(object) => &object.tags,
+            Self::Rectangle(object) => &object.tags,
         }
     }
 
-    /// Get mutable tags of the object
-    pub fn tags_mut(&mut self) -> &mut HashMap<String, String> {
+    /// The tags of the object, to change.
+    pub fn tags_mut(&mut self) -> &mut Tags {
         match self {
-            Self::Point(o) => o.tags_mut(),
-            Self::Line(o) => o.tags_mut(),
-            Self::Area(o) => o.tags_mut(),
-            Self::Text(o) => o.tags_mut(),
+            Self::Point(object) => &mut object.tags,
+            Self::Line(object) => &mut object.tags,
+            Self::Area(object) => &mut object.tags,
+            Self::Text(object) => &mut object.tags,
+            Self::Rectangle(object) => &mut object.tags,
         }
     }
+}
 
-    /// Transform this object, preserving Bézier control points for line and
-    /// area objects.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(geo_types::Coord) -> geo_types::Coord,
-    {
-        match self {
-            Self::Point(object) => object.transform(transform),
-            Self::Line(object) => object.transform(transform),
-            Self::Area(object) => object.transform(transform),
-            Self::Text(object) => object.transform(transform),
-        }
-    }
-
-    /// Try to transform this object, preserving Bézier control points for line
-    /// and area objects.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced while transforming the object. The object is
-    /// unchanged on failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
-    {
+impl Transformable for MapObject {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
         match self {
             Self::Point(object) => object.try_transform(transform),
             Self::Line(object) => object.try_transform(transform),
             Self::Area(object) => object.try_transform(transform),
             Self::Text(object) => object.try_transform(transform),
+            Self::Rectangle(object) => object.try_transform(transform),
         }
     }
 }
@@ -107,8 +89,15 @@ impl From<TextObject> for MapObject {
     }
 }
 
+impl From<RectangleObject> for MapObject {
+    fn from(value: RectangleObject) -> Self {
+        Self::Rectangle(value)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::Transformable as _;
     use std::f64::consts::FRAC_PI_2;
 
     use geo_types::{LineString, Point, Polygon, coord};
@@ -118,6 +107,24 @@ mod tests {
         Result,
         objects::{AreaObject, PointObject, TextGeometry, TextObject},
     };
+
+    /// A map can have very many objects.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn an_object_is_no_larger_than_an_area() {
+        assert_eq!(size_of::<MapObject>(), 112);
+    }
+
+    #[test]
+    fn mirrored_text_along_a_path_stays_on_the_mirrored_side() {
+        let path = |sign: f64| LineString::from(vec![(0., sign), (5., 2. * sign)]);
+        let geometry = |sign| TextGeometry::Path(Box::new(path(sign).into()));
+        let mut text = TextObject::new(None, geometry(1.), "text");
+        text.v_align = crate::objects::VerticalAlign::Top;
+        text.transform(|coord| coord! { x: coord.x, y: -coord.y });
+        assert_eq!(text.geometry, geometry(-1.));
+        assert_eq!(text.v_align, crate::objects::VerticalAlign::Bottom);
+    }
 
     #[test]
     fn rotatable_objects_follow_transform_rotation() -> Result<()> {

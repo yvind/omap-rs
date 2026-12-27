@@ -61,23 +61,27 @@ impl Omap {
     }
 
     /// A map with the colors and symbols of `standard`, georeferenced at
-    /// `projected_ref_point` in `crs`, as in [`GeoRef::initialize`].
+    /// `projected_ref_point` in `crs`, with magnetic north as on `date`. See
+    /// [`GeoRef::initialize`].
     ///
     /// # Errors
     ///
-    /// Returns an error if the georeferencing cannot be initialized.
+    /// Returns an error if the georeferencing cannot be initialized, such as for
+    /// a date before 2020 or after 2029.
     #[cfg(feature = "geo_ref")]
     pub fn from_standard_georeferenced(
         standard: Standard,
         projected_ref_point: Coord,
         crs: CrsType,
         meters_above_sea: f64,
+        date: chrono::NaiveDate,
     ) -> crate::Result<Self> {
         let geo_referencing = GeoRef::initialize(
             projected_ref_point,
             crs,
             meters_above_sea,
             standard.scale_denominator(),
+            date,
         )?;
         Ok(Self {
             geo_referencing,

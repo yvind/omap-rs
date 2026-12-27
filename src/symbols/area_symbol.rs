@@ -1,11 +1,11 @@
 use super::{PointSymbol, SymbolCommon};
 use crate::{
-    Code, NonNegativeF64,
+    Code, NonNegativeF64, UnitF64,
     colors::{ColorId, SymbolColor},
 };
 
 /// A fill pattern applied to an area.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FillPattern {
     /// A pattern of parallel lines.
@@ -39,13 +39,37 @@ pub enum FillPattern {
         point_distance: NonNegativeF64,
         /// Point symbol repeated by the pattern.
         point: PointSymbol,
+        /// How far the points stray from their places.
+        irregularity: Irregularity,
         /// Whether the pattern may be rotated with an object.
         rotatable: bool, // stored as flag 16 with the clip options
     },
 }
 
+/// How far the points of a pattern stray from their places, so that it looks
+/// drawn by hand. The default is not at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Irregularity {
+    /// The variation along a row, as a share of the distance between points.
+    pub along_rows: UnitF64,
+    /// The variation across the rows, as a share of the distance between
+    /// neighbouring rows. If every other row is shifted, those are in a second
+    /// pattern.
+    pub across_rows: UnitF64,
+    /// The least distance there is to be between two points in mm.
+    pub minimum_distance: NonNegativeF64,
+}
+
+impl Irregularity {
+    /// Whether no point strays from its place.
+    pub fn is_regular(&self) -> bool {
+        self.along_rows == UnitF64::zero() && self.across_rows == UnitF64::zero()
+    }
+}
+
 /// Clipping option for point patterns at area boundaries.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ClippingOption {
     /// Clip elements at the boundary.
@@ -60,7 +84,7 @@ pub enum ClippingOption {
 }
 
 /// An area symbol definition.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AreaSymbol {
     /// Common symbol properties.
@@ -129,39 +153,8 @@ impl AreaSymbol {
         self
     }
 
+    /// Every color used in this symbol definition, its patterns' included.
     pub fn colors(&self) -> Vec<ColorId> {
-        let mut colors = Vec::new();
-        if let SymbolColor::Color(id) = &self.color {
-            colors.push(*id);
-        }
-
-        for pattern in &self.patterns {
-            match pattern {
-                FillPattern::LinePattern {
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    line_color,
-                    line_width: _,
-                    rotatable: _,
-                } => {
-                    if let SymbolColor::Color(id) = line_color {
-                        colors.push(*id);
-                    }
-                }
-                FillPattern::PointPattern {
-                    clip_options: _,
-                    angle: _,
-                    line_spacing: _,
-                    line_offset: _,
-                    offset_along_line: _,
-                    point_distance: _,
-                    point,
-                    rotatable: _,
-                } => colors.extend(point.colors()),
-            }
-        }
-
-        colors
+        crate::references::own_colors(self)
     }
 }

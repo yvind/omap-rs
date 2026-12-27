@@ -8,6 +8,16 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use crate::Omap;
+pub use crate::warning::{Issue, Warning};
+
+/// A map read from a file, with what could not be read exactly.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    /// The map.
+    pub map: Omap,
+    /// What the map could not hold of the file, in the order it was met.
+    pub warnings: Vec<Warning>,
+}
 
 /// A file format a map can be read from and written to.
 pub trait Format: Send + Sync {
@@ -15,26 +25,29 @@ pub trait Format: Send + Sync {
     /// without the dot.
     fn extensions(&self) -> &'static [&'static str];
 
-    /// Read a map.
+    /// Read a map, with a warning for what it could not hold of the file.
     ///
     /// # Errors
     ///
     /// Returns an error if the input is not a valid file of this format, or
     /// cannot be read.
-    fn read(&self, reader: &mut dyn Read) -> Result<Omap, Error>;
+    fn read(&self, reader: &mut dyn Read) -> Result<Reading, Error>;
 
-    /// Write `map`.
+    /// Write `map`, and return a warning for what the file could not hold of
+    /// it, which was approximated or left out.
     ///
     /// # Errors
     ///
-    /// Returns an error if the map cannot be expressed in this format, or the
-    /// output cannot be written.
-    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<(), Error>;
+    /// Returns an error if the map cannot be written in this format at all,
+    /// or the output cannot be written.
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<Vec<Warning>, Error>;
 }
 
 static FORMATS: &[&dyn Format] = &[
     #[cfg(feature = "xml")]
     &crate::xml::Xml,
+    #[cfg(feature = "ocd")]
+    &crate::ocd::Ocd,
 ];
 
 /// Every format compiled into this build.
@@ -59,10 +72,14 @@ pub fn for_path(path: impl AsRef<Path>) -> Option<&'static dyn Format> {
 #[non_exhaustive]
 pub enum Error {
     /// The `OpenOrienteering` Mapper XML format. A failure of the underlying
-    /// reader or writer is [`Error::Io`] instead.
+    /// reader or writer is [`Error::Io`] instead, for every format.
     #[cfg(feature = "xml")]
     #[error(transparent)]
     Xml(crate::xml::Error),
+    /// The OCAD format.
+    #[cfg(feature = "ocd")]
+    #[error(transparent)]
+    Ocd(crate::ocd::Error),
     /// Reading or writing the file itself.
     #[error(transparent)]
     Io(#[from] std::io::Error),

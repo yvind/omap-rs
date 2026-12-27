@@ -4,4 +4,5 @@
 *.omap
 !/src/default_maps/*.omap
 !/example_data/*.omap
+!/tests/*.omap
 /.cargo

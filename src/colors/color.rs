@@ -4,6 +4,18 @@ use super::{
 use crate::NonNegativeF64;
 use crate::utils::UnitF64;
 
+/// How a color is put on those below it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BlendMode {
+    /// It covers them, as far as it is opaque.
+    #[default]
+    Normal,
+    /// It is multiplied with them, so they show through and get darker, as when
+    /// one ink is printed on another.
+    Multiply,
+}
+
 /// A named spot color with its own CMYK/RGB representation and screen parameters.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -12,6 +24,10 @@ pub struct SpotColor {
     pub name: String,
     /// Whether this color knocks out colors below it.
     pub knockout: bool,
+    /// How much this color covers those below it.
+    pub opacity: UnitF64,
+    /// How this color is put on those below it.
+    pub blend_mode: BlendMode,
     /// The CMYK and RGB values.
     pub values: SpotColorValues,
     /// The ink name used in printing.
@@ -28,6 +44,8 @@ impl SpotColor {
         Self {
             name: name.into(),
             knockout: false,
+            opacity: UnitF64::one(),
+            blend_mode: BlendMode::Normal,
             values: SpotColorValues::RgbFromCmyk { cmyk },
             spotcolor_name: spotcolor_name.into(),
             screen_frequency: NonNegativeF64::default(),
@@ -64,6 +82,10 @@ pub struct MixedColor {
     pub name: String,
     /// Whether this color knocks out colors below it.
     pub knockout: bool,
+    /// How much this color covers those below it.
+    pub opacity: UnitF64,
+    /// How this color is put on those below it.
+    pub blend_mode: BlendMode,
     /// The CMYK and RGB values, each given or computed from the components.
     pub values: MixedColorValues,
     /// The spot colors and their shares.
@@ -76,6 +98,8 @@ impl MixedColor {
         Self {
             name: name.into(),
             knockout: false,
+            opacity: UnitF64::one(),
+            blend_mode: BlendMode::Normal,
             values: MixedColorValues::Both {
                 cmyk: Source::SpotColors,
                 rgb: Source::SpotColors,
@@ -208,6 +232,54 @@ impl Color {
         }
     }
 
+    /// The name, to change.
+    pub fn name_mut(&mut self) -> &mut String {
+        match self {
+            Self::Spot(color) => &mut color.name,
+            Self::Mixed(color) => &mut color.name,
+        }
+    }
+
+    /// Sets whether this color knocks out colors below it.
+    pub fn set_knockout(&mut self, knockout: bool) {
+        match self {
+            Self::Spot(color) => color.knockout = knockout,
+            Self::Mixed(color) => color.knockout = knockout,
+        }
+    }
+
+    /// How much this color covers those below it.
+    pub fn opacity(&self) -> UnitF64 {
+        match self {
+            Self::Spot(color) => color.opacity,
+            Self::Mixed(color) => color.opacity,
+        }
+    }
+
+    /// Sets how much this color covers those below it.
+    pub fn set_opacity(&mut self, opacity: UnitF64) {
+        match self {
+            Self::Spot(color) => color.opacity = opacity,
+            Self::Mixed(color) => color.opacity = opacity,
+        }
+    }
+
+    /// How this color is put on those below it.
+    pub fn blend_mode(&self) -> BlendMode {
+        match self {
+            Self::Spot(color) => color.blend_mode,
+            Self::Mixed(color) => color.blend_mode,
+        }
+    }
+
+    /// Sets how this color is put on those below it.
+    pub fn set_blend_mode(&mut self, blend_mode: BlendMode) {
+        match self {
+            Self::Spot(color) => color.blend_mode = blend_mode,
+            Self::Mixed(color) => color.blend_mode = blend_mode,
+        }
+    }
+
     /// Whether this color knocks out colors below it.
     pub fn is_knockout(&self) -> bool {
         match self {
@@ -242,30 +314,7 @@ pub enum SymbolColor {
 }
 
 impl SymbolColor {
-    /// Create a `SymbolColor` from a file color index.
-    /// -1 or missing => `NoColor`, -900 => `RegistrationBlack`, >= 0 => Color lookup.
-    pub fn from_index(index: i32, color_set: &ColorSet) -> Self {
-        match index {
-            -900 => Self::RegistrationBlack,
-            i if i >= 0 => match color_set.find_by_priority(i as usize) {
-                Some(color) => Self::Color(color.id()),
-                None => Self::NoColor,
-            },
-            _ => Self::NoColor,
-        }
-    }
-
-    /// Get the priority index of this color in the color set.
-    /// Returns -1 for `NoColor`, -900 for `RegistrationBlack`.
-    pub fn priority(&self, color_set: &ColorSet) -> i32 {
-        match self {
-            Self::Color(id) => color_set.priority_of(*id).map_or(-1, |p| p as i32),
-            Self::RegistrationBlack => -900,
-            Self::NoColor => -1,
-        }
-    }
-
-    /// The color this refers to, if it is a map color still in `color_set`.
+    /// The color this refers to, if it is a map color.
     pub fn id(&self) -> Option<ColorId> {
         match self {
             Self::Color(id) => Some(*id),
@@ -276,7 +325,6 @@ impl SymbolColor {
 
 #[cfg(test)]
 mod tests {
-
     use super::{ColorComponent, MixedColor, SpotColor};
     use crate::{
         Result,

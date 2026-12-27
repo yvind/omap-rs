@@ -1,52 +1,52 @@
-use super::{AreaOrLineSymbol, LineSymbol, PublicOrPrivateSymbol, SymbolCommon, SymbolSet};
+use super::{AreaOrLineSymbol, LineSymbol, SymbolCommon};
 use crate::{
     Code,
     colors::ColorId,
-    symbols::{LinePathSymbolId, PathSymbolId, Symbol, SymbolId},
+    references::References,
+    symbols::{LinePathSymbolId, PathSymbolId, SymbolId, SymbolSet},
 };
 
-pub(crate) trait PrivatePart {
-    fn colors(&self) -> Vec<ColorId>;
-}
-
-impl PrivatePart for AreaOrLineSymbol {
-    fn colors(&self) -> Vec<ColorId> {
-        match self {
-            Self::Area(symbol) => symbol.colors(),
-            Self::Line(symbol) => symbol.colors(),
-        }
-    }
-}
-
-impl PrivatePart for LineSymbol {
-    fn colors(&self) -> Vec<ColorId> {
-        Self::colors(self)
-    }
+/// A component of a combined symbol: a reference to a symbol in the set, or
+/// a symbol of its own.
+///
+/// `Id` is the handle a public component holds, and `Private` the symbol a
+/// private one is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum Component<Id, Private> {
+    /// A reference to another symbol in the symbol set.
+    ///
+    /// `None` is a component whose symbol is gone. It keeps its place among the
+    /// components, as in Mapper.
+    Public(Option<Id>),
+    /// A symbol of this combined symbol's own.
+    Private(Private),
 }
 
 /// A symbol built from other symbols, public or private.
-///
-/// `Id` is the handle a public component may use, `Private` the symbol a
-/// private component may be.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct CombinedSymbol<Id, Private> {
     /// Common symbol properties.
     pub common: SymbolCommon,
-    /// The component parts of this combined symbol.
+    /// The components.
     /// Public components are added through [`SymbolSet::add_area_component`]
     /// and [`SymbolSet::add_line_component`], which reject any component that
     /// would make the definition cyclic.
-    pub(crate) parts: Vec<PublicOrPrivateSymbol<Id, Private>>,
+    pub(crate) components: Vec<Component<Id, Private>>,
 }
 
 /// A combined area symbol: any path symbol public, an area or line private.
 pub type CombinedAreaSymbol = CombinedSymbol<PathSymbolId, AreaOrLineSymbol>;
 
 /// A combined line symbol: a line or combined line public, a line private.
+///
+/// Mapper has one type for both kinds of combined symbol. One with no
+/// components, or only removed ones, reads back as a [`CombinedAreaSymbol`],
+/// and its line objects as areas, unless another combined line symbol names it.
 pub type CombinedLineSymbol = CombinedSymbol<LinePathSymbolId, LineSymbol>;
 
-impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
+impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     /// Create a new empty combined symbol with the given code and name.
     pub fn new(code: Code, name: impl Into<String>) -> Self {
         Self {
@@ -55,54 +55,53 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
                 name: name.into(),
                 ..Default::default()
             },
-            parts: Vec::new(),
+            components: Vec::new(),
         }
     }
 
-    /// Iterate through the symbol component of the symbol
-    pub fn components(&self) -> impl Iterator<Item = &PublicOrPrivateSymbol<Id, Private>> {
-        self.parts.iter()
+    /// The components, in order.
+    pub fn components(&self) -> impl Iterator<Item = &Component<Id, Private>> {
+        self.components.iter()
     }
 
-    /// Iterate over only the public components.
+    pub(crate) fn components_mut(&mut self) -> impl Iterator<Item = &mut Component<Id, Private>> {
+        self.components.iter_mut()
+    }
+
+    /// The symbols the public components name, skipping components whose
+    /// symbol is gone.
     pub fn public_components(&self) -> impl Iterator<Item = Id> {
-        self.parts.iter().filter_map(|part| match part {
-            PublicOrPrivateSymbol::Public(id) => Some(*id),
-            PublicOrPrivateSymbol::Private(_) => None,
-        })
+        self.components
+            .iter()
+            .filter_map(|component| match component {
+                Component::Public(id) => *id,
+                Component::Private(_) => None,
+            })
     }
 
-    /// Remove and return the symbol component at position `index` in the component vec.
-    ///
-    /// This preserves the order of the components.
-    ///
-    /// Note: Because this shifts over the remaining elements, it has a worst-case performance of O(n). If you don't need the order of elements to be preserved, use [`Self::swap_remove_component`] instead.
-    pub fn remove_component(&mut self, index: usize) -> Option<PublicOrPrivateSymbol<Id, Private>> {
-        if self.parts.len() > index {
-            Some(self.parts.remove(index))
-        } else {
-            None
-        }
+    /// The private components, in order.
+    pub fn private_components(&self) -> impl Iterator<Item = &Private> {
+        self.components
+            .iter()
+            .filter_map(|component| match component {
+                Component::Private(private) => Some(private),
+                Component::Public(_) => None,
+            })
     }
 
-    /// Removes a component from the symbol and returns it.
-    ///
-    /// The last component is moved to the removed components index.
-    ///
-    /// This does not preserve ordering of the remaining components, but is O(1). If you need to preserve the component order, use [`Self::remove_component()`] instead.
-    pub fn swap_remove_component(
-        &mut self,
-        index: usize,
-    ) -> Option<PublicOrPrivateSymbol<Id, Private>> {
-        if self.parts.len() > index {
-            Some(self.parts.swap_remove(index))
-        } else {
-            None
-        }
+    /// Removes and returns the component at `index`, keeping the order.
+    pub fn remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
+        (index < self.components.len()).then(|| self.components.remove(index))
     }
 
-    pub(crate) fn push_component(&mut self, component: PublicOrPrivateSymbol<Id, Private>) {
-        self.parts.push(component);
+    /// Removes and returns the component at `index`, moving the last one into
+    /// its place.
+    pub fn swap_remove_component(&mut self, index: usize) -> Option<Component<Id, Private>> {
+        (index < self.components.len()).then(|| self.components.swap_remove(index))
+    }
+
+    pub(crate) fn push_component(&mut self, component: Component<Id, Private>) {
+        self.components.push(component);
     }
 
     /// Get the display name of this combined symbol.
@@ -112,57 +111,40 @@ impl<Id: Copy + Into<SymbolId>, Private> CombinedSymbol<Id, Private> {
 
     /// Get the number of components in this combined symbol.
     pub fn num_components(&self) -> usize {
-        self.parts.len()
+        self.components.len()
     }
 
-    /// Mark as a helper symbol (builder-style).
+    /// Marks the symbol as a helper symbol.
     pub fn as_helper_symbol(mut self) -> Self {
         self.common.is_helper_symbol = true;
         self
     }
 
-    /// Does this symbol reference `other`, directly or through a component?
+    /// Whether this symbol references `other`, directly or through a
+    /// component, at any depth.
     ///
-    /// Takes the [`SymbolSet`] that owns the public components.
+    /// Takes the [`SymbolSet`] that owns the public components. A component no
+    /// longer in the set still counts, but not what it referenced.
     pub fn contains_symbol(&self, symbol_set: &SymbolSet, other: SymbolId) -> bool {
-        self.public_components().any(|component| {
-            let component = component.into();
-            if component == other {
-                return true;
-            }
-            match symbol_set.get(component).map(|symbol| symbol.symbol()) {
-                Some(Symbol::CombinedArea(symbol)) => symbol.contains_symbol(symbol_set, other),
-                Some(Symbol::CombinedLine(symbol)) => symbol.contains_symbol(symbol_set, other),
-                _ => false,
-            }
-        })
+        self.public_components().any(|id| id.into() == other)
+            || symbol_set
+                .symbols_reached_by(self)
+                .any(|(id, _)| id == other)
     }
 
-    pub(crate) fn retain_map_components<F>(&mut self, mut f: F)
-    where
-        F: FnMut(PublicOrPrivateSymbol<Id, Private>) -> Option<PublicOrPrivateSymbol<Id, Private>>,
-    {
-        self.parts = std::mem::take(&mut self.parts)
-            .into_iter()
-            .filter_map(&mut f)
-            .collect();
+    /// Every color used in this symbol definition.
+    ///
+    /// Takes the [`SymbolSet`] that owns the public components. A component no
+    /// longer in the set contributes no colors.
+    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
+        crate::references::colors_through(self, symbol_set)
     }
+}
 
-    pub(crate) fn component_colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId>
-    where
-        Private: PrivatePart,
-    {
-        let mut colors = Vec::new();
-        for component in self.components() {
-            match component {
-                PublicOrPrivateSymbol::Public(id) => {
-                    if let Some(symbol) = symbol_set.get((*id).into()) {
-                        colors.extend(symbol.colors(symbol_set));
-                    }
-                }
-                PublicOrPrivateSymbol::Private(symbol) => colors.extend(symbol.colors()),
-            }
-        }
-        colors
-    }
+/// The smallest of `values` above zero, or `0` if there is none.
+pub(super) fn smallest_nonzero(values: impl Iterator<Item = f64>) -> f64 {
+    values
+        .filter(|value| *value > 0.)
+        .reduce(f64::min)
+        .unwrap_or(0.)
 }

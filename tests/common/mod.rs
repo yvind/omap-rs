@@ -3,13 +3,13 @@
 use std::num::NonZeroU32;
 
 use omap::{
-    Code, Omap, UnitF64,
+    Code, NonNegativeF64, Omap, UnitF64,
     colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SpotColorId, SymbolColor},
-    geo_types::{LineString, Point},
-    objects::{LineObject, PointObject},
+    geo_types::{Coord, LineString, Point},
+    objects::{LineObject, PointObject, RectangleObject},
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol,
-        PointSymbol, PublicOrPrivateSymbol, TextSymbol,
+        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, Component,
+        LineSymbol, PointSymbol, RectangleSymbol, TextSymbol,
     },
 };
 
@@ -58,18 +58,22 @@ pub fn sample_map() -> TestResult<Omap> {
 
     let combined_line =
         symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(501, 0, 0), "Road"));
-    symbols.add_line_component(combined_line, PublicOrPrivateSymbol::Public(line.into()))?;
+    symbols.add_line_component(combined_line, Component::Public(Some(line.into())))?;
 
     let combined_area =
         symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake"));
-    symbols.add_area_component(combined_area, PublicOrPrivateSymbol::Public(area.into()))?;
+    symbols.add_area_component(combined_area, Component::Public(Some(area.into())))?;
     symbols.add_area_component(
         combined_area,
-        PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(
+        Component::Private(AreaOrLineSymbol::Line(
             LineSymbol::new(Code::new(301, 1, 0), "Bank line")
                 .with_color(SymbolColor::Color(brown)),
         )),
     )?;
+
+    let mut frame = RectangleSymbol::new(Code::new(999, 0, 0), "Frame");
+    frame.color = SymbolColor::Color(brown);
+    let frame = symbols.add_rectangle_symbol(frame);
 
     let part = map.parts.get_mut(0).ok_or("the map has a part")?;
     part.add_object(PointObject::new(Some(point), Point::new(1., 2.)));
@@ -78,5 +82,8 @@ pub fn sample_map() -> TestResult<Omap> {
         Some(line.into()),
         LineString::from(vec![(0., 0.), (5., 5.)]),
     ));
+    let size = NonNegativeF64::clamped_from(10.);
+    let corner = Coord { x: 1., y: 1. };
+    part.add_object(RectangleObject::new(Some(frame), corner, size, size, 0.));
     Ok(map)
 }

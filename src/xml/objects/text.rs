@@ -6,14 +6,16 @@ use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
+use super::{parse_tags, write_tags};
 use crate::NonNegativeF64;
-use crate::objects::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
+use crate::objects::{
+    BezierPath, HorizontalAlign, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
+};
 use crate::symbols::{SymbolSet, TextSymbolId};
-use crate::xml::CoordinateComponent;
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{Error, Result, Section};
+use crate::xml::{CoordinateComponent, Error, Result, Section};
 
 impl FromStr for HorizontalAlign {
     type Err = Error;
@@ -48,30 +50,28 @@ impl TextObject {
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        let is_rotatable = self
-            .symbol
-            .and_then(|id| symbol_set.text_symbol(id))
-            .is_some_and(|symbol| symbol.is_rotatable);
         let index = symbol_set.file_index(self.symbol);
 
+        if let TextGeometry::Path(path) = &self.geometry {
+            return self.beside(path)?.write(writer, symbol_set);
+        }
+        let h_align = match self.h_align {
+            // Mapper cannot justify text. Its last lines are to the left.
+            HorizontalAlign::Justified => HorizontalAlign::Left,
+            other => other,
+        } as u8;
         let mut bs = BytesStart::new("object").with_attributes([
             ("type", "4"),
             ("symbol", index.to_string().as_str()),
-            ("h_align", (self.h_align as u8).to_string().as_str()),
+            ("h_align", h_align.to_string().as_str()),
             ("v_align", (self.v_align as u8).to_string().as_str()),
         ]);
 
-        if self.rotation.abs() > f64::EPSILON && is_rotatable {
-            // Map the rotation onto [-PI, PI].
-            let rot = (self.rotation + self.rotation.signum() * std::f64::consts::PI)
-                % std::f64::consts::TAU
-                - self.rotation.signum() * std::f64::consts::PI;
-            bs.push_attribute(("rotation", rot.to_string().as_str()));
+        if self.rotation != 0. {
+            bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        if !self.tags().is_empty() {
-            super::write_tags(writer, self.tags())?;
-        }
+        write_tags(writer, &self.tags)?;
 
         match &self.geometry {
             TextGeometry::SingleAnchor(coord) => {
@@ -82,6 +82,8 @@ impl TextObject {
                 writer.write_event(Event::Text(BytesText::new(&format!("{} {};", fc.x, fc.y))))?;
                 writer.write_event(Event::End(BytesEnd::new("coords")))?;
             }
+            // Replaced above.
+            TextGeometry::Path(_) => (),
             TextGeometry::WrapBox(wb) => {
                 writer.write_event(Event::Start(
                     BytesStart::new("coords").with_attributes([("count", "2")]),
@@ -107,6 +109,39 @@ impl TextObject {
         Ok(())
     }
 
+    /// This text, which runs along `path`, as a straight one beside it: at the
+    /// start, middle or end, as it is aligned. Mapper has no text along a path.
+    fn beside(&self, path: &BezierPath) -> Result<Self> {
+        let (share, h_align) = match self.h_align {
+            HorizontalAlign::Left => (0., HorizontalAlign::Left),
+            HorizontalAlign::HCenter | HorizontalAlign::Justified => {
+                (0.5, HorizontalAlign::HCenter)
+            }
+            HorizontalAlign::Right => (1., HorizontalAlign::Right),
+        };
+        let line = path.to_line_string(NonNegativeF64::clamped_from(0.05))?;
+        let steps: Vec<_> = line.lines().collect();
+        let length = |step: &geo_types::Line| step.delta().x.hypot(step.delta().y);
+        let mut left = share * steps.iter().map(length).sum::<f64>();
+        let mut anchor = line.0.first().copied().unwrap_or_default();
+        let mut rotation = 0.;
+        for step in steps.iter().filter(|step| length(step) > 0.) {
+            let along = (left / length(step)).min(1.);
+            anchor = step.start + step.delta() * along;
+            rotation = step.delta().y.atan2(step.delta().x);
+            left -= length(step);
+            if left <= 0. {
+                break;
+            }
+        }
+        Ok(Self {
+            geometry: TextGeometry::SingleAnchor(anchor),
+            h_align,
+            rotation,
+            ..self.clone()
+        })
+    }
+
     /// Parse a text object. The reader should be positioned right after
     /// the `<object>` start event. Reads through `</object>`.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
@@ -117,14 +152,14 @@ impl TextObject {
         rotation: f64,
     ) -> Result<Self> {
         let mut text_geo = TextGeometry::SingleAnchor(Coord::default());
-        let mut tags = None;
+        let mut tags = Tags::default();
         let mut text = String::new();
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     match bytes_start.local_name().as_ref() {
-                        "tags" => tags = super::parse_tags(reader)?,
+                        "tags" => parse_tags(reader, &mut tags)?,
                         "size" => {
                             // Override box size from <size> element (takes precedence)
                             let w = try_get_attr_raw(&bytes_start, "width")?.unwrap_or(0);
@@ -184,6 +219,8 @@ impl TextObject {
 
                         match &mut text_geo {
                             TextGeometry::SingleAnchor(point) => *point = coord,
+                            // Never read.
+                            TextGeometry::Path(_) => (),
                             TextGeometry::WrapBox(wrap_box) => {
                                 wrap_box.anchor = coord;
                                 if let Some((w, h)) = box_size {

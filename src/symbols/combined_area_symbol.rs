@@ -1,43 +1,31 @@
-use super::{CombinedAreaSymbol, PublicOrPrivateSymbol};
-use crate::{
-    colors::ColorId,
-    symbols::{AreaOrLineSymbol, Symbol, SymbolId, SymbolSet},
-};
+use super::{CombinedAreaSymbol, combined_symbol::smallest_nonzero};
+use crate::symbols::{AreaOrLineSymbol, Symbol, SymbolSet};
 
 impl CombinedAreaSymbol {
-    /// Get the minimum area (in paper dimensions mm²) among all area sub-symbols.
+    /// The smallest nonzero minimum area (in paper mm²) of the area symbols
+    /// this symbol reaches, at any depth. `0` if none has one.
     ///
     /// Takes the [`SymbolSet`] that owns the public components. A component no
     /// longer in the set contributes nothing.
     pub fn minimum_area(&self, symbol_set: &SymbolSet) -> f64 {
-        let mut min = f64::MAX;
-        for part in self.components() {
-            let area = match part {
-                PublicOrPrivateSymbol::Public(id) => match symbol_set
-                    .get(SymbolId::from(*id))
-                    .map(|symbol| symbol.symbol())
-                {
-                    Some(Symbol::Area(symbol)) => symbol.minimum_area.get(),
-                    Some(Symbol::CombinedArea(symbol)) => symbol.minimum_area(symbol_set),
-                    _ => 0.,
-                },
-                PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Area(symbol)) => {
-                    symbol.minimum_area.get()
-                }
-                PublicOrPrivateSymbol::Private(AreaOrLineSymbol::Line(_)) => 0.,
-            };
-            if area > 0. {
-                min = min.min(area);
-            }
-        }
-        if min == f64::MAX { 0. } else { min }
+        let reached = symbol_set
+            .symbols_reached_by(self)
+            .map(|(_, symbol)| match symbol {
+                Symbol::Area(area) => area.minimum_area.get(),
+                Symbol::CombinedArea(combined) => combined.own_minimum_area(),
+                _ => 0.,
+            });
+        smallest_nonzero(std::iter::once(self.own_minimum_area()).chain(reached))
     }
 
-    /// Every color used in this symbol definition.
-    ///
-    /// Takes the [`SymbolSet`] that owns the public components. A component no
-    /// longer in the set contributes no colors.
-    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        self.component_colors(symbol_set)
+    /// The smallest nonzero minimum area of the private area components.
+    fn own_minimum_area(&self) -> f64 {
+        smallest_nonzero(
+            self.private_components()
+                .filter_map(|component| match component {
+                    AreaOrLineSymbol::Area(area) => Some(area.minimum_area.get()),
+                    AreaOrLineSymbol::Line(_) => None,
+                }),
+        )
     }
 }

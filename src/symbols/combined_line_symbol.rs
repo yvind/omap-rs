@@ -1,40 +1,28 @@
-use super::{CombinedLineSymbol, PublicOrPrivateSymbol, SymbolSet};
-use crate::{
-    colors::ColorId,
-    symbols::{Symbol, SymbolId},
-};
+use super::{CombinedLineSymbol, SymbolSet, combined_symbol::smallest_nonzero};
+use crate::symbols::Symbol;
 
 impl CombinedLineSymbol {
-    /// Get the minimum length (in paper dimensions mm) among all line sub-symbols.
+    /// The smallest nonzero minimum length (in paper mm) of the line symbols
+    /// this symbol reaches, at any depth. `0` if none has one.
     ///
     /// Takes the [`SymbolSet`] that owns the public components. A component no
     /// longer in the set contributes nothing.
     pub fn minimum_length(&self, symbol_set: &SymbolSet) -> f64 {
-        let mut min = f64::MAX;
-        for part in self.components() {
-            let length = match part {
-                PublicOrPrivateSymbol::Public(id) => match symbol_set
-                    .get(SymbolId::from(*id))
-                    .map(|symbol| symbol.symbol())
-                {
-                    Some(Symbol::Line(symbol)) => symbol.minimum_length.get(),
-                    Some(Symbol::CombinedLine(symbol)) => symbol.minimum_length(symbol_set),
-                    _ => 0.,
-                },
-                PublicOrPrivateSymbol::Private(symbol) => symbol.minimum_length.get(),
-            };
-            if length > 0. {
-                min = min.min(length);
-            }
-        }
-        if min == f64::MAX { 0. } else { min }
+        let reached = symbol_set
+            .symbols_reached_by(self)
+            .map(|(_, symbol)| match symbol {
+                Symbol::Line(line) => line.minimum_length.get(),
+                Symbol::CombinedLine(combined) => combined.own_minimum_length(),
+                _ => 0.,
+            });
+        smallest_nonzero(std::iter::once(self.own_minimum_length()).chain(reached))
     }
 
-    /// Every color used in this symbol definition.
-    ///
-    /// Takes the [`SymbolSet`] that owns the public components. A component no
-    /// longer in the set contributes no colors.
-    pub fn colors(&self, symbol_set: &SymbolSet) -> Vec<ColorId> {
-        self.component_colors(symbol_set)
+    /// The smallest nonzero minimum length of the private components.
+    fn own_minimum_length(&self) -> f64 {
+        smallest_nonzero(
+            self.private_components()
+                .map(|line| line.minimum_length.get()),
+        )
     }
 }

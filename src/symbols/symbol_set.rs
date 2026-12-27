@@ -2,24 +2,24 @@ use std::collections::HashSet;
 
 use super::{Symbol, SymbolKey};
 use crate::arena::Arena;
+use crate::references::{Reference, References};
 use crate::{
     Code, Error, Result,
     symbols::{
         AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
-        PublicOrPrivateSymbol, SymbolId, SymbolRef, TextSymbol,
+        CombinedLineSymbolId, Component, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
+        RectangleSymbol, SymbolId, SymbolRef, TextSymbol,
     },
 };
 
 /// A collection of symbols.
 ///
-/// Position in the set is the symbol's file index, which is what the `.omap`
-/// format stores in every object and every combined-symbol component. A
-/// [`SymbolId`] is independent of that: it keeps naming the same symbol across
+/// The order is that of the symbols in Mapper's symbol pane. A [`SymbolId`] is
+/// independent of that: it keeps naming the same symbol across
 /// [`SymbolSet::sort`], and stops resolving once that symbol is removed.
 ///
-/// A [`SymbolId`] left over from a removed symbol is written as the format's
-/// `-1` unknown-symbol sentinel, exactly as a dangling weak reference was.
+/// A [`SymbolId`] left over from a removed symbol names no symbol when the map is
+/// written.
 ///
 /// # A handle belongs to one set
 ///
@@ -172,6 +172,16 @@ impl SymbolSet {
         CombinedLine
     );
 
+    impl_typed_accessors!(
+        add_rectangle_symbol,
+        rectangle_symbol,
+        rectangle_symbol_mut,
+        iter_rectangle_symbols,
+        RectangleSymbolId,
+        RectangleSymbol,
+        Rectangle
+    );
+
     /// Remove and return the [`Symbol`] the handle names.
     pub fn remove(&mut self, id: SymbolId) -> Option<Symbol> {
         self.symbols.remove(id.0)
@@ -217,7 +227,7 @@ impl SymbolSet {
             .filter(move |s| s.common().code.major == major && s.common().code.minor == minor)
     }
 
-    /// Get the symbol at a file index.
+    /// Get the symbol at a position.
     pub fn find_at(&self, index: usize) -> Option<SymbolRef<'_>> {
         Some(SymbolRef::new(
             SymbolId(self.symbols.id_at(index)?),
@@ -225,15 +235,12 @@ impl SymbolSet {
         ))
     }
 
-    /// Get the file index of a symbol, or `None` if it is not in this set.
-    ///
-    /// This is the integer the `.omap` format stores for every reference to the
-    /// symbol, and the lookup every write performs.
+    /// Get the position of a symbol, or `None` if it is not in this set.
     pub fn index_of(&self, id: SymbolId) -> Option<usize> {
         self.symbols.position(id.0)
     }
 
-    /// Iterate over the symbols and their handles, in file order.
+    /// Iterate over the symbols and their handles, in order.
     pub fn iter(&self) -> impl Iterator<Item = SymbolRef<'_>> {
         self.symbols
             .iter()
@@ -261,6 +268,63 @@ impl SymbolSet {
     }
 }
 
+/// The symbols a value reaches through public combined-symbol components, at
+/// any depth.
+///
+/// Each symbol comes once, however many paths lead to it, so the walk ends
+/// even if the components form a cycle. Components come in order, each before
+/// its own components. A component no longer in the set is
+/// skipped.
+pub(crate) struct Reached<'a> {
+    symbol_set: &'a SymbolSet,
+    pending: Vec<SymbolId>,
+    visited: HashSet<SymbolId>,
+}
+
+impl<'a> Iterator for Reached<'a> {
+    type Item = (SymbolId, &'a Symbol);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while let Some(id) = self.pending.pop() {
+            if !self.visited.insert(id) {
+                continue;
+            }
+            let Some(symbol) = self.symbol_set.symbols.get(id.0) else {
+                continue;
+            };
+            push_public_components(symbol, &mut self.pending);
+            return Some((id, symbol));
+        }
+        None
+    }
+}
+
+/// Pushes every symbol `value` names through a public component, the first
+/// one last, as they are taken from the end.
+fn push_public_components(value: &impl References, pending: &mut Vec<SymbolId>) {
+    let start = pending.len();
+    value.references(&mut |reference| {
+        if let Reference::Symbol(id) = reference {
+            pending.push(id);
+        }
+    });
+    pending[start..].reverse();
+}
+
+impl SymbolSet {
+    /// The symbols `value` reaches through public combined-symbol components,
+    /// at any depth. See [`Reached`].
+    pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
+        let mut pending = Vec::new();
+        push_public_components(value, &mut pending);
+        Reached {
+            symbol_set: self,
+            pending,
+            visited: HashSet::new(),
+        }
+    }
+}
+
 impl SymbolSet {
     /// Add a component to a combined area symbol.
     ///
@@ -276,9 +340,9 @@ impl SymbolSet {
     pub fn add_area_component(
         &mut self,
         target: CombinedAreaSymbolId,
-        component: PublicOrPrivateSymbol<PathSymbolId, AreaOrLineSymbol>,
+        component: Component<PathSymbolId, AreaOrLineSymbol>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), *public)
         {
             return Err(Error::CyclicSymbolDefinition);
@@ -299,9 +363,9 @@ impl SymbolSet {
     pub fn add_line_component(
         &mut self,
         target: CombinedLineSymbolId,
-        component: PublicOrPrivateSymbol<LinePathSymbolId, LineSymbol>,
+        component: Component<LinePathSymbolId, LineSymbol>,
     ) -> Result<()> {
-        if let PublicOrPrivateSymbol::Public(public) = &component
+        if let Component::Public(Some(public)) = &component
             && self.would_cycle(target.into(), (*public).into())
         {
             return Err(Error::CyclicSymbolDefinition);

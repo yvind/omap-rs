@@ -11,6 +11,7 @@ mod defaults;
 mod error;
 mod format_info;
 mod georef;
+mod losses;
 mod objects;
 mod parts;
 mod symbols;
@@ -27,13 +28,14 @@ use std::io::{BufReader, Read, Write};
 
 use quick_xml::{
     Reader, Writer,
-    events::{BytesEnd, Event},
+    events::{BytesEnd, BytesStart, Event},
 };
 
 use crate::{
     Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
     templates::Templates, view::View,
 };
+use format::{Reading, Warning};
 use format_info::{OmapVersion, XmlDeclaration};
 
 /// The `OpenOrienteering` Mapper XML format: `.omap` and `.xmap` files.
@@ -45,31 +47,33 @@ impl format::Format for Xml {
         &["omap", "xmap"]
     }
 
-    fn read(&self, reader: &mut dyn Read) -> Result<Omap, format::Error> {
-        Ok(read(reader)?)
+    fn read(&self, reader: &mut dyn Read) -> Result<Reading, format::Error> {
+        Ok(Reading {
+            map: read(reader)?,
+            warnings: Vec::new(),
+        })
     }
 
-    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<(), format::Error> {
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<Vec<Warning>, format::Error> {
         Ok(write(map, writer)?)
     }
 }
 
 /// Reads a map in the `OpenOrienteering` Mapper XML format.
 ///
-/// Parsing is intentionally permissive for some sections.
-/// This function falls back to sensible defaults
-/// for `notes`, `templates`, or `view`
-/// if those sections cannot be parsed
+/// The `undo`, `redo` and `print` sections of the file are ignored. So is a
+/// path of a single point, and a line or area object without any other, and the
+/// mark for gaps in a path, which Mapper only uses while it draws. Most
+/// values in the templates or the view that cannot be read get their default.
+/// Everything else is kept when written.
 ///
-/// `barrier`s, `undo` and `redo` sections of the file are ignored
-///
-/// The core sections `georeferencing`, `colors`, `symbols`, and `parts`
-/// must still parse successfully or else loading fails.
+/// The sections `georeferencing`, `colors`, `symbols` and `parts` are required.
+/// `notes`, `templates` and `view` can be left out.
 ///
 /// # Errors
 ///
-/// Returns an error if `georeferencing`, `colors`, `symbols` or `parts`
-/// cannot be parsed.
+/// Returns an error if a required section is missing, any section cannot be
+/// parsed, or the file ends too early.
 pub fn read(reader: impl Read) -> Result<Omap> {
     let mut reader = Reader::from_reader(BufReader::new(reader));
     reader.config_mut().expand_empty_elements = true;
@@ -89,12 +93,12 @@ pub fn read(reader: impl Read) -> Result<Omap> {
             Event::Decl(dec) => XmlDeclaration::parse(dec)?,
             Event::Start(bytes_start) => match bytes_start.local_name().as_ref() {
                 "map" => OmapVersion::parse(&bytes_start)?,
-                "notes" => notes = read_text(&mut reader).unwrap_or_default(),
+                "notes" => notes = read_text(&mut reader)?,
                 "georeferencing" => georef = Some(GeoRef::parse(&mut reader, &bytes_start)?),
                 "colors" => colors = Some(ColorSet::parse(&mut reader, &bytes_start)?),
                 "symbols" => {
                     if let Some(colors) = &colors {
-                        symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, colors)?);
+                        symbols = Some(SymbolSet::parse(&mut reader, &bytes_start, &colors.1)?);
                     } else {
                         return Err(Error::SectionOutOfOrder {
                             section: Section::Symbols,
@@ -113,11 +117,10 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                     }
                 }
                 "templates" => {
-                    templates = Templates::parse(&mut reader, &bytes_start).unwrap_or_default();
+                    templates = Templates::parse(&mut reader, &bytes_start)?;
                 }
                 "view" => {
-                    view =
-                        View::parse(&mut reader, &bytes_start, &mut templates).unwrap_or_default();
+                    view = View::parse(&mut reader, &bytes_start, &mut templates)?;
                 }
                 _ => (),
             },
@@ -126,7 +129,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
                     break;
                 }
             }
-            Event::Eof => break,
+            Event::Eof => return Err(Error::UnexpectedEof(Section::Map)),
             _ => (),
         }
     }
@@ -134,7 +137,9 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     Ok(Omap {
         notes,
         geo_referencing: georef.ok_or(Error::MissingRequiredSection(Section::Georeferencing))?,
-        color_set: colors.ok_or(Error::MissingRequiredSection(Section::Colors))?,
+        color_set: colors
+            .map(|(color_set, _)| color_set)
+            .ok_or(Error::MissingRequiredSection(Section::Colors))?,
         symbol_set: symbols.ok_or(Error::MissingRequiredSection(Section::Symbols))?,
         parts: parts.ok_or(Error::MissingRequiredSection(Section::Parts))?,
         templates,
@@ -142,7 +147,8 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     })
 }
 
-/// Writes `map` in the `OpenOrienteering` Mapper XML format.
+/// Writes `map` in the `OpenOrienteering` Mapper XML format, and returns what
+/// Mapper could not hold of it.
 ///
 /// Symbols are written in the order the symbol set holds them. Call
 /// [`crate::symbols::SymbolSet::sort`] first to write them by
@@ -151,7 +157,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 /// # Errors
 ///
 /// Returns an error if any of the map data cannot be serialized.
-pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
+pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
     let mut writer = Writer::new(writer);
 
     XmlDeclaration::write(&mut writer)?;
@@ -168,7 +174,11 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
     // write colors
     map.color_set.write(&mut writer)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
-    // write symbols
+    // Keeps versions of Mapper before 0.6 from reading what they cannot.
+    writer.write_event(Event::Start(
+        BytesStart::new("barrier").with_attributes([("version", "6"), ("required", "0.6.0")]),
+    ))?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
     map.symbol_set.write(&mut writer, &map.color_set)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
     // write objects
@@ -180,10 +190,11 @@ pub fn write(map: &Omap, writer: impl Write) -> Result<()> {
     // write view
     map.view.write(&mut writer, vis)?;
     writer.get_mut().write_all(b"\n".as_slice())?;
-    // write eof
+    writer.write_event(Event::End(BytesEnd::new("barrier")))?;
+    writer.get_mut().write_all(b"\n".as_slice())?;
     writer.write_event(Event::End(BytesEnd::new("map")))?;
     writer.get_mut().flush()?;
-    Ok(())
+    Ok(losses::of(map))
 }
 
 #[cfg(all(test, not(all(target_family = "wasm", target_os = "unknown"))))]
@@ -193,6 +204,7 @@ mod file_tests {
     use geo_types::Point;
 
     use crate::{Error, Omap, Standard, objects::PointObject};
+
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

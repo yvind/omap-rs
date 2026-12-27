@@ -1,20 +1,15 @@
-use std::num::NonZeroU32;
-
-use crate::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
-
+use crate::Transformable as _;
+use crate::colors::ColorSet;
+use crate::geo_referencing::{GeoRef, MapTransform};
+use crate::objects::MapObject;
+use crate::parts::{MapPart, MapParts};
+use crate::references::{Live, Reference, References as _};
+use crate::symbols::SymbolSet;
+use crate::templates::Templates;
+use crate::view::View;
+use crate::{Result, ValidationError};
 use geo_types::Coord;
-
-use crate::{
-    colors::ColorSet,
-    geo_referencing::{GeoRef, MapTransform},
-    objects::MapObject,
-    parts::MapPart,
-    parts::MapParts,
-    symbols::SymbolSet,
-    templates::Templates,
-    view::View,
-    {Result, ValidationError},
-};
+use std::num::NonZeroU32;
 
 /// All objects are in map coordinates i.e given in mm of paper
 /// relative the ref point with positive y towards the magnetic north
@@ -72,6 +67,10 @@ impl Omap {
     }
 
     /// Transforms every object and non-georeferenced template.
+    ///
+    /// Symbols cannot be mirrored. If `transform` mirrors, the direction a point
+    /// symbol faces and that of a fill pattern's rotation are, and text stays
+    /// readable.
     pub fn transform<F>(&mut self, transform: F)
     where
         F: Fn(Coord) -> Coord,
@@ -129,21 +128,16 @@ impl Omap {
 
     /// Drop every reference to a symbol or color that is no longer in its set.
     ///
-    /// A dangling symbol reference becomes `None`, which writes as the format's
-    /// `-1`; a dangling color reference becomes
-    /// [`crate::colors::SymbolColor::NoColor`]; and a dangling combined-symbol
-    /// component or mixed-color component is dropped.
+    /// A symbol reference becomes `None`. In a combined symbol, the component
+    /// keeps its place. A color reference becomes
+    /// [`crate::colors::SymbolColor::NoColor`], and a component of a mixed color
+    /// is removed.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
     /// references this removes.
     pub fn prune_dangling_references(&mut self) {
-        let live = crate::prune::Live {
-            symbols: self.symbol_set.ids().map(|id| id.0).collect(),
-            colors: self.color_set.ids().map(|id| id.0).collect(),
-        };
-
-        use crate::prune::Prune as _;
+        let live = Live::of(&self.color_set, &self.symbol_set);
         for color in self.color_set.values_mut() {
             color.prune(&live);
         }
@@ -159,49 +153,28 @@ impl Omap {
     ///
     /// # Errors
     ///
-    /// Returns the first invalid reference with its map location, or an error
-    /// if a symbol cannot be borrowed during validation.
+    /// Returns where the first reference is that
+    /// [`Self::prune_dangling_references`] would drop.
     pub fn validate(&self) -> Result<(), ValidationError> {
-        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
-            for color in symbol.colors(&self.symbol_set) {
-                if !self.color_set.contains(color) {
-                    return Err(ValidationError::DanglingSymbolColor { symbol_index });
-                }
-            }
-
-            let components: Vec<Option<SymbolId>> = match symbol {
-                Symbol::CombinedArea(combined) => combined
-                    .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
-                    })
-                    .collect(),
-                Symbol::CombinedLine(combined) => combined
-                    .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
-                    })
-                    .collect(),
-                _ => continue,
-            };
-            for (component_index, component) in components.into_iter().enumerate() {
-                if let Some(component) = component
-                    && !self.symbol_set.contains(component)
-                {
-                    return Err(ValidationError::DanglingCombinedComponent {
-                        symbol_index,
-                        component_index,
-                    });
-                }
+        let live = Live::of(&self.color_set, &self.symbol_set);
+        for (color_index, color) in self.color_set.values().enumerate() {
+            if color.dangling(&live).is_some() {
+                return Err(ValidationError::DanglingColorComponent { color_index });
             }
         }
-
+        for (symbol_index, symbol) in self.symbol_set.values().enumerate() {
+            match symbol.dangling(&live) {
+                Some(Reference::Color(_)) => {
+                    return Err(ValidationError::DanglingSymbolColor { symbol_index });
+                }
+                Some(Reference::Symbol(_)) => {
+                    return Err(ValidationError::DanglingSymbolReference { symbol_index });
+                }
+                None => (),
+            }
+        }
         for (object_index, object) in self.iter_all_objects().enumerate() {
-            if let Some(symbol) = object.symbol()
-                && !self.symbol_set.contains(symbol)
-            {
+            if object.dangling(&live).is_some() {
                 return Err(ValidationError::DanglingObjectSymbol { object_index });
             }
         }
@@ -215,13 +188,26 @@ impl Omap {
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 impl Omap {
     /// Reads the map at `path`, in the format its extension names; see
-    /// [`crate::format`].
+    /// [`crate::format`]. What the map could not hold of the file is dropped
+    /// silently; [`Self::open_with_warnings`] reports it.
     ///
     /// # Errors
     ///
     /// Returns an error if no format claims the file's extension, the file
     /// cannot be opened, or it is not a valid file of its format.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Self, crate::format::Error> {
+        Ok(Self::open_with_warnings(path)?.map)
+    }
+
+    /// Reads the map at `path` as [`Self::open`] does, with a warning for what
+    /// it could not hold of the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::open`].
+    pub fn open_with_warnings(
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<crate::format::Reading, crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
         let file = std::fs::File::open(path)?;
@@ -229,7 +215,8 @@ impl Omap {
     }
 
     /// Write the map to a file at the given path, in the format its
-    /// extension names; see [`crate::format`].
+    /// extension names; see [`crate::format`]. Returns a warning for what the
+    /// file could not hold of the map.
     ///
     /// The map goes to a temporary file next to `path`, which is synced and
     /// then renamed over `path`. So `path` holds either the old map or the
@@ -239,7 +226,10 @@ impl Omap {
     ///
     /// Returns an error if no format claims the file's extension, or if
     /// writing or renaming fails. The temporary file is then removed.
-    pub fn save(&self, path: impl AsRef<std::path::Path>) -> Result<(), crate::format::Error> {
+    pub fn save(
+        &self,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<Vec<crate::format::Warning>, crate::format::Error> {
         let path = path.as_ref();
         let format = format_for(path)?;
 
@@ -262,7 +252,10 @@ impl Omap {
 
         let saved = self
             .write_to_disk(format, &temporary_path)
-            .and_then(|()| Ok(std::fs::rename(&temporary_path, path)?));
+            .and_then(|warnings| {
+                std::fs::rename(&temporary_path, path)?;
+                Ok(warnings)
+            });
         if saved.is_err() {
             let _cleanup = std::fs::remove_file(&temporary_path);
         }
@@ -274,12 +267,12 @@ impl Omap {
         &self,
         format: &dyn crate::format::Format,
         path: &std::path::Path,
-    ) -> Result<(), crate::format::Error> {
+    ) -> Result<Vec<crate::format::Warning>, crate::format::Error> {
         let mut writer = std::io::BufWriter::new(std::fs::File::create(path)?);
-        format.write(self, &mut writer)?;
+        let warnings = format.write(self, &mut writer)?;
         let file = writer.into_inner().map_err(|error| error.into_error())?;
         file.sync_all()?;
-        Ok(())
+        Ok(warnings)
     }
 }
 
@@ -370,6 +363,53 @@ mod tests {
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(None, Point::new(1.0, 2.0)));
 
+        assert!(map.validate().is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn a_removed_framing_symbol_is_found_and_pruned() {
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let code = crate::Code::new(1, 0, 0);
+        let frame = map
+            .symbol_set
+            .add_point_symbol(crate::symbols::PointSymbol::new(code, "frame"));
+        let mut text = crate::symbols::TextSymbol::new(code, "text");
+        text.framing_symbol = Some(frame);
+        let text = map.symbol_set.add_text_symbol(text);
+        assert!(map.validate().is_ok());
+
+        let _removed = map.symbol_set.remove(frame.into());
+        assert!(matches!(
+            map.validate(),
+            Err(ValidationError::DanglingSymbolReference { symbol_index: 0 })
+        ));
+        map.prune_dangling_references();
+        assert!(map.validate().is_ok());
+        let text = map.symbol_set.text_symbol(text).expect("is kept");
+        assert_eq!(text.framing_symbol, None);
+    }
+
+    #[test]
+    fn a_mixed_color_with_a_removed_component_is_found() -> Result<()> {
+        use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SpotColorId};
+        let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
+        let cmyk = Cmyk::new(0., 0., 0., 1.)?;
+        let spot = map.color_set.push(SpotColor::new("spot", "spot", cmyk));
+        let component = ColorComponent {
+            factor: crate::UnitF64::one(),
+            color: SpotColorId::try_from(map.color_set.get(spot).expect("was added"))?,
+        };
+        map.color_set
+            .push(MixedColor::new("mixed", vec![component]));
+        assert!(map.validate().is_ok());
+
+        let _removed = map.color_set.remove(spot);
+        assert!(matches!(
+            map.validate(),
+            Err(ValidationError::DanglingColorComponent { color_index: 0 })
+        ));
+        map.prune_dangling_references();
         assert!(map.validate().is_ok());
         Ok(())
     }

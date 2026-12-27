@@ -14,8 +14,12 @@ keywords = ["oomapper", "orienteering", "map", "mapping", "gis"]
 geo-types = "0.7"
 thiserror = "2"
 quick-xml = { version = "0.42", optional = true }
+binrw = { version = "0.15.2", optional = true }
+base64 = { version = "0.23", optional = true }
+png = { version = "0.18", optional = true }
 linestring2bezier = "0.8.0"
 slotmap = "1.1.1"
+indexmap = "2"
 
 proj-wkt = { version = "0.11.0", optional = true }
 proj-core = { version = "0.11.0", features = ["geo-types"], optional = true }
@@ -33,6 +37,9 @@ default = ["xml"]
 # default maps, which are stored in it.
 xml = ["dep:quick-xml"]
 
+# The OCAD format (`.ocd`), versions 12 and 2018.
+ocd = ["dep:binrw", "dep:base64", "dep:png"]
+
 geo_ref = [
     "dep:proj-core",
     "dep:proj-wkt",
@@ -40,7 +47,7 @@ geo_ref = [
     "dep:chrono",
 ]
 
-serde = ["dep:serde", "geo-types/serde", "linestring2bezier/serde", "slotmap/serde"]
+serde = ["dep:serde", "geo-types/serde", "linestring2bezier/serde", "slotmap/serde", "indexmap/serde"]
 
 [package.metadata.docs.rs]
 all-features = true

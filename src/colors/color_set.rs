@@ -6,13 +6,13 @@ use crate::{Error, Result};
 
 /// An ordered set of map colors.
 ///
-/// Position in the set is the color's priority, and the priority is what the
-/// `.omap` format stores. A [`ColorId`] is independent of that: it keeps naming
+/// Position in the set is the color's priority: the first is painted on top. A
+/// [`ColorId`] is independent of that: it keeps naming
 /// the same color across [`ColorSet::swap`], [`ColorSet::insert`] and
 /// [`ColorSet::remove_at`], and stops resolving once that color is removed.
 ///
 /// A [`ColorId`] left over from a removed color contributes no color when the
-/// map is written, exactly as a dangling weak reference did.
+/// map is written.
 ///
 /// # A handle belongs to one set
 ///

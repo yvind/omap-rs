@@ -15,6 +15,8 @@ pub enum SymbolKind {
     Point,
     /// A [`crate::symbols::TextSymbol`].
     Text,
+    /// A [`crate::symbols::RectangleSymbol`].
+    Rectangle,
     /// A [`crate::symbols::CombinedAreaSymbol`].
     CombinedArea,
     /// A [`crate::symbols::CombinedLineSymbol`].
@@ -67,7 +69,7 @@ macro_rules! symbol_ids {
 
 symbol_ids! {
     /// A handle to a symbol of any kind in a [`crate::symbols::SymbolSet`].
-    SymbolId(Line, Area, Point, Text, CombinedArea, CombinedLine) => [];
+    SymbolId(Line, Area, Point, Text, Rectangle, CombinedArea, CombinedLine) => [];
 
     /// A handle to the symbol used to render a path object: a line, an area, or
     /// either combined form.
@@ -88,6 +90,9 @@ symbol_ids! {
 
     /// A handle to a [`crate::symbols::TextSymbol`].
     TextSymbolId(Text) => [SymbolId];
+
+    /// A handle to a [`crate::symbols::RectangleSymbol`].
+    RectangleSymbolId(Rectangle) => [SymbolId];
 
     /// A handle to a [`crate::symbols::LineSymbol`].
     LineSymbolId(Line) => [LinePathSymbolId, PathSymbolId, SymbolId];

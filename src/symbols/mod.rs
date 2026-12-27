@@ -5,40 +5,33 @@ mod combined_symbol;
 mod ids;
 mod line_symbol;
 mod point_symbol;
+mod rectangle_symbol;
 mod symbol;
 mod symbol_ref;
 mod symbol_set;
 mod text_symbol;
 
-pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern};
-pub use combined_symbol::{CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol};
+pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern, Irregularity};
+pub use combined_symbol::{CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component};
 pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
-    LineSymbolId, PathSymbolId, PointSymbolId, SymbolId, SymbolKind, TextSymbolId,
+    LineSymbolId, PathSymbolId, PointSymbolId, RectangleSymbolId, SymbolId, SymbolKind,
+    TextSymbolId,
 };
 pub use line_symbol::{
-    BorderDash, BorderStyle, CapStyle, DashStyle, DashSymbol, GroupDashes, JoinStyle, LineSymbol,
-    LineSymbolBorder, MidSymbol, MidSymbolPlacement,
+    BorderDash, BorderStyle, CapStyle, DashStyle, DashSymbol, JoinStyle, LineSymbol,
+    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, ShrinkTowards, Shrinking,
 };
 pub use point_symbol::{Element, PointSymbol};
+pub use rectangle_symbol::{GridNumbering, RectangleGrid, RectangleSymbol};
 pub use symbol::{Symbol, SymbolCommon};
 pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
-pub use text_symbol::{FramingMode, LineBelow, LineFraming, ShadowFraming, TextSymbol};
+pub use text_symbol::{Framing, FramingMode, LineBelow, TextMargins, TextSymbol};
 
-/// A combined-symbol part that is either a public (shared) reference or a private (embedded) symbol.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum PublicOrPrivateSymbol<W, P> {
-    /// A public (shared) reference to another symbol in the symbol set.
-    Public(W),
-    /// A private (embedded) sub-symbol.
-    Private(P),
-}
-
-/// An area or line symbol used in private parts of area combined symbols
-#[derive(Debug, Clone)]
+/// An area or line symbol used in private components of area combined symbols
+#[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AreaOrLineSymbol {
     /// An area sub-symbol.

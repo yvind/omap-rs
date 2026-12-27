@@ -1,21 +1,21 @@
 use geo_types::Coord;
 
-use crate::{
-    Result,
-    utils::{transform_position, try_transform_position},
-};
+use crate::{Result, Transformable, utils::LocalTransform};
 
 /// A 3×3 matrix stored in row-major order.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Matrix3x3(pub [f64; 9]);
 
-/// The `<transformations>` block for a non-georeferenced template.
-#[derive(Debug, Clone)]
+/// How a template that is not georeferenced is placed on the map.
+#[derive(Debug, Clone, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransformations {
-    /// Adjustment state.
-    pub adjustment: AdjustmentState,
+    /// Whether the active transform was calculated from the pass points.
+    pub is_adjusted: bool,
+    /// Whether the pass points have changed, so that the adjustment must be
+    /// calculated again.
+    pub is_adjustment_dirty: bool,
     /// The currently active transform (role="active").
     pub active_transform: TemplateTransform,
     /// The other (inactive) transform (role="other").
@@ -30,19 +30,7 @@ pub struct TemplateTransformations {
     pub template_to_map_other: Option<Matrix3x3>,
 }
 
-/// Whether the adjustment is applied, dirty, or neither.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum AdjustmentState {
-    /// No adjustment has been applied.
-    NoAdjustment,
-    /// Adjustment successfully applied (`adjusted="true"`).
-    Adjusted,
-    /// Adjustment needs recalculation (`adjustment_dirty="true"`).
-    AdjustmentDirty,
-}
-
-/// Parameters for a single `<transformation>` element.
+/// The position, rotation, scale and shear of a template.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TemplateTransform {
@@ -67,121 +55,97 @@ impl Default for TemplateTransform {
     }
 }
 
-/// A pass-point relating source (template) coords to destination (map) coords.
+/// A point the user moved to fit a template to the map. All three positions
+/// are map coordinates.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PassPoint {
-    /// Coordinate in the source template.
+    /// Where the point was before the adjustment.
     pub src_coord: Coord,
-    /// Corresponding coordinate on the map.
+    /// Where the point should be.
     pub dest_coord: Coord,
-    /// Coordinate calculated by the current transformation.
+    /// Where the last adjustment put the point, or where it was dragged since.
     pub calculated_coord: Coord,
+    /// Whether [`Self::calculated_coord`] is up to date with the other two.
+    pub is_calculated: bool,
 }
 
 impl PassPoint {
-    /// Return the distance between the calculated and destination coordinates.
-    ///
-    /// Returns `-1.0` when no calculated coordinate is available.
-    pub fn error(&self) -> f64 {
-        if self.calculated_coord == Coord::zero() {
-            return -1.;
-        }
+    /// The distance between where the adjustment put the point and where it
+    /// should be, or `None` if not [calculated](Self::is_calculated).
+    pub fn error(&self) -> Option<f64> {
         let diff = self.calculated_coord - self.dest_coord;
-        diff.x.hypot(diff.y)
+        self.is_calculated.then(|| diff.x.hypot(diff.y))
     }
 }
 
-impl TemplateTransformations {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        self.active_transform.transform(&transform);
-        self.other_transform.transform(&transform);
-        for passpoint in &mut self.passpoints {
-            passpoint.transform(&transform);
-        }
+impl Transformable for TemplateTransformations {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.active_transform.try_transform(&transform)?;
+        self.other_transform.try_transform(&transform)?;
+        self.passpoints.try_transform(transform)?;
 
         self.map_to_template = None;
         self.template_to_map = None;
         self.template_to_map_other = None;
-        self.adjustment = AdjustmentState::AdjustmentDirty;
-    }
-
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let mut transformed = self.clone();
-        transformed.active_transform.try_transform(&transform)?;
-        transformed.other_transform.try_transform(&transform)?;
-        for passpoint in &mut transformed.passpoints {
-            passpoint.try_transform(&transform)?;
-        }
-
-        transformed.map_to_template = None;
-        transformed.template_to_map = None;
-        transformed.template_to_map_other = None;
-        transformed.adjustment = AdjustmentState::AdjustmentDirty;
-        *self = transformed;
+        self.is_adjustment_dirty = true;
         Ok(())
     }
 }
 
 impl TemplateTransform {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        let (position, rotation, scale_factor) = transform_position(self.template_pos, transform);
-        self.template_pos = position;
-        self.template_rotation += rotation;
-        self.template_scale.x *= scale_factor;
-        self.template_scale.y *= scale_factor;
-    }
+    /// Applies the linear part of `local` before the rotation, and splits the
+    /// product into a rotation and a symmetric matrix of scale and shear again,
+    /// as Mapper does.
+    fn apply(&mut self, local: &LocalTransform) {
+        let (sin, cos) = self.template_rotation.sin_cos();
+        // The file's y-axes point down, so the shear has the opposite sign here.
+        let (scale, shear) = (self.template_scale, -self.template_shear);
+        let transform = |c: Coord| local.x_axis * c.x + local.y_axis * c.y;
+        let x = transform(Coord {
+            x: cos * scale.x - sin * shear,
+            y: sin * scale.x + cos * shear,
+        });
+        let y = transform(Coord {
+            x: cos * shear - sin * scale.y,
+            y: sin * shear + cos * scale.y,
+        });
 
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let (position, rotation, scale_factor) =
-            try_transform_position(self.template_pos, transform)?;
-        self.template_pos = position;
-        self.template_rotation += rotation;
-        self.template_scale.x *= scale_factor;
-        self.template_scale.y *= scale_factor;
+        let size = x.x.hypot(x.y) + y.x.hypot(y.y);
+        let (opposite, adjacent) = (x.y - y.x, x.x + y.y);
+        self.template_rotation = if opposite.hypot(adjacent) > 1e-9 * size {
+            opposite.atan2(adjacent)
+        } else {
+            // Mirrored without stretching: every rotation will do. Take the one
+            // without shear.
+            x.y.atan2(x.x)
+        };
+        let (sin, cos) = self.template_rotation.sin_cos();
+        self.template_scale = Coord {
+            x: cos * x.x + sin * x.y,
+            y: cos * y.y - sin * y.x,
+        };
+        let shear = cos * y.x + sin * y.y;
+        self.template_shear = if shear.abs() > 1e-9 * size {
+            -shear
+        } else {
+            0.
+        };
+        self.template_pos = local.position;
+    }
+}
+
+impl Transformable for TemplateTransform {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.apply(&LocalTransform::try_at(self.template_pos, transform)?);
         Ok(())
     }
 }
 
-impl PassPoint {
-    pub(crate) fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(Coord) -> Coord,
-    {
-        self.src_coord = transform(self.src_coord);
-        self.dest_coord = transform(self.dest_coord);
-        if self.calculated_coord != Coord::zero() {
-            self.calculated_coord = transform(self.calculated_coord);
-        }
-    }
-
-    pub(crate) fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(Coord) -> Result<Coord, E>,
-    {
-        let src_coord = transform(self.src_coord)?;
-        let dest_coord = transform(self.dest_coord)?;
-        let calculated_coord = if self.calculated_coord == Coord::zero() {
-            self.calculated_coord
-        } else {
-            transform(self.calculated_coord)?
-        };
-
-        self.src_coord = src_coord;
-        self.dest_coord = dest_coord;
-        self.calculated_coord = calculated_coord;
-        Ok(())
+impl Transformable for PassPoint {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.src_coord.try_transform(&transform)?;
+        self.dest_coord.try_transform(&transform)?;
+        self.calculated_coord.try_transform(transform)
     }
 }

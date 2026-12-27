@@ -1,14 +1,15 @@
 //! Point objects.
 
+use crate::xml::ObjectKind;
 use geo_types::{Coord, Point};
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::objects::PointObject;
+use super::{parse_tags, write_tags};
+use crate::objects::{PointObject, Tags};
 use crate::symbols::{PointSymbolId, SymbolSet};
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, ObjectKind};
-use crate::xml::{Error, Result, Section};
+use crate::xml::{CoordinateComponent, Error, Result, Section};
 
 impl PointObject {
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -16,49 +17,33 @@ impl PointObject {
         writer: &mut Writer<W>,
         symbol_set: &SymbolSet,
     ) -> Result<()> {
-        let is_rotatable = self
-            .symbol
-            .and_then(|id| symbol_set.point_symbol(id))
-            .is_some_and(|symbol| symbol.is_rotatable);
-        let index = symbol_set.file_index(self.symbol);
-
-        self.write_content(writer, Some(index), is_rotatable)?;
-        Ok(())
+        self.write_content(writer, Some(symbol_set.file_index(self.symbol)))
     }
 
     /// Write a full `<object>...</object>` element - used for point symbol elements
     pub(in crate::xml) fn write_as_element<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        is_rotatable: bool,
     ) -> Result<()> {
-        self.write_content(writer, None, is_rotatable)?;
-        Ok(())
+        self.write_content(writer, None)
     }
 
     fn write_content<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         symbol_index: Option<i32>,
-        is_rotatable: bool,
     ) -> Result<()> {
         let mut bs = BytesStart::new("object").with_attributes([("type", "0")]);
         if let Some(idx) = symbol_index {
             bs.push_attribute(("symbol", idx.to_string().as_str()));
         }
 
-        if self.rotation.abs() > f64::EPSILON && is_rotatable {
-            // Map the rotation onto [-PI, PI].
-            let rot = (self.rotation + self.rotation.signum() * std::f64::consts::PI)
-                % std::f64::consts::TAU
-                - self.rotation.signum() * std::f64::consts::PI;
-            bs.push_attribute(("rotation", rot.to_string().as_str()));
+        // Mapper ignores it if the symbol is not rotatable.
+        if self.rotation != 0. {
+            bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        // elements are not allowed to have tags
-        if !self.tags().is_empty() && symbol_index.is_some() {
-            super::write_tags(writer, self.tags())?;
-        }
+        write_tags(writer, &self.tags)?;
         let file_coord = to_file_coords(self.geometry.0)?;
         writer.write_event(Event::Start(
             BytesStart::new("coords").with_attributes([("count", "1")]),
@@ -79,7 +64,7 @@ impl PointObject {
         symbol: Option<PointSymbolId>,
         rotation: f64,
     ) -> Result<Self> {
-        let mut tags = None;
+        let mut tags = Tags::default();
         let mut point = None;
         let mut buf = Vec::new();
         loop {
@@ -91,7 +76,7 @@ impl PointObject {
                 }
                 Event::Start(bytes_start) => {
                     if matches!(bytes_start.local_name().as_ref(), "tags") {
-                        tags = super::parse_tags(reader)?;
+                        parse_tags(reader, &mut tags)?;
                     }
                 }
                 Event::Text(bytes_text) => {

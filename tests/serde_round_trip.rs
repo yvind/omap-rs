@@ -50,7 +50,7 @@ struct ReferenceGraph {
 }
 
 fn reference_graph(map: &Omap) -> ReferenceGraph {
-    use omap::symbols::{PublicOrPrivateSymbol, Symbol, SymbolId};
+    use omap::symbols::{Component, Symbol, SymbolId};
 
     let colors = map
         .color_set
@@ -94,16 +94,16 @@ fn reference_graph(map: &Omap) -> ReferenceGraph {
             let ids: Vec<Option<SymbolId>> = match symbol {
                 Symbol::CombinedArea(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => id.map(SymbolId::from),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 Symbol::CombinedLine(combined) => combined
                     .components()
-                    .map(|part| match part {
-                        PublicOrPrivateSymbol::Public(id) => Some(SymbolId::from(*id)),
-                        PublicOrPrivateSymbol::Private(_) => None,
+                    .map(|component| match component {
+                        Component::Public(id) => id.map(SymbolId::from),
+                        Component::Private(_) => None,
                     })
                     .collect(),
                 _ => return None,
@@ -146,6 +146,21 @@ fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
             "{name}: the restored map must validate"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn tags_survive() -> TestResult {
+    let mut map = sample_map()?;
+    let object = map.iter_all_objects_mut().next().expect("has an object");
+    let _old = object
+        .tags_mut()
+        .insert("key".to_owned(), "value".to_owned());
+
+    let json = serde_json::to_string(&map).expect("serialize");
+    let restored: Omap = serde_json::from_str(&json).expect("deserialize");
+
+    assert!(map.iter_all_objects().eq(restored.iter_all_objects()));
     Ok(())
 }
 

@@ -49,10 +49,10 @@ pub enum Section {
     FillPattern,
     /// A fill-pattern point symbol.
     FillPatternPoint,
-    /// A combined-symbol private part.
-    PrivatePart,
-    /// A skipped combined-symbol part.
-    SkippedPart,
+    /// A combined-symbol private component.
+    PrivateComponent,
+    /// A skipped combined-symbol component.
+    SkippedComponent,
     /// A color set.
     ColorSet,
     /// A color definition.
@@ -71,6 +71,8 @@ pub enum Section {
     CoordinateWrapper,
     /// A map part.
     MapPart,
+    /// The `view` section.
+    View,
 }
 
 /// A coordinate component required while parsing geometry.
@@ -210,21 +212,18 @@ pub enum Error {
     /// The declared symbol count does not match the parsed symbols.
     #[error("symbol count does not match parsed symbols")]
     SymbolCountMismatch,
-    /// A non-combined symbol declares combined-symbol components.
-    #[error("components found in non-combined symbol")]
-    ComponentsInNonCombinedSymbol,
     /// A fill pattern has an unknown type value.
     #[error("unknown fill pattern type {0}")]
     UnknownFillPatternType(u8),
     /// A point fill pattern is missing its point symbol.
     #[error("missing point symbol in point fill pattern")]
     MissingPointPatternSymbol,
-    /// A private combined-symbol part has an unknown symbol type.
-    #[error("unknown private part symbol type {0}")]
-    UnknownPrivatePartSymbolType(u8),
-    /// A private combined-symbol part is empty.
-    #[error("empty private combined-symbol part")]
-    EmptyPrivatePart,
+    /// A private combined-symbol component has an unknown symbol type.
+    #[error("unknown private component symbol type {0}")]
+    UnknownPrivateComponentSymbolType(u8),
+    /// A private combined-symbol component is empty.
+    #[error("empty private combined-symbol component")]
+    EmptyPrivateComponent,
     /// A color definition is missing its id.
     #[error("missing color id")]
     MissingColorId,
@@ -252,6 +251,12 @@ pub enum Error {
     /// A mid-symbol placement value is unknown.
     #[error("unknown mid-symbol placement")]
     UnknownMidSymbolPlacement,
+    /// An element that should have only text in it has another element.
+    #[error("found an element where there should be only text")]
+    ElementInText,
+    /// A template has an unknown type.
+    #[error("unknown template type {0:?}")]
+    UnknownTemplateType(String),
     /// A template-related error.
     #[error("Template error")]
     TemplateError,

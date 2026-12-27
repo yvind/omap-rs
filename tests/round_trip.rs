@@ -1,302 +1,461 @@
-//! Test that read - write - read does not change the map
+//! Reading and writing a map keeps everything the file says.
+//!
+//! The files are compared as trees. Only these may differ:
+//!
+//! - how a number is written, such as `0.35` and `0.350`;
+//! - an attribute that is missing where its value is Mapper's default, see
+//!   [`Node::attribute`];
+//! - values computed from others in the file, by a rounding error, see
+//!   [`Node::computed`];
+//! - what says nothing or is written in several ways, see [`Node::normalize`];
+//! - `<undo>`, `<redo>` and `<print>`, which the crate ignores;
+//! - which part is current, which it also ignores.
+//!
+//! Set `OMAP_TEST_MAPS` to a folder to also check every `.omap` file in it.
 
 #![cfg(feature = "xml")]
 
-/// What a test returns: any error fails it.
-type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+#[path = "common/local_maps.rs"]
+mod local_maps;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write as _,
+};
+
+use omap::xml::{Error, Section};
+use quick_xml::{
+    Reader, XmlVersion,
+    events::{BytesStart, Event},
+};
+
+#[derive(Debug, Default)]
+struct Node {
+    name: String,
+    attributes: BTreeMap<String, String>,
+    /// The attributes computed from others, which may be rounded.
+    computed: Vec<&'static str>,
+    text: String,
+    children: Vec<Self>,
+}
+
+const IGNORED: [&str; 3] = ["undo", "redo", "print"];
+
+/// Elements that have only elements in them, or nothing but a line break.
+const INDENTED: [&str; 3] = ["objects", "templates", "colors"];
+
+/// Attributes that are text even if they look like a number.
+const TEXT: [&str; 4] = ["code", "name", "k", "version"];
+
+/// What a missing attribute means, as `(element, attribute, value)`. Others
+/// mean `false`.
+const DEFAULTS: [(&str, &str, &str); 4] = [
+    ("line_symbol", "scale_dash_symbol", "true"),
+    ("georeferencing", "auxiliary_scale_factor", "1"),
+    ("namedcolor", "screen_angle", "0"),
+    ("namedcolor", "screen_frequency", "0"),
+];
+
+/// How far apart two computed values can be. Coordinates have 3 decimals, as
+/// do the parts of a color.
+const ROUNDING: f64 = 0.002;
+
+impl Node {
+    fn open(tag: &BytesStart<'_>) -> Self {
+        let attributes = tag
+            .attributes()
+            .map(|attribute| {
+                let attribute = attribute.expect("an attribute");
+                let value = attribute
+                    .normalized_value(XmlVersion::Explicit1_0)
+                    .expect("escaped as XML");
+                (
+                    attribute.key.local_name().as_ref().to_owned(),
+                    value.into_owned(),
+                )
+            })
+            .collect();
+        Self {
+            name: tag.local_name().as_ref().to_owned(),
+            attributes,
+            ..Self::default()
+        }
+    }
+
+    /// The document, without [`IGNORED`].
+    fn parse(xml: &[u8]) -> Self {
+        let mut reader = Reader::from_reader(xml);
+        reader.config_mut().expand_empty_elements = true;
+        let mut open = vec![Self::default()];
+        let mut buf = Vec::new();
+        loop {
+            let current = open.last_mut().expect("the document stays open");
+            match reader.read_event_into(&mut buf).expect("is XML") {
+                Event::Start(tag) => open.push(Self::open(&tag)),
+                Event::Text(text) => current
+                    .text
+                    .push_str(&text.xml_content(XmlVersion::Explicit1_0)),
+                Event::GeneralRef(entity) => {
+                    let entity = format!("&{};", entity.xml_content(XmlVersion::Explicit1_0));
+                    current
+                        .text
+                        .push_str(&quick_xml::escape::unescape(&entity).expect("is known"));
+                }
+                Event::End(_) => {
+                    let mut node = open.pop().expect("was opened");
+                    node.normalize();
+                    let parent = open.last_mut().expect("the document stays open");
+                    // Mapper writes a `<barrier>` of its own around the undo steps.
+                    let is_empty = node.name == "barrier" && node.children.is_empty();
+                    if !is_empty && !IGNORED.contains(&node.name.as_str()) {
+                        parent.children.push(node);
+                    }
+                }
+                Event::Eof => {
+                    let mut document = open.pop().expect("the document");
+                    document.normalize();
+                    return document;
+                }
+                _ => (),
+            }
+            buf.clear();
+        }
+    }
+
+    /// Removes what makes no difference.
+    fn normalize(&mut self) {
+        if !self.children.is_empty() || INDENTED.contains(&self.name.as_str()) {
+            self.text.clear();
+        }
+        match self.name.as_str() {
+            // Refers to templates by number, in any order. One left out is not
+            // visible, and opaque.
+            "map_view" => {
+                for templates in &mut self.children {
+                    if templates.name != "templates" {
+                        continue;
+                    }
+                    templates.children.retain(|template| {
+                        template.attribute("visible") == "true"
+                            || template.attribute("opacity").parse() != Ok(1.)
+                    });
+                    templates
+                        .children
+                        .sort_by_key(|template| template.attribute("template").parse::<u32>().ok());
+                    let _count = templates.attributes.remove("count");
+                }
+            }
+            // A UTM zone is in the north unless it says otherwise.
+            "projected_crs" if self.attribute("id") == "UTM" => {
+                for child in &mut self.children {
+                    if child.name == "parameter" && !child.text.contains(['N', 'S']) {
+                        child.text.push_str(" N");
+                    }
+                }
+            }
+            "color" => {
+                let is_given =
+                    |child: &Self| child.name == "cmyk" && child.attribute("method") == "custom";
+                if !self.children.iter().any(is_given) {
+                    self.computed.extend(["c", "m", "y", "k"]);
+                }
+            }
+            "rgb" if self.attribute("method") != "custom" => self.computed.extend(["r", "g", "b"]),
+            "passpoint" => self.computed.push("error"),
+            // A path ends at the last point, whether its flags say so or not. A
+            // curve cannot start there.
+            "coords" => {
+                let (before, last) = self.text.rsplit_once(';').map_or(("", ""), |(coords, _)| {
+                    coords.rsplit_once(';').unwrap_or(("", coords))
+                });
+                let last: Vec<_> = last.split_whitespace().collect();
+                if let [x, y, flags] = last[..] {
+                    let flags = flags.parse::<u8>().expect("is a number") & !(16 | 1);
+                    self.text = format!("{before};{x} {y} {flags};");
+                } else if let [x, y] = last[..] {
+                    self.text = format!("{before};{x} {y} 0;");
+                }
+            }
+            // How to place a mid or dash symbol, without one.
+            "line_symbol" => {
+                let has = |name| self.children.iter().any(|child| child.name == name);
+                let (has_mid, has_dash) = (has("mid_symbol"), has("dash_symbol"));
+                self.attributes.retain(|name, _| {
+                    let is_of_mid =
+                        name.contains("mid_symbol") || name == "show_at_least_one_symbol";
+                    (has_mid || !is_of_mid) && (has_dash || !name.contains("dash_symbol"))
+                });
+            }
+            // Mapper writes a pattern for lines too. One that is neither turned nor
+            // moved says nothing.
+            "object" if self.attribute("type") == "1" => self.children.retain(|child| {
+                child.name != "pattern"
+                    || child.attribute("rotation").parse() != Ok(0.)
+                    || child
+                        .children
+                        .iter()
+                        .any(|origin| ["x", "y"].map(|name| origin.attribute(name)) != ["0", "0"])
+            }),
+            // A code is compared by its numbers.
+            "symbol" => {
+                if let Some(code) = self.attributes.get_mut("code") {
+                    *code = code.trim_end_matches(".0").to_owned();
+                    if code.is_empty() {
+                        *code = "0".to_owned();
+                    }
+                }
+            }
+            "parts" => {
+                self.attributes.remove("current");
+            }
+            _ => (),
+        }
+    }
+
+    fn attribute(&self, name: &str) -> &str {
+        let default = DEFAULTS
+            .iter()
+            .find(|(element, attribute, _)| *element == self.name && *attribute == name)
+            .map_or("false", |(_, _, value)| *value);
+        self.attributes.get(name).map_or(default, String::as_str)
+    }
+
+    fn has_same(&self, name: &str, other: &Self) -> bool {
+        let (a, b) = (self.attribute(name), other.attribute(name));
+        if a == b {
+            return true;
+        }
+        let (Ok(a), Ok(b)) = (a.parse::<f64>(), b.parse::<f64>()) else {
+            return false;
+        };
+        let allowed = if self.computed.contains(&name) {
+            ROUNDING
+        } else {
+            0.
+        };
+        !TEXT.contains(&name) && (a - b).abs() <= allowed
+    }
+}
+
+/// The differences by kind, with how often each is found and an example.
+type Differences = BTreeMap<String, (usize, String)>;
+
+fn report(found: &mut Differences, kind: String, before: &str, after: &str) {
+    let short = |text: &str| text.chars().take(160).collect::<String>();
+    let example = format!("{} -> {}", short(before), short(after));
+    found.entry(kind).or_insert((0, example)).0 += 1;
+}
+
+fn compare(path: &str, before: &Node, after: &Node, found: &mut Differences) {
+    let names: BTreeSet<_> = before
+        .attributes
+        .keys()
+        .chain(after.attributes.keys())
+        .collect();
+    for name in names {
+        if !before.has_same(name, after) {
+            report(
+                found,
+                format!("{path} {name}"),
+                before.attribute(name),
+                after.attribute(name),
+            );
+        }
+    }
+    if before.text != after.text {
+        report(found, format!("{path} text"), &before.text, &after.text);
+    }
+
+    // Children are compared in order, but by name, so that a missing one does
+    // not shift the rest.
+    let names: BTreeSet<_> = before
+        .children
+        .iter()
+        .chain(&after.children)
+        .map(|child| child.name.as_str())
+        .collect();
+    for name in names {
+        let named = |node: &'_ Node| {
+            node.children
+                .iter()
+                .enumerate()
+                .filter(|(_, child)| child.name == name)
+                .map(|(index, _)| index)
+                .collect::<Vec<_>>()
+        };
+        let (a, b) = (named(before), named(after));
+        let path = format!("{path}/{name}");
+        if a.len() != b.len() {
+            report(
+                found,
+                format!("{path} number of elements"),
+                &a.len().to_string(),
+                &b.len().to_string(),
+            );
+        }
+        for (&a, &b) in a.iter().zip(&b) {
+            compare(&path, &before.children[a], &after.children[b], found);
+        }
+    }
+}
+
+/// What reading and writing `file` changes, or an empty string.
+fn changes(file: &[u8]) -> String {
+    let map = omap::xml::read(file).expect("reads");
+    let mut written = Vec::new();
+    let warnings = omap::xml::write(&map, &mut written).expect("writes");
+    assert_eq!(warnings, [], "of writing what was read");
+
+    let mut found = Differences::new();
+    compare("", &Node::parse(file), &Node::parse(&written), &mut found);
+    let mut report = String::new();
+    for (kind, (times, example)) in found {
+        writeln!(report, "{times:6} x {kind}: {example}").expect("a string takes text");
+    }
+    report
+}
+
+fn assert_lossless(file: &[u8]) {
+    let changes = changes(file);
+    assert!(changes.is_empty(), "written differently:\n{changes}");
+}
 
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
 const ISOM_10000: &[u8] = include_bytes!("../src/default_maps/isom_10000.omap");
 const ISSPROM_4000: &[u8] = include_bytes!("../src/default_maps/issprom_4000.omap");
 const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
+const UNUSUAL_VALUES: &[u8] = include_bytes!("unusual_values.omap");
 
-fn corpus() -> [(&'static str, &'static [u8]); 4] {
-    [
-        ("isom_15000", ISOM_15000),
-        ("isom_10000", ISOM_10000),
-        ("issprom_4000", ISSPROM_4000),
-        ("from_path", FROM_PATH),
-    ]
+#[test]
+fn isom_15000() {
+    assert_lossless(ISOM_15000);
 }
 
-fn round_trip(bytes: &[u8]) -> TestResult<Vec<u8>> {
-    let map = omap::xml::read(bytes)?;
-    let mut out = Vec::new();
-    omap::xml::write(&map, &mut out)?;
-    Ok(out)
+#[test]
+fn isom_10000() {
+    assert_lossless(ISOM_10000);
 }
 
-/// The interior of every `<name ...>` start tag, excluding the angle brackets.
-fn start_tags<'a>(xml: &'a str, name: &str) -> Vec<&'a str> {
-    let needle = format!("<{name}");
-    let mut out = Vec::new();
-    let mut offset = 0;
-    while let Some(pos) = xml[offset..].find(&needle) {
-        let start = offset + pos + needle.len();
-        offset = start;
-        if !matches!(xml[start..].chars().next(), Some(' ' | '>' | '/')) {
-            continue;
-        }
-        if let Some(end) = xml[start..].find('>') {
-            out.push(&xml[start..start + end]);
-        }
-    }
-    out
+#[test]
+fn issprom_4000() {
+    assert_lossless(ISSPROM_4000);
 }
 
-/// The value of `name="..."` in a start tag, matching whole attribute names
-/// only so that `symbol` does not match inside `is_helper_symbol`.
-fn attr(tag: &str, name: &str) -> Option<String> {
-    let needle = format!("{name}=\"");
-    let mut offset = 0;
-    while let Some(pos) = tag[offset..].find(&needle) {
-        let at = offset + pos;
-        offset = at + needle.len();
-        let preceded_by_boundary = at == 0 || tag.as_bytes()[at - 1] == b' ';
-        if !preceded_by_boundary {
-            continue;
-        }
-        let rest = &tag[offset..];
-        return rest.find('"').map(|end| rest[..end].to_owned());
-    }
-    None
+#[test]
+fn from_path() {
+    assert_lossless(FROM_PATH);
 }
 
-fn sorted<T: Ord>(mut values: Vec<T>) -> Vec<T> {
-    values.sort();
-    values
+/// What Mapper can write, but none of the maps above has.
+#[test]
+fn unusual_values() {
+    assert_lossless(UNUSUAL_VALUES);
 }
 
-/// The `<name> … </name>` region, so that the `undo` and `redo` histories --
-/// which this crate deliberately discards -- are not mistaken for map content.
-fn section<'a>(xml: &'a str, name: &str) -> &'a str {
-    let Some(open) = xml
-        .find(&format!("<{name} "))
-        .or_else(|| xml.find(&format!("<{name}>")))
-    else {
-        return "";
+#[test]
+fn writing_what_was_written_gives_the_same_bytes() {
+    let write = |file: &[u8]| {
+        let mut written = Vec::new();
+        let map = omap::xml::read(file).expect("reads");
+        omap::xml::write(&map, &mut written).expect("writes");
+        written
     };
-    let close = xml[open..]
-        .find(&format!("</{name}>"))
-        .map_or(xml.len(), |end| open + end);
-    &xml[open..close]
-}
-
-/// `Code` is three integers, so `603.0` and `603` are the same code and the
-/// writer emits the shorter form. Compare on that normal form.
-fn normalized_code(code: &str) -> String {
-    let mut parts: Vec<&str> = code.split('.').collect();
-    while parts.len() > 1 && parts.last() == Some(&"0") {
-        parts.pop();
-    }
-    parts.join(".")
-}
-
-fn only_differences<T: Clone + Ord>(left: &[T], right: &[T]) -> (Vec<T>, Vec<T>) {
-    let missing = left
-        .iter()
-        .filter(|v| !right.contains(v))
-        .cloned()
-        .collect();
-    let added = right
-        .iter()
-        .filter(|v| !left.contains(v))
-        .cloned()
-        .collect();
-    (missing, added)
-}
-
-/// Symbol file index -> symbol code, for the top-level symbols of one document.
-/// Only top-level symbols carry an `id` attribute; sub-symbols and private
-/// combined-symbol parts do not.
-fn symbol_codes(xml: &str) -> std::collections::HashMap<String, String> {
-    start_tags(section(xml, "symbols"), "symbol")
-        .into_iter()
-        .filter_map(|tag| {
-            Some((
-                attr(tag, "id")?,
-                normalized_code(&attr(tag, "code").unwrap_or_default()),
-            ))
-        })
-        .collect()
-}
-
-/// Every symbol reference in the document, resolved to the referenced symbol's
-/// code so the comparison survives the write path's sort-by-code reordering.
-/// A reference that resolves to nothing is reported verbatim (`-1`, typically).
-fn references(xml: &str, scope: &str, element: &str) -> Vec<String> {
-    let codes = symbol_codes(xml);
-    start_tags(section(xml, scope), element)
-        .into_iter()
-        .filter_map(|tag| attr(tag, "symbol"))
-        .map(|id| codes.get(&id).cloned().unwrap_or(id))
-        .collect()
-}
-
-#[test]
-fn bundled_templates_number_symbols_in_file_order() {
-    for (name, bytes) in [
-        ("isom_15000", ISOM_15000),
-        ("isom_10000", ISOM_10000),
-        ("issprom_4000", ISSPROM_4000),
+    for file in [
+        ISOM_15000,
+        ISOM_10000,
+        ISSPROM_4000,
+        FROM_PATH,
+        UNUSUAL_VALUES,
     ] {
-        let xml = std::str::from_utf8(bytes).expect("bundled maps use UTF-8");
-        let ids = start_tags(section(xml, "symbols"), "symbol")
-            .into_iter()
-            .filter_map(|tag| attr(tag, "id"));
-        for (position, id) in ids.enumerate() {
-            assert_eq!(
-                id.parse(),
-                Ok(position),
-                "{name}: Mapper expects each symbol ID to match its position in the file"
-            );
+        let first = write(file);
+        assert!(write(&first) == first);
+    }
+}
+
+/// Reading them as defaults would lose them when the map is written.
+#[test]
+fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let read = |file: &str| omap::xml::read(file.as_bytes());
+
+    let unknown = file.replace("OgrTemplate", "NewTemplate");
+    assert!(matches!(
+        read(&unknown),
+        Err(Error::UnknownTemplateType(name)) if name == "NewTemplate"
+    ));
+    let short_matrix = file.replacen("<element ", "<x ", 1);
+    assert!(matches!(read(&short_matrix), Err(Error::TemplateError)));
+    for (cut_at, section) in [
+        ("<templates count=\"5\"", Section::Map),
+        ("<defaults", Section::Templates),
+        ("<grid", Section::View),
+        ("<map opacity", Section::View),
+        ("<ref template", Section::View),
+    ] {
+        let (cut, _) = file.split_once(cut_at).expect("is in the file");
+        assert!(
+            matches!(read(cut), Err(Error::UnexpectedEof(found)) if found == section),
+            "cut at {cut_at}"
+        );
+    }
+
+    let with_notes = |notes: &str| {
+        let (before, rest) = file.split_once("<notes>").expect("has notes");
+        let (_, after) = rest.split_once("</notes>").expect("has notes");
+        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|map| map.notes)
+    };
+    assert_eq!(
+        with_notes("a<!-- not this -->b<![CDATA[<c>]]>&amp;").expect("reads"),
+        "ab<c>&"
+    );
+    assert!(matches!(with_notes("&nope;"), Err(Error::EscapeError(_))));
+    assert!(matches!(with_notes("a<b>c</b>"), Err(Error::ElementInText)));
+
+    let without = file.replace("<notes>", "<x>").replace("</notes>", "</x>");
+    assert!(read(&without).is_ok(), "notes can be left out");
+}
+
+/// Real maps, which cannot be checked in.
+#[test]
+fn local_maps() {
+    let mut report = String::new();
+    for path in local_maps::local_maps("omap") {
+        let changes = changes(&std::fs::read(&path).expect("is readable"));
+        if !changes.is_empty() {
+            writeln!(report, "{}\n{changes}", path.display()).expect("a string takes text");
         }
     }
+    assert!(report.is_empty(), "written differently:\n{report}");
 }
 
+/// The view centre and a text shadow's offset are y up in the map, as the
+/// objects are, and y down in the file.
 #[test]
-fn writing_is_a_fixed_point() -> TestResult {
-    for (name, bytes) in corpus() {
-        let first = round_trip(bytes)?;
-        let second = round_trip(&first)?;
-        assert_eq!(
-            first.len(),
-            second.len(),
-            "{name}: second write changed length, so a reference did not survive the round trip"
-        );
-        assert!(
-            first == second,
-            "{name}: writing is not idempotent from the second generation"
-        );
-    }
-    Ok(())
-}
+fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
+    use omap::Code;
+    use omap::symbols::{Framing, FramingMode, TextSymbol};
+    let mut map = omap::Omap::new(std::num::NonZeroU32::new(15_000).expect("nonzero"));
+    map.view.view_centre = geo_types::Coord { x: 1., y: 2. };
+    let mut label = TextSymbol::new(Code::new(900, 0, 0), "Label");
+    label.framing = Some(Framing {
+        mode: FramingMode::Shadow,
+        color: omap::colors::SymbolColor::RegistrationBlack,
+        shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
+        ..Framing::default()
+    });
+    let label = map.symbol_set.add_text_symbol(label);
 
-#[test]
-fn colors_survive_the_round_trip() -> TestResult {
-    for (name, bytes) in corpus() {
-        let original = String::from_utf8_lossy(bytes).into_owned();
-        let written = round_trip(bytes)?;
-        let written = String::from_utf8_lossy(&written).into_owned();
+    let mut out = Vec::new();
+    omap::xml::write(&map, &mut out).expect("writes");
+    let xml = String::from_utf8(out.clone()).expect("is UTF-8");
+    assert!(xml.contains(r#"position_y="-2000""#), "{xml}");
+    assert!(xml.contains(r#"shadow_y_offset="-250""#), "{xml}");
 
-        let original_colors = start_tags(&original, "color");
-        let written_colors = start_tags(&written, "color");
-        assert_eq!(
-            original_colors.len(),
-            written_colors.len(),
-            "{name}: colour count changed"
-        );
-
-        let names = |tags: &[&str]| {
-            sorted(
-                tags.iter()
-                    .filter_map(|tag| Some((attr(tag, "priority")?, attr(tag, "name")?)))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            names(&original_colors),
-            names(&written_colors),
-            "{name}: colour names or priorities changed"
-        );
-
-        let components = |xml: &str| {
-            sorted(
-                start_tags(xml, "component")
-                    .into_iter()
-                    .filter_map(|tag| attr(tag, "spotcolor"))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        assert_eq!(
-            components(&original),
-            components(&written),
-            "{name}: mixed-colour spot references changed"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn symbols_survive_the_round_trip() -> TestResult {
-    for (name, bytes) in corpus() {
-        let original = String::from_utf8_lossy(bytes).into_owned();
-        let written = round_trip(bytes)?;
-        let written = String::from_utf8_lossy(&written).into_owned();
-
-        let identity = |xml: &str| {
-            sorted(
-                start_tags(section(xml, "symbols"), "symbol")
-                    .into_iter()
-                    .filter(|tag| attr(tag, "id").is_some())
-                    .filter_map(|tag| {
-                        Some((
-                            attr(tag, "type")?,
-                            normalized_code(&attr(tag, "code")?),
-                            attr(tag, "name").unwrap_or_default(),
-                        ))
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let (missing, added) = only_differences(&identity(&original), &identity(&written));
-        assert!(
-            missing.is_empty() && added.is_empty(),
-            "{name}: the set of top-level symbols changed\n  lost: {missing:?}\n  gained: {added:?}"
-        );
-
-        let live = |xml: &str| {
-            sorted(
-                references(xml, "symbols", "part")
-                    .into_iter()
-                    .filter(|reference| reference != "-1")
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let (missing, added) = only_differences(&live(&original), &live(&written));
-        assert!(
-            missing.is_empty() && added.is_empty(),
-            "{name}: combined-symbol component references changed\n  lost: {missing:?}\n  gained: {added:?}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn objects_survive_the_round_trip() -> TestResult {
-    for (name, bytes) in corpus() {
-        let original = String::from_utf8_lossy(bytes).into_owned();
-        let written = round_trip(bytes)?;
-        let written = String::from_utf8_lossy(&written).into_owned();
-
-        assert_eq!(
-            sorted(references(&original, "parts", "object")),
-            sorted(references(&written, "parts", "object")),
-            "{name}: the symbols referenced by objects changed"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn no_reference_degrades_to_the_unknown_sentinel() -> TestResult {
-    for (name, bytes) in corpus() {
-        let original = String::from_utf8_lossy(bytes).into_owned();
-        let written = round_trip(bytes)?;
-        let written = String::from_utf8_lossy(&written).into_owned();
-
-        let dangling = |xml: &str, scope: &str, element: &str| {
-            start_tags(section(xml, scope), element)
-                .into_iter()
-                .filter(|tag| attr(tag, "symbol").as_deref() == Some("-1"))
-                .count()
-        };
-        for (scope, element) in [("parts", "object"), ("symbols", "part")] {
-            assert!(
-                dangling(&written, scope, element) <= dangling(&original, scope, element),
-                "{name}: writing turned a live <{element}> symbol reference into -1"
-            );
-        }
-    }
-    Ok(())
+    let again = omap::xml::read(out.as_slice()).expect("reads");
+    assert_eq!(again.view.view_centre, map.view.view_centre);
+    let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
+        panic!("no text symbol");
+    };
+    let label = map.symbol_set.text_symbol(label).expect("was added");
+    assert_eq!(text.framing, label.framing);
 }

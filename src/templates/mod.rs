@@ -3,12 +3,13 @@ mod template_transform;
 
 pub use template::{
     GdalTemplate, ImageTemplate, MapTemplate, OgrTemplate, Template, TemplateCommon, TrackTemplate,
+    VectorGeoreferencing,
 };
-pub use template_transform::{
-    AdjustmentState, Matrix3x3, PassPoint, TemplateTransform, TemplateTransformations,
-};
+pub use template_transform::{Matrix3x3, PassPoint, TemplateTransform, TemplateTransformations};
 
-use crate::{NonNegativeF64, Result, view::TemplateVisibility};
+use geo_types::Coord;
+
+use crate::{NonNegativeF64, Result, Transformable, view::TemplateVisibility};
 
 /// Default display settings for newly added templates.
 #[derive(Debug, Clone)]
@@ -49,42 +50,30 @@ pub struct TemplateEntry {
 #[derive(Debug, Default, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Templates {
-    /// The template entries, ordered back-to-front.
-    /// A [`TemplateEntry`] is a [Template] and [`TemplateVisibility`]
-    pub entries: Vec<TemplateEntry>,
-    /// Index of the first [Template] that is drawn in front of the map.
-    /// Templates with `index >= first_front_template` are in front of the map.
-    pub first_front_template: u32,
+    /// The templates behind the map, ordered back-to-front.
+    pub behind: Vec<TemplateEntry>,
+    /// The templates in front of the map, ordered back-to-front.
+    pub in_front: Vec<TemplateEntry>,
     /// Default rendering parameters shown in the template setup dialog.
     pub defaults: TemplateDefaults,
 }
 
 impl Templates {
-    /// Transform all non-georeferenced templates in map coordinates.
-    pub fn transform<F>(&mut self, transform: F)
-    where
-        F: Fn(geo_types::Coord) -> geo_types::Coord,
-    {
-        for entry in &mut self.entries {
-            entry.template.transform(&transform);
-        }
+    /// Every template, ordered back-to-front.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &TemplateEntry> {
+        self.behind.iter().chain(&self.in_front)
     }
 
-    /// Try to transform all non-georeferenced templates in map coordinates.
-    ///
-    /// # Errors
-    ///
-    /// Returns any error produced by `transform`. The collection is unchanged
-    /// on failure.
-    pub fn try_transform<E, F>(&mut self, transform: F) -> Result<(), E>
-    where
-        F: Fn(geo_types::Coord) -> Result<geo_types::Coord, E>,
-    {
-        let mut transformed = self.clone();
-        for entry in &mut transformed.entries {
-            entry.template.try_transform(&transform)?;
-        }
-        *self = transformed;
-        Ok(())
+    /// Every template, ordered back-to-front, to change.
+    pub fn iter_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut TemplateEntry> {
+        self.behind.iter_mut().chain(&mut self.in_front)
+    }
+}
+
+/// Georeferenced templates are left where they are.
+impl Transformable for Templates {
+    fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
+        self.iter_mut()
+            .try_for_each(|entry| entry.template.try_transform(&transform))
     }
 }
