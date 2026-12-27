@@ -55,15 +55,17 @@ impl IndexEntry for SymbolIndexEntry {
 /// The largest symbol number a [`Code`] can hold.
 const MAX_NUMBER: i32 = u16::MAX as i32 * 1000 + 999;
 
-/// The code of the symbol the file numbers `number`.
-pub fn code(number: i32) -> Code {
-    let number = number.max(0);
-    Code::new(
-        u16::try_from(number / 1000).unwrap_or(u16::MAX),
-        // Below 1000.
-        (number % 1000) as u16,
-        0,
-    )
+impl Code {
+    /// The code for the symbol number `number` of an OCAD file.
+    pub(super) fn from_ocad(number: i32) -> Self {
+        let number = number.max(0);
+        Self::new(
+            u16::try_from(number / 1000).unwrap_or(u16::MAX),
+            // Below 1000.
+            (number % 1000) as u16,
+            0,
+        )
+    }
 }
 
 /// The file's symbol numbers, the symbols they name, and what the file says
@@ -157,7 +159,7 @@ impl Reader<'_> {
         base: &BaseSymbol,
         cursor: &mut Cursor<&[u8]>,
     ) -> Result<Option<ReadSymbol>> {
-        let common = common(base);
+        let common = SymbolCommon::from_ocad(base);
         if !(1..=MAX_NUMBER).contains(&base.number) {
             self.warnings
                 .symbol(common.code, Issue::SymbolNumberOutOfRange);
@@ -171,7 +173,7 @@ impl Reader<'_> {
             symbol_type::RECTANGLE => ReadSymbol::new(self.rectangle_symbol(common, cursor)?),
             other => {
                 self.warnings.add(Warning::UnsupportedSymbolType {
-                    code: code(base.number),
+                    code: Code::from_ocad(base.number),
                     symbol_type: other,
                 });
                 return Ok(None);
@@ -181,16 +183,18 @@ impl Reader<'_> {
     }
 }
 
-/// The fields every symbol has.
-fn common(base: &BaseSymbol) -> SymbolCommon {
-    SymbolCommon {
-        name: base.name(),
-        code: code(base.number),
-        description: String::new(),
-        is_helper_symbol: false,
-        is_hidden: base.status & BaseSymbol::HIDDEN != 0,
-        is_protected: base.status & BaseSymbol::PROTECTED != 0,
-        custom_icon: icon::to_custom(&base.icon),
+impl SymbolCommon {
+    /// The fields every symbol has.
+    fn from_ocad(base: &BaseSymbol) -> Self {
+        Self {
+            name: base.name(),
+            code: Code::from_ocad(base.number),
+            description: String::new(),
+            is_helper_symbol: false,
+            is_hidden: base.status & BaseSymbol::HIDDEN != 0,
+            is_protected: base.status & BaseSymbol::PROTECTED != 0,
+            custom_icon: icon::to_custom(&base.icon),
+        }
     }
 }
 

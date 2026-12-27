@@ -91,7 +91,7 @@ fn saving_and_opening_report_what_is_lost() {
 
     assert!(written.contains(r#"<objects count="0">"#), "{written}");
     assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].to_string().contains("without any geometry"));
+    assert!(warnings[0].to_string().contains("without geometry"));
     assert_eq!(reading.warnings, []);
     assert_eq!(reading.map.iter_all_objects().count(), 0);
 }

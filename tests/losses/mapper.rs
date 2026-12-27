@@ -33,7 +33,7 @@ fn the_layout_of_text_that_mapper_lacks_is_left_out() {
     let (read, warnings) = symbol_through("omap", changed, &empty_map());
     assert_warns(
         &warnings,
-        &["along a path", "weight", "word spacing", "indents"],
+        &["line text symbols", "weight", "word spacing", "indents"],
     );
     assert_eq!(read, text.into());
 
@@ -61,7 +61,7 @@ fn framing_that_mapper_lacks_is_left_out() {
         ..Framing::default()
     });
     let (read, warnings) = symbol_through("omap", rectangle, &empty_map());
-    assert_warns(&warnings, &["rectangle that frames"]);
+    assert_warns(&warnings, &["text with a rectangle"]);
     assert_eq!(read, text.clone().into());
 
     let round = framed(Framing {
@@ -69,14 +69,14 @@ fn framing_that_mapper_lacks_is_left_out() {
         ..Framing::default()
     });
     let (read, warnings) = symbol_through("omap", round, &empty_map());
-    assert_warns(&warnings, &["only be mitered"]);
+    assert_warns(&warnings, &["only supports miter joins"]);
     assert_eq!(read, framed(Framing::default()).into());
 
     let mut map = empty_map();
     let mut text = text;
     text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
     map.symbol_set.add_text_symbol(text);
-    assert_warns(&through("omap", &map).1, &["point symbol that frames"]);
+    assert_warns(&through("omap", &map).1, &["text with a point symbol"]);
 }
 
 #[test]
@@ -127,7 +127,10 @@ fn a_rectangle_becomes_a_closed_line() {
         add(&mut map, rectangle);
 
         let (map, warnings) = through("omap", &map);
-        assert_warns(&warnings, &["became a line symbol", "the grid"]);
+        assert_warns(
+            &warnings,
+            &["written as a line symbol", "grids in rectangles"],
+        );
         let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
             panic!("no line");
         };
@@ -178,7 +181,7 @@ fn the_layer_of_an_imported_object_is_left_out() {
     let mut object = PointObject::new(None, Point::new(0., 0.));
     object.extras.layer = Some("walls".to_owned());
     let (map, warnings) = through("omap", &map_with(object));
-    assert_warns(&warnings, &["imported from"]);
+    assert_warns(&warnings, &["import layers"]);
     let object = map.iter_all_objects().next().expect("is kept");
     assert_eq!(object.extras().layer, None);
 }
@@ -188,7 +191,7 @@ fn a_hidden_object_becomes_visible() {
     let mut object = PointObject::new(None, Point::new(0., 0.));
     object.extras.is_hidden = true;
     let (map, warnings) = through("omap", &map_with(object));
-    assert_warns(&warnings, &["cannot hide a single object"]);
+    assert_warns(&warnings, &["cannot hide single objects"]);
     let object = map.iter_all_objects().next().expect("is kept");
     assert!(!object.extras().is_hidden);
 }
@@ -208,7 +211,7 @@ fn a_second_mid_symbol_is_left_out() {
         }),
         &empty_map(),
     );
-    assert_warns(&warnings, &["the second mid symbol was left out"]);
+    assert_warns(&warnings, &["second mid symbol"]);
     assert_eq!(read, line.into());
 }
 
@@ -226,7 +229,7 @@ fn outer_dashes_of_their_own_length_become_full_or_half() {
             break_length: mm(0.),
         };
         let (read, warnings) = symbol_through("omap", line(custom), &empty_map());
-        assert_warns(&warnings, &["first and last dashes"]);
+        assert_warns(&warnings, &["dashes at the line ends"]);
         assert_eq!(read, line(nearest).into());
     }
 }
@@ -242,7 +245,7 @@ fn symbols_stop_shrinking_along_a_line() {
         shrinks_width: false,
     });
     let (read, warnings) = symbol_through("omap", shrinking, &empty_map());
-    assert_warns(&warnings, &["get smaller along the line"]);
+    assert_warns(&warnings, &["shrink symbols along a line"]);
     assert_eq!(read, line.into());
 }
 
@@ -255,7 +258,7 @@ fn point_symbols_that_are_switched_off_are_left_out() {
         ..SwitchedOffSymbols::default()
     }));
     let (read, warnings) = symbol_through("omap", off, &empty_map());
-    assert_warns(&warnings, &["switched off were left out"]);
+    assert_warns(&warnings, &["switched off point symbols"]);
     assert_eq!(read, line.into());
 }
 
@@ -263,8 +266,8 @@ fn point_symbols_that_are_switched_off_are_left_out() {
 fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
     for (marks, expected) in [
         (VertexMarks::BOTH, &[][..]),
-        (VertexMarks::CORNER, &["corner points from dash points"]),
-        (VertexMarks::DASH_POINT, &["corner points from dash points"]),
+        (VertexMarks::CORNER, &["corner points and dash points"]),
+        (VertexMarks::DASH_POINT, &["corner points and dash points"]),
     ] {
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
         assert!(path.set_vertex_marks(0, marks));
@@ -312,7 +315,7 @@ fn a_multiplied_color_covers_those_below_it() {
     color.blend_mode = BlendMode::Multiply;
     let _id = map.color_set.push(color);
     let (read, warnings) = through("omap", &map);
-    assert_warns(&warnings, &["cannot multiply a color"]);
+    assert_warns(&warnings, &["cannot multiply colors"]);
     let color = read.color_set.values().next().expect("is kept");
     assert_eq!(color.blend_mode(), BlendMode::Normal);
 }

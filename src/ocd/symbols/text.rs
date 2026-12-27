@@ -85,8 +85,7 @@ impl Reader<'_> {
         Ok(read)
     }
 
-    /// A symbol with what both kinds of text have, and the alignment its objects
-    /// get.
+    /// The part normal text and line text have in common, and the text alignment.
     fn basic_text(
         &mut self,
         common: SymbolCommon,
@@ -369,7 +368,8 @@ impl Writer<'_> {
         }
     }
 
-    /// An OCAD line text symbol, which has less than one for ordinary text.
+    /// An OCAD line text symbol. It has no line below, and cannot be framed by a
+    /// rectangle or a point symbol.
     fn line_text_symbol(
         &mut self,
         number: i32,
@@ -475,7 +475,6 @@ impl Writer<'_> {
             .and_then(|id| self.own_number.get(&id.into()))
         {
             written.point_symbol_on = 1;
-            // Numbers start at 1.
             written.point_symbol_number = number.unsigned_abs();
         }
         written

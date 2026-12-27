@@ -157,7 +157,7 @@ fn dashes_that_differ_are_reported() {
     let line =
         bordered(black, BorderStyle::SymmetricBorder { both }).with_dash_style(dashes(3., 1.));
     let (read, warnings) = line_through_ocad(line, &map);
-    assert_warns(&warnings, &["dashes of a line and its borders differ"]);
+    assert_warns(&warnings, &["same dashes for a line and its borders"]);
     assert_eq!(all_dashes(&read), [Some((2., 0.5)); 3]);
 
     let sides = BorderStyle::AsymmetricBorder {
@@ -165,7 +165,7 @@ fn dashes_that_differ_are_reported() {
         right: border(black, Some((5., 1.))),
     };
     let (read, warnings) = line_through_ocad(bordered(black, sides), &map);
-    assert_warns(&warnings, &["dashes of a line and its borders differ"]);
+    assert_warns(&warnings, &["same dashes for a line and its borders"]);
     assert_eq!(all_dashes(&read), [None, Some((2., 0.5)), Some((2., 0.5))]);
 
     let right = BorderStyle::AsymmetricBorder {
@@ -173,7 +173,7 @@ fn dashes_that_differ_are_reported() {
         right: border(black, Some((5., 1.))),
     };
     let (_, warnings) = line_through_ocad(bordered(black, right), &map);
-    assert_warns(&warnings, &["dashed right border alone"]);
+    assert_warns(&warnings, &["only the right border"]);
 }
 
 #[test]
@@ -185,10 +185,7 @@ fn caps_and_groups_of_a_line_with_borders_are_reported() {
         .with_join_style(JoinStyle::Round)
         .with_dash_style(pairs());
     let (_, warnings) = line_through_ocad(line, &map);
-    assert_warns(
-        &warnings,
-        &["flat caps and miter joins", "groups of dashes"],
-    );
+    assert_warns(&warnings, &["flat caps and miter joins", "dash groups"]);
 }
 
 #[test]
@@ -242,7 +239,7 @@ fn the_least_number_of_mid_symbols_is_kept() {
     assert_kept(line(true, 3, 3), &map);
 
     let (_, warnings) = line_through_ocad(line(true, 2, 1), &map);
-    assert_warns(&warnings, &["least number of mid symbols"]);
+    assert_warns(&warnings, &["minimum number of mid symbols"]);
 }
 
 #[test]
@@ -370,8 +367,11 @@ fn a_dash_symbol_that_changes_at_the_ends_is_reported() {
     };
     assert_warns(&warnings(line(false)), &[]);
     assert_warns(&warnings(ends(line(true))), &[]);
-    assert_warns(&warnings(line(true)), &["drawn at the line ends too"]);
-    assert_warns(&warnings(ends(line(false))), &["left out at the line ends"]);
+    assert_warns(&warnings(line(true)), &["also draws the dash symbol"]);
+    assert_warns(
+        &warnings(ends(line(false))),
+        &["does not draw the dash symbol"],
+    );
 }
 
 /// It draws the same as a dot.
@@ -421,7 +421,7 @@ fn the_offset_of_any_hatch_is_reported() {
     let area = AreaSymbol::new(code(), "area")
         .with_pattern(hatch(black, 0., 0.))
         .with_pattern(hatch(black, 0.5, 1.));
-    assert_warns(&area_through_ocad(area, &map).1, &["hatch's offset"]);
+    assert_warns(&area_through_ocad(area, &map).1, &["hatch offsets"]);
 }
 
 #[test]
@@ -438,13 +438,13 @@ fn patterns_that_do_not_fit_are_reported() {
     }
     assert_warns(
         &warnings(vec![hatch(black, 0., 0.), wider]),
-        &["unlike the first"],
+        &["differs from the first"],
     );
     let three = [0., 1., 2.].map(|angle| hatch(black, 0., angle));
-    assert_warns(&warnings(three.to_vec()), &["beyond two"]);
+    assert_warns(&warnings(three.to_vec()), &["at most two hatches"]);
     assert_warns(
         &warnings(vec![dots(dot(black, 0.1), 0.3)]),
-        &["structure's offsets"],
+        &["point pattern offsets"],
     );
 }
 
@@ -479,7 +479,7 @@ fn rows_of_different_dots_are_not_taken_for_shifted_rows() {
     assert_warns(&warnings, &[]);
     assert_eq!(read.patterns.len(), 2);
     let (read, warnings) = area_through_ocad(area(0.5), &map);
-    assert_warns(&warnings, &["structures beyond the first"]);
+    assert_warns(&warnings, &["only one point pattern"]);
     assert_eq!(read.patterns.len(), 1);
 }
 
@@ -523,7 +523,7 @@ fn what_text_symbols_lose_is_reported() {
     );
 
     let (read, warnings) = symbol_through("ocd", text(Code::default()), &map);
-    assert_warns(&warnings, &["no symbol number 0"]);
+    assert_warns(&warnings, &["symbol number 0"]);
     assert_ne!(read.common().code, Code::default());
 }
 
@@ -611,7 +611,13 @@ fn what_only_ordinary_text_has_is_reported_along_a_path() {
         .map(ToString::to_string)
         .filter(|warning| warning.contains("900"))
         .collect();
-    assert_warns(&warnings, &["framed by", "no line below"]);
+    assert_warns(
+        &warnings,
+        &[
+            "cannot frame text along a path",
+            "line below text along a path",
+        ],
+    );
 }
 
 /// For ordinary text, OCAD can only justify what is aligned to its bottom.
@@ -871,7 +877,7 @@ fn a_custom_icon_is_converted() {
     area.common.custom_icon = Some("data:image/png;base64,AAAA".to_owned());
     assert_warns(
         &area_through_ocad(area, &map().0).1,
-        &["custom icon cannot be read"],
+        &["custom icon could not be read"],
     );
 }
 
@@ -927,10 +933,7 @@ fn scale_factors_and_the_grid_are_reported() {
     assert_warns(&through("ocd", &map).1, &[]);
     map.geo_referencing.grid_scale_factor = 0.9996.try_into().expect("is positive");
     map.view.grid.v_spacing *= 2.;
-    assert_warns(
-        &through("ocd", &map).1,
-        &["grid is square", "scale factors"],
-    );
+    assert_warns(&through("ocd", &map).1, &["square grids", "scale factors"]);
 }
 
 #[test]
@@ -1127,7 +1130,7 @@ fn every_place_for_a_point_symbol_can_be_switched_off() {
 
     let line = line.with_start_symbol(dot(black, 0.8));
     let (_, warnings) = line_through_ocad(line, &map);
-    assert_warns(&warnings, &["another is on in its place"]);
+    assert_warns(&warnings, &["another one is in its place"]);
 }
 
 /// The marks of the vertices of the first object, a line.
@@ -1166,9 +1169,9 @@ fn borders_and_gaps_along_a_part_of_a_line_are_reported() {
     const GAP: u8 = 8;
     // The lowest bytes of the first point's x and y.
     for (offset, flag, expected) in [
-        (0, LEFT_OUT, "lack a border"),
-        (4, LEFT_OUT, "lack a border"),
-        (0, GAP, "gaps made in single lines"),
+        (0, LEFT_OUT, "one border of a double line"),
+        (4, LEFT_OUT, "one border of a double line"),
+        (0, GAP, "gaps in lines and area borders"),
     ] {
         let mut file = line_file();
         file.bytes[file.coords + offset] |= flag;
@@ -1198,7 +1201,7 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
     assert_eq!(written(dashed.clone()), (VertexMarks::DASH_POINT, vec![]));
     let (marks, warnings) = written(dashed.with_dash_symbol(dot(black, 0.2)));
     assert_eq!(marks, VertexMarks::CORNER);
-    assert_warns(&warnings, &["either a corner point or a dash point"]);
+    assert_warns(&warnings, &["both a corner point and a dash point"]);
 }
 
 #[test]
@@ -1254,7 +1257,7 @@ fn symbols_with_the_same_number_are_renumbered() {
     }
     let (read, warnings) = through("ocd", &map);
     let same = "another symbol has the same number";
-    assert_warns(&warnings, &["more than two parts", same, same]);
+    assert_warns(&warnings, &["code is too long", same, same]);
     // One that no other has is kept.
     let expected = [0, 2, 3, 1].map(|minor| Code::new(1, minor, 0));
     assert_eq!(codes(&read), expected);
@@ -1336,7 +1339,7 @@ fn text_is_kept_up_to_the_length_ocad_holds() {
     for (given, expected, warns) in [
         ("a\0b", "a b", &[][..]),
         ("\n\na\n\nb\n", "\n\na\n\nb\n", &[]),
-        (&long, &long[..4095], &["longer than OCAD holds"]),
+        (&long, &long[..4095], &["too long for OCAD"]),
     ] {
         let mut map = empty_map();
         let anchor = TextGeometry::SingleAnchor(Coord::zero());
@@ -1396,12 +1399,12 @@ fn what_ocad_has_no_place_for_is_reported_once() {
 
     let (_, warnings) = through("ocd", &map);
     let expected = [
-        "descriptions of symbols",
+        "symbol descriptions",
         "helper symbols",
-        "least length or area",
-        "element line's caps",
-        "turns with it",
-        "pixels of the screen",
+        "minimum length or area",
+        "joins of a line element",
+        "rotates all patterns",
+        "screen pixels",
     ];
     for expected in expected {
         let found = warnings.iter().filter(|w| w.contains(expected)).count();
@@ -1471,8 +1474,8 @@ fn lengths_and_numbers_that_do_not_fit_are_reported() {
             .with_dash_style(dashes(dash, 1.))
     };
     let (read, warnings) = line_through_ocad(line(0.5, 400.), &map);
-    assert_warns(&warnings, &["beyond what OCAD holds"]);
+    assert_warns(&warnings, &["outside the range"]);
     assert_eq!(read.dash_style.dash_length, mm(327.67));
     let (_, warnings) = line_through_ocad(line(0.004, 3.), &map);
-    assert_warns(&warnings, &["too short for OCAD"]);
+    assert_warns(&warnings, &["0.01 mm precision"]);
 }
