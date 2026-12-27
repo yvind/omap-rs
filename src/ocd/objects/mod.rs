@@ -41,7 +41,7 @@ pub(super) struct ObjectIndexEntry {
     /// the reader does not rely on it.
     pub size: u32,
     pub symbol: i32,
-    pub object_type: u8,
+    pub object_type: ObjectType,
     pub encryption: u8,
     pub status: u8,
     pub view_type: u8,
@@ -92,7 +92,7 @@ impl IndexEntry for ObjectIndexEntry {
 #[derive(Debug, Clone, Default)]
 pub(super) struct ObjectHeader {
     pub symbol: i32,
-    pub object_type: u8,
+    pub object_type: ObjectType,
     pub customer: u8,
     /// Tenths of a degree, counter-clockwise.
     pub angle: i16,
@@ -114,15 +114,30 @@ pub(super) struct ObjectHeader {
     pub reserved: u8,
 }
 
-/// The object type values.
-pub(super) mod object_type {
-    pub(crate) const POINT: u8 = 1;
-    pub(crate) const LINE: u8 = 2;
-    pub(crate) const AREA: u8 = 3;
-    pub(crate) const UNFORMATTED_TEXT: u8 = 4;
-    pub(crate) const FORMATTED_TEXT: u8 = 5;
-    pub(crate) const LINE_TEXT: u8 = 6;
-    pub(crate) const RECTANGLE: u8 = 7;
+/// What an object is. An unknown value is no error, as for those of symbols.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum ObjectType {
+    /// Of an index entry that is not used.
+    #[default]
+    #[brw(magic = 0u8)]
+    None,
+    #[brw(magic = 1u8)]
+    Point,
+    #[brw(magic = 2u8)]
+    Line,
+    #[brw(magic = 3u8)]
+    Area,
+    #[brw(magic = 4u8)]
+    UnformattedText,
+    #[brw(magic = 5u8)]
+    FormattedText,
+    #[brw(magic = 6u8)]
+    LineText,
+    #[brw(magic = 7u8)]
+    Rectangle,
+    Unknown(u8),
 }
 
 /// An object as the file stores it.
@@ -254,17 +269,17 @@ impl<'a> ObjectReader<'a> {
     fn map_objects(&mut self, object: FileObject) -> Vec<MapObject> {
         let symbol = self.symbol(object.header.symbol);
         let object_type = match symbol.map(|symbol| symbol.symbol()) {
-            Some(Symbol::Point(_)) => object_type::POINT,
-            Some(Symbol::Rectangle(_)) => object_type::RECTANGLE,
-            Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => object_type::LINE,
-            Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => object_type::AREA,
-            Some(Symbol::Text(text)) if text.follows_path => object_type::LINE_TEXT,
-            Some(Symbol::Text(_)) => object_type::FORMATTED_TEXT,
+            Some(Symbol::Point(_)) => ObjectType::Point,
+            Some(Symbol::Rectangle(_)) => ObjectType::Rectangle,
+            Some(Symbol::Line(_) | Symbol::CombinedLine(_)) => ObjectType::Line,
+            Some(Symbol::Area(_) | Symbol::CombinedArea(_)) => ObjectType::Area,
+            Some(Symbol::Text(text)) if text.follows_path => ObjectType::LineText,
+            Some(Symbol::Text(_)) => ObjectType::FormattedText,
             None => object.header.object_type,
         };
         let angle = radians(object.header.angle);
         let objects: Vec<MapObject> = match object_type {
-            object_type::POINT => object
+            ObjectType::Point => object
                 .coords
                 .first()
                 .map(|coord| {
@@ -275,14 +290,14 @@ impl<'a> ObjectReader<'a> {
                 })
                 .into_iter()
                 .collect(),
-            object_type::LINE => {
+            ObjectType::Line => {
                 let symbol = symbol.and_then(SymbolRef::as_line_path);
                 read_rings(&object.coords)
                     .into_iter()
                     .map(|ring| LineObject::new(symbol, ring).into())
                     .collect()
             }
-            object_type::AREA => read_polygon(&object.coords)
+            ObjectType::Area => read_polygon(&object.coords)
                 .map(|polygon| {
                     let symbol = symbol.and_then(SymbolRef::as_area_path);
                     let mut area = AreaObject::new(symbol, polygon);
@@ -292,7 +307,7 @@ impl<'a> ObjectReader<'a> {
                 .into_iter()
                 .collect(),
             // The corners are stored counter-clockwise from the bottom left.
-            object_type::RECTANGLE => object
+            ObjectType::Rectangle => object
                 .coords
                 .first_chunk::<4>()
                 .map(|corners| {
@@ -301,13 +316,11 @@ impl<'a> ObjectReader<'a> {
                 })
                 .into_iter()
                 .collect(),
-            object_type::UNFORMATTED_TEXT
-            | object_type::FORMATTED_TEXT
-            | object_type::LINE_TEXT => self
-                .text(object, symbol, object_type == object_type::LINE_TEXT)
+            ObjectType::UnformattedText | ObjectType::FormattedText | ObjectType::LineText => self
+                .text(object, symbol, object_type == ObjectType::LineText)
                 .into_iter()
                 .collect(),
-            _ => {
+            ObjectType::None | ObjectType::Unknown(_) => {
                 self.warnings.object(self.index, Issue::UnknownObjectType);
                 return Vec::new();
             }

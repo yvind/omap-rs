@@ -8,7 +8,8 @@ use geo_types::{Coord, Point};
 
 use super::icon::Picture;
 use super::raw::{
-    BaseSymbol, Element as FileElement, ElementHeader, PointTail, read_elements, symbol_type,
+    BaseSymbol, Element as FileElement, ElementHeader, ElementType, PointTail, SymbolType,
+    read_elements,
 };
 use super::write::{SymbolBytes, Writer, has_point_symbols};
 use super::{BEVEL_FLAT, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
@@ -49,7 +50,7 @@ impl Reader<'_> {
         for element in elements {
             let header = &element.header;
             match header.element_type {
-                ElementHeader::DOT | ElementHeader::CIRCLE => {
+                ElementType::Dot | ElementType::Circle => {
                     let Some(circle) = self.circle(header) else {
                         continue;
                     };
@@ -66,7 +67,7 @@ impl Reader<'_> {
                         });
                     }
                 }
-                ElementHeader::LINE => {
+                ElementType::Line => {
                     if header.line_width <= 0 {
                         continue;
                     }
@@ -84,7 +85,7 @@ impl Reader<'_> {
                         });
                     }
                 }
-                ElementHeader::AREA => {
+                ElementType::Area => {
                     let area =
                         AreaSymbol::new(Code::default(), "").with_color(self.color(header.color));
                     if let Some(polygon) = read_polygon(&element.coords) {
@@ -94,7 +95,7 @@ impl Reader<'_> {
                         });
                     }
                 }
-                _ => self.warnings.symbol(code, Issue::UnknownElementType),
+                ElementType::Unknown(_) => self.warnings.symbol(code, Issue::UnknownElementType),
             }
         }
         symbol
@@ -102,7 +103,7 @@ impl Reader<'_> {
 
     /// The circle a dot or circle element draws, if it draws anything.
     fn circle(&mut self, header: &ElementHeader) -> Option<Circle> {
-        if header.element_type == ElementHeader::DOT {
+        if header.element_type == ElementType::Dot {
             return (header.diameter > 0).then(|| Circle {
                 inner_color: self.color(header.color),
                 inner_radius: f64::from(header.diameter) / 2.,
@@ -168,7 +169,7 @@ impl Writer<'_> {
         common: &SymbolCommon,
         point: &PointSymbol,
     ) -> Result<usize> {
-        let mut bytes = self.start(number, symbol_type::POINT, common);
+        let mut bytes = self.start(number, SymbolType::Point, common);
         if point.is_rotatable {
             bytes.base.flags |= BaseSymbol::ROTATABLE;
         }
@@ -210,7 +211,7 @@ impl Writer<'_> {
             && let Some(color) = self.color(bytes, point.inner_color)
         {
             let header = ElementHeader {
-                element_type: ElementHeader::DOT,
+                element_type: ElementType::Dot,
                 color,
                 diameter: bytes.units_i16(2. * point.inner_radius.get()),
                 ..ElementHeader::default()
@@ -221,7 +222,7 @@ impl Writer<'_> {
             && let Some(color) = self.color(bytes, point.outer_color)
         {
             let header = ElementHeader {
-                element_type: ElementHeader::CIRCLE,
+                element_type: ElementType::Circle,
                 color,
                 line_width: bytes.units_i16(point.outer_width.get()),
                 diameter: bytes.units_i16(2. * point.inner_radius.get() + point.outer_width.get()),
@@ -265,7 +266,7 @@ impl Writer<'_> {
                         continue;
                     }
                     let header = ElementHeader {
-                        element_type: ElementHeader::LINE,
+                        element_type: ElementType::Line,
                         flags,
                         color,
                         line_width: bytes.units_i16(symbol.line_width.get()),
@@ -287,7 +288,7 @@ impl Writer<'_> {
                         continue;
                     }
                     let header = ElementHeader {
-                        element_type: ElementHeader::AREA,
+                        element_type: ElementType::Area,
                         color,
                         ..ElementHeader::default()
                     };
@@ -332,9 +333,9 @@ pub(super) fn extent<'a>(elements: impl IntoIterator<Item = &'a FileElement>) ->
             let diameter = f64::from(element.header.diameter);
             // A circle's diameter is to the middle of its ring.
             let width = match element.header.element_type {
-                ElementHeader::CIRCLE => f64::midpoint(diameter, line_width),
-                ElementHeader::DOT => diameter / 2.,
-                _ => line_width / 2.,
+                ElementType::Circle => f64::midpoint(diameter, line_width),
+                ElementType::Dot => diameter / 2.,
+                ElementType::Line | ElementType::Area | ElementType::Unknown(_) => line_width / 2.,
             };
             reach + width
         })

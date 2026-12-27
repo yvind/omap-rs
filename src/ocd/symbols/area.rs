@@ -12,7 +12,9 @@ use geo_types::Coord;
 
 use super::icon::Picture;
 use super::point::data_size;
-use super::raw::{AreaTail, BaseSymbol, Element, read_elements, symbol_type};
+use super::raw::{
+    AreaTail, BaseSymbol, Element, HatchMode, StructureMode, SymbolType, read_elements,
+};
 use super::write::{SymbolBytes, Writer};
 use super::{ReadSymbol, Reader};
 use crate::NonNegativeF64;
@@ -45,7 +47,7 @@ impl Reader<'_> {
             SymbolColor::NoColor
         };
 
-        if tail.hatch_mode != AreaTail::HATCH_NONE && tail.hatch_line_width > 0 {
+        if tail.hatch_mode != HatchMode::Off && tail.hatch_line_width > 0 {
             let color = self.color(tail.hatch_color);
             let hatch = |angle: i16| FillPattern::LinePattern {
                 angle: radians(angle),
@@ -56,12 +58,12 @@ impl Reader<'_> {
                 rotatable: true,
             };
             area.patterns.push(hatch(tail.hatch_angle_1));
-            if tail.hatch_mode == AreaTail::HATCH_CROSS {
+            if tail.hatch_mode == HatchMode::Cross {
                 area.patterns.push(hatch(tail.hatch_angle_2));
             }
         }
 
-        if tail.structure_mode != AreaTail::STRUCTURE_NONE
+        if tail.structure_mode != StructureMode::Off
             && tail.structure_width > 0
             && tail.structure_height > 0
             && !elements.is_empty()
@@ -99,7 +101,7 @@ impl Reader<'_> {
                 *clipping
             });
         let point = self.point_pattern(code, elements);
-        let shifted = tail.structure_mode == AreaTail::STRUCTURE_SHIFTED;
+        let shifted = tail.structure_mode == StructureMode::Shifted;
         let rows = if shifted { 2. } else { 1. };
         let line_spacing = length(f64::from(tail.structure_height) * rows);
         let irregularity = Irregularity {
@@ -182,7 +184,7 @@ impl Writer<'_> {
         area: &AreaSymbol,
         border: Option<i32>,
     ) -> Result<usize> {
-        let mut bytes = self.start(number, symbol_type::AREA, common);
+        let mut bytes = self.start(number, SymbolType::Area, common);
         if area.is_rotatable {
             bytes.base.flags |= BaseSymbol::ROTATABLE;
         }
@@ -258,7 +260,7 @@ impl Writer<'_> {
             return;
         };
         let mut has_offset = first.offset.get() != 0.;
-        tail.hatch_mode = AreaTail::HATCH_SINGLE;
+        tail.hatch_mode = HatchMode::Single;
         tail.hatch_color = color;
         tail.hatch_line_width = bytes.units_u16(first.width.get());
         tail.hatch_distance = bytes.units_u16(first.spacing.get());
@@ -268,7 +270,7 @@ impl Writer<'_> {
                 && second.spacing == first.spacing
                 && second.width == first.width
             {
-                tail.hatch_mode = AreaTail::HATCH_CROSS;
+                tail.hatch_mode = HatchMode::Cross;
                 tail.hatch_angle_2 = to_tenths_of_degree(second.angle);
                 has_offset |= second.offset.get() != 0.;
             } else {
@@ -303,7 +305,7 @@ impl Writer<'_> {
                     code,
                     ..SymbolCommon::default()
                 };
-                let mut unused = self.start(0, symbol_type::AREA, &common);
+                let mut unused = self.start(0, SymbolType::Area, &common);
                 self.elements(&mut unused, second.point, Coord::zero())? == elements
             }
             _ => false,
@@ -316,9 +318,9 @@ impl Writer<'_> {
             self.warnings.symbol(code, Issue::MoreThanOneStructure);
         }
         tail.structure_mode = if is_shifted {
-            AreaTail::STRUCTURE_SHIFTED
+            StructureMode::Shifted
         } else {
-            AreaTail::STRUCTURE_ALIGNED
+            StructureMode::Aligned
         };
         tail.structure_draw = STRUCTURE_CLIPPING
             .iter()

@@ -17,7 +17,7 @@ use binrw::BinWrite;
 
 use super::SymbolIndexEntry;
 use super::icon::{Icon, Picture};
-use super::raw::BaseSymbol;
+use super::raw::{BaseSymbol, SymbolType};
 use super::text::{TextVariant, text_variants};
 use crate::colors::SymbolColor;
 use crate::objects::TextObject;
@@ -473,7 +473,7 @@ impl Writer<'_> {
     pub(super) fn start(
         &mut self,
         number: i32,
-        symbol_type: u8,
+        symbol_type: SymbolType,
         common: &SymbolCommon,
     ) -> SymbolBytes {
         let mut base = BaseSymbol::new(number, symbol_type);

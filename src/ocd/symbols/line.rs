@@ -12,7 +12,7 @@ use binrw::BinRead as _;
 
 use super::icon::Picture;
 use super::point::{data_size, extent, is_empty};
-use super::raw::{Element, LineTail, read_elements, symbol_type};
+use super::raw::{DecreaseMode, DoubleMode, Element, LineTail, SymbolType, read_elements};
 use super::write::{LineParts, SymbolBytes, Writer};
 use super::{BEVEL_FLAT, LINE_STYLES, PLAIN_LINE_STYLES, Reader, line_style, read_line_style};
 use crate::colors::SymbolColor;
@@ -117,11 +117,11 @@ impl Reader<'_> {
     /// How the symbols along the line get smaller.
     fn shrinking(&mut self, code: Code, tail: &LineTail) -> Option<Shrinking> {
         let towards = match tail.decrease_mode {
-            0 => return None,
-            LineTail::DECREASE_TO_END => ShrinkTowards::End,
-            LineTail::DECREASE_TO_BOTH_ENDS => ShrinkTowards::BothEnds,
-            LineTail::DECREASE_TO_START => ShrinkTowards::Start,
-            _ => {
+            DecreaseMode::Off => return None,
+            DecreaseMode::ToEnd => ShrinkTowards::End,
+            DecreaseMode::ToBothEnds => ShrinkTowards::BothEnds,
+            DecreaseMode::ToStart => ShrinkTowards::Start,
+            DecreaseMode::Unknown(_) => {
                 self.warnings.symbol(code, Issue::UnknownShrinking);
                 return None;
             }
@@ -279,7 +279,7 @@ impl Reader<'_> {
         symbol.cap_style = CapStyle::Flat;
         symbol.join_style = JoinStyle::Miter;
 
-        let dashed = tail.double_gap > 0 && tail.double_mode != LineTail::DOUBLE_CONTINUOUS;
+        let dashed = tail.double_gap > 0 && tail.double_mode != DoubleMode::Continuous;
         let dash = || BorderDash {
             dash_length: length(tail.double_length),
             break_length: length(tail.double_gap),
@@ -294,9 +294,9 @@ impl Reader<'_> {
             color: self.border_color(tail.double_right_width, tail.double_right_color),
             width: length(tail.double_right_width),
             shift: length(f64::from(tail.double_right_width) / 2.),
-            dashed: (dashed && tail.double_mode != LineTail::DOUBLE_LEFT_DASHED).then(dash),
+            dashed: (dashed && tail.double_mode != DoubleMode::LeftDashed).then(dash),
         };
-        if dashed && tail.double_mode == LineTail::DOUBLE_ALL_DASHED {
+        if dashed && tail.double_mode == DoubleMode::AllDashed {
             symbol.is_dashed = true;
             symbol.dash_style = DashStyle {
                 dash_length: length(tail.double_length),
@@ -331,7 +331,7 @@ fn draws_on_its_own(symbol: &LineSymbol) -> bool {
 }
 
 fn is_visible_double_line(tail: &LineTail) -> bool {
-    tail.double_mode != LineTail::DOUBLE_OFF
+    tail.double_mode != DoubleMode::Off
         && (tail.double_width > 0 || tail.double_left_width > 0 || tail.double_right_width > 0)
 }
 
@@ -359,7 +359,7 @@ impl Writer<'_> {
         parts: LineParts<'_>,
     ) -> Result<usize> {
         let code = common.code;
-        let mut bytes = self.start(number, symbol_type::LINE, common);
+        let mut bytes = self.start(number, SymbolType::Line, common);
         let mut tail = LineTail::default();
         let lines = [parts.main, parts.framing, parts.double];
         if lines
@@ -400,9 +400,9 @@ impl Writer<'_> {
             tail.distance_to_end = bytes.units_i16(carrier.end_offset.get());
             if let Some(shrinking) = carrier.shrinking {
                 tail.decrease_mode = match shrinking.towards {
-                    ShrinkTowards::End => LineTail::DECREASE_TO_END,
-                    ShrinkTowards::BothEnds => LineTail::DECREASE_TO_BOTH_ENDS,
-                    ShrinkTowards::Start => LineTail::DECREASE_TO_START,
+                    ShrinkTowards::End => DecreaseMode::ToEnd,
+                    ShrinkTowards::BothEnds => DecreaseMode::ToBothEnds,
+                    ShrinkTowards::Start => DecreaseMode::ToStart,
                 };
                 tail.decrease_symbol_size = bytes.fit_i16(shrinking.last_size.get() * 100.);
                 tail.decrease_distance = u8::from(shrinking.shrinks_distance);
@@ -568,13 +568,13 @@ impl Writer<'_> {
 
         let fill_dash = line_dash.filter(|_| tail.double_flags & LineTail::DOUBLE_FILL_ON != 0);
         tail.double_mode = match (left.dash, right.dash) {
-            _ if fill_dash.is_some() => LineTail::DOUBLE_ALL_DASHED,
-            (None, None) => LineTail::DOUBLE_CONTINUOUS,
-            (Some(_), None) => LineTail::DOUBLE_LEFT_DASHED,
-            (Some(_), Some(_)) => LineTail::DOUBLE_BORDERS_DASHED,
+            _ if fill_dash.is_some() => DoubleMode::AllDashed,
+            (None, None) => DoubleMode::Continuous,
+            (Some(_), None) => DoubleMode::LeftDashed,
+            (Some(_), Some(_)) => DoubleMode::BordersDashed,
             (None, Some(_)) => {
                 self.warnings.symbol(code, Issue::DashedRightBorder);
-                LineTail::DOUBLE_BORDERS_DASHED
+                DoubleMode::BordersDashed
             }
         };
         // One pattern for all: that of the first border drawn, if any.

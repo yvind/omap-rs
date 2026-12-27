@@ -6,7 +6,7 @@ use binrw::BinRead as _;
 
 use super::Reader;
 use super::icon::Picture;
-use super::raw::{PascalString, RectangleTail, symbol_type};
+use super::raw::{PascalString, RectangleLineStyle, RectangleTail, SymbolType};
 use super::text::{MM_PER_POINT, tenths_of_point};
 use super::write::Writer;
 use crate::NonNegativeF64;
@@ -31,10 +31,10 @@ impl Reader<'_> {
         }
         symbol.corner_radius = length(tail.corner_radius);
         symbol.join_style = match tail.line_style {
-            RectangleTail::ROUND => JoinStyle::Round,
-            RectangleTail::BEVEL => JoinStyle::Bevel,
-            RectangleTail::MITER => JoinStyle::Miter,
-            _ => {
+            RectangleLineStyle::Round => JoinStyle::Round,
+            RectangleLineStyle::Bevel => JoinStyle::Bevel,
+            RectangleLineStyle::Miter => JoinStyle::Miter,
+            RectangleLineStyle::Unknown(_) => {
                 self.warnings.symbol(code, Issue::UnknownRectangleJoin);
                 JoinStyle::Round
             }
@@ -65,13 +65,13 @@ impl Writer<'_> {
         common: &SymbolCommon,
         rectangle: &RectangleSymbol,
     ) -> Result<usize> {
-        let mut bytes = self.start(number, symbol_type::RECTANGLE, common);
+        let mut bytes = self.start(number, SymbolType::Rectangle, common);
         let mut tail = RectangleTail {
             corner_radius: bytes.units_u16(rectangle.corner_radius.get()),
             line_style: match rectangle.join_style {
-                JoinStyle::Round => RectangleTail::ROUND,
-                JoinStyle::Bevel => RectangleTail::BEVEL,
-                JoinStyle::Miter => RectangleTail::MITER,
+                JoinStyle::Round => RectangleLineStyle::Round,
+                JoinStyle::Bevel => RectangleLineStyle::Bevel,
+                JoinStyle::Miter => RectangleLineStyle::Miter,
             },
             ..RectangleTail::default()
         };

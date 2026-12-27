@@ -10,7 +10,9 @@ use std::io::Cursor;
 use geo_types::Coord;
 
 use super::point::extent;
-use super::raw::{AreaTail, Element, ElementHeader, LineTail, RectangleTail};
+use super::raw::{
+    AreaTail, DoubleMode, Element, ElementType, HatchMode, LineTail, RectangleTail, StructureMode,
+};
 use crate::NonNegativeF64;
 use crate::ocd::geometry::read_rings;
 use crate::ocd::geometry::rotate;
@@ -353,7 +355,7 @@ impl Picture {
             let dash = Dash::new(mm(length), mm(gap));
             band(tail.line_color, 0., mm(tail.line_width) / 2., dash);
         }
-        if tail.double_mode != LineTail::DOUBLE_OFF {
+        if tail.double_mode != DoubleMode::Off {
             let dash_from = |first_dashed| {
                 if tail.double_mode >= first_dashed {
                     Dash::new(mm(tail.double_length), mm(tail.double_gap))
@@ -363,17 +365,17 @@ impl Picture {
             };
             let half = mm(tail.double_width) / 2.;
             if tail.double_flags & LineTail::DOUBLE_FILL_ON != 0 && half > 0. {
-                let dash = dash_from(LineTail::DOUBLE_ALL_DASHED);
+                let dash = dash_from(DoubleMode::AllDashed);
                 band(tail.double_fill_color, 0., half, dash);
             }
             if tail.double_left_width > 0 {
                 let border = mm(tail.double_left_width) / 2.;
-                let dash = dash_from(LineTail::DOUBLE_LEFT_DASHED);
+                let dash = dash_from(DoubleMode::LeftDashed);
                 band(tail.double_left_color, half + border, border, dash);
             }
             if tail.double_right_width > 0 {
                 let border = mm(tail.double_right_width) / 2.;
-                let dash = dash_from(LineTail::DOUBLE_BORDERS_DASHED);
+                let dash = dash_from(DoubleMode::BordersDashed);
                 band(tail.double_right_color, -half - border, border, dash);
             }
         }
@@ -396,18 +398,18 @@ impl Picture {
             let everything = band(0., ENDLESS, ENDLESS);
             picture.shapes.push((tail.fill_color, everything));
         }
-        if tail.hatch_mode != AreaTail::HATCH_NONE && tail.hatch_distance > 0 {
+        if tail.hatch_mode != HatchMode::Off && tail.hatch_distance > 0 {
             let half_width = (mm(tail.hatch_line_width) / 2.).max(THIN / 2.);
             let mut hatch = |angle| {
                 let lines = band(radians(angle), half_width, mm(tail.hatch_distance));
                 picture.shapes.push((tail.hatch_color, lines));
             };
             hatch(tail.hatch_angle_1);
-            if tail.hatch_mode == AreaTail::HATCH_CROSS {
+            if tail.hatch_mode == HatchMode::Cross {
                 hatch(tail.hatch_angle_2);
             }
         }
-        if tail.structure_mode != AreaTail::STRUCTURE_NONE {
+        if tail.structure_mode != StructureMode::Off {
             // Closer together would only be a blur.
             let step = |units: u16| mm(units).max(0.4);
             picture.pattern = Some(Pattern {
@@ -417,7 +419,7 @@ impl Picture {
                     x: step(tail.structure_width),
                     y: step(tail.structure_height),
                 },
-                is_shifted: tail.structure_mode == AreaTail::STRUCTURE_SHIFTED,
+                is_shifted: tail.structure_mode == StructureMode::Shifted,
             });
         }
         picture
@@ -469,10 +471,7 @@ fn shapes(elements: &[Element]) -> Shapes {
         let radius = mm(header.diameter) / 2.;
         let half_width = mm(header.line_width) / 2.;
         let mut paths: Vec<Vec<Coord>> = Vec::new();
-        if matches!(
-            header.element_type,
-            ElementHeader::LINE | ElementHeader::AREA
-        ) {
+        if matches!(header.element_type, ElementType::Line | ElementType::Area) {
             for path in read_rings(&element.coords) {
                 if let Ok(path) = path.to_line_string(allowed_error) {
                     paths.push(path.0);
@@ -486,30 +485,30 @@ fn shapes(elements: &[Element]) -> Shapes {
         sides_left = left;
         let mut add = |shape| shapes.push((header.color, shape));
         match header.element_type {
-            ElementHeader::DOT => add(Shape::Disc {
+            ElementType::Dot => add(Shape::Disc {
                 center,
                 radius,
                 hole: 0.,
             }),
             // As the reader takes the diameter of a circle.
-            ElementHeader::CIRCLE => add(Shape::Disc {
+            ElementType::Circle => add(Shape::Disc {
                 center,
                 radius: radius + half_width,
                 hole: radius - half_width,
             }),
-            ElementHeader::LINE => {
+            ElementType::Line => {
                 for points in paths {
                     let half_width = half_width.max(THIN);
                     add(Shape::Stroke { points, half_width });
                 }
             }
-            ElementHeader::AREA => {
+            ElementType::Area => {
                 for ring in &mut paths {
                     ring.extend(ring.first().copied());
                 }
                 add(Shape::Fill(paths));
             }
-            _ => (),
+            ElementType::Unknown(_) => (),
         }
     }
     shapes
@@ -538,7 +537,7 @@ fn palette_color(index: u8) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::{Icon, Shape, custom, palette_index, shapes, to_custom};
-    use crate::ocd::symbols::raw::{Element, ElementHeader};
+    use crate::ocd::symbols::raw::{Element, ElementHeader, ElementType};
     use crate::ocd::units::FileCoord;
 
     /// Every color, at a place of its own.
@@ -578,7 +577,7 @@ mod tests {
         let at = |x, y| FileCoord { x, y };
         let line = Element {
             header: ElementHeader {
-                element_type: ElementHeader::LINE,
+                element_type: ElementType::Line,
                 ..ElementHeader::default()
             },
             coords: vec![

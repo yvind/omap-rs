@@ -28,7 +28,7 @@ use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
 use crate::warning::{Issue, Warning, Warnings};
 pub(super) use point::is_empty;
-use raw::{BaseSymbol, symbol_type};
+use raw::{BaseSymbol, SymbolType};
 pub(super) use text::warn_about_alignment;
 pub(super) use write::{WrittenSymbols, write_symbols};
 
@@ -165,16 +165,16 @@ impl Reader<'_> {
                 .symbol(common.code, Issue::SymbolNumberOutOfRange);
         }
         let read = match base.symbol_type {
-            symbol_type::POINT => ReadSymbol::new(self.point_symbol(common, base, cursor)?),
-            symbol_type::LINE => ReadSymbol::new(self.line_symbol(common, cursor)?),
-            symbol_type::AREA => self.area_symbol(common, base, cursor)?,
-            symbol_type::TEXT => self.text_symbol(common, base, cursor)?,
-            symbol_type::LINE_TEXT => self.line_text_symbol(common, base, cursor)?,
-            symbol_type::RECTANGLE => ReadSymbol::new(self.rectangle_symbol(common, cursor)?),
-            other => {
+            SymbolType::Point => ReadSymbol::new(self.point_symbol(common, base, cursor)?),
+            SymbolType::Line => ReadSymbol::new(self.line_symbol(common, cursor)?),
+            SymbolType::Area => self.area_symbol(common, base, cursor)?,
+            SymbolType::Text => self.text_symbol(common, base, cursor)?,
+            SymbolType::LineText => self.line_text_symbol(common, base, cursor)?,
+            SymbolType::Rectangle => ReadSymbol::new(self.rectangle_symbol(common, cursor)?),
+            SymbolType::Unknown(symbol_type) => {
                 self.warnings.add(Warning::UnsupportedSymbolType {
                     code: Code::from_ocad(base.number),
-                    symbol_type: other,
+                    symbol_type,
                 });
                 return Ok(None);
             }

@@ -10,14 +10,14 @@ use std::io::Cursor;
 use binrw::BinWrite as _;
 use geo_types::Coord;
 
-use super::{LAYER_TAG, ObjectHeader, ObjectIndexEntry, object_type};
+use super::{LAYER_TAG, ObjectHeader, ObjectIndexEntry, ObjectType};
 use crate::Omap;
 use crate::objects::{
     BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
 };
 use crate::ocd::geometry::{BothMarks, closes, rotate, write_rings};
 use crate::ocd::strings::{ParameterString, kind};
-use crate::ocd::symbols::raw::{BaseSymbol, symbol_type};
+use crate::ocd::symbols::raw::{BaseSymbol, SymbolType};
 use crate::ocd::symbols::{WrittenSymbols, is_empty};
 use crate::ocd::units::{FileCoord, mm, to_tenths_of_degree};
 use crate::ocd::{Error, Result};
@@ -51,7 +51,7 @@ pub(crate) fn write_objects(
     if map.parts.len() > 1 {
         warnings.map(Issue::MapParts);
     }
-    let no_symbol = BaseSymbol::new(NO_SYMBOL, 0);
+    let no_symbol = BaseSymbol::new(NO_SYMBOL, SymbolType::Unknown(0));
     let mut symbol_traits: HashMap<SymbolId, SymbolTraits> = HashMap::new();
     let mut items = Vec::new();
     let mut layers = Layers::default();
@@ -261,28 +261,28 @@ fn write_object(
     let mut text = Vec::new();
     let coords: Vec<Vec<FileCoord>> = match object {
         MapObject::Point(point) => {
-            header.object_type = object_type::POINT;
+            header.object_type = ObjectType::Point;
             header.angle = to_tenths_of_degree(point.rotation);
             vec![vec![FileCoord::from_coord(point.geometry.0)?]]
         }
         MapObject::Line(line) => {
-            header.object_type = object_type::LINE;
+            header.object_type = ObjectType::Line;
             vec![write_rings([&line.geometry], both)?]
         }
-        MapObject::Area(area) if symbol.symbol_type == symbol_type::LINE => {
-            header.object_type = object_type::LINE;
+        MapObject::Area(area) if symbol.symbol_type == SymbolType::Line => {
+            header.object_type = ObjectType::Line;
             let paths = area.geometry.rings();
             paths
                 .map(|path| write_rings([path], both))
                 .collect::<Result<_>>()?
         }
         MapObject::Area(area) => {
-            header.object_type = object_type::AREA;
+            header.object_type = ObjectType::Area;
             header.angle = to_tenths_of_degree(area.pattern_rotation.rotation);
             vec![write_rings(area.geometry.rings(), both)?]
         }
         MapObject::Rectangle(rectangle) => {
-            header.object_type = object_type::RECTANGLE;
+            header.object_type = ObjectType::Rectangle;
             header.angle = to_tenths_of_degree(rectangle.rotation());
             let corners = rectangle.corners.into_iter();
             vec![corners.map(FileCoord::from_coord).collect::<Result<_>>()?]
@@ -385,7 +385,7 @@ fn text_units(text: &str, index: usize, warnings: &mut Warnings) -> Vec<u16> {
 /// path. Point text is its anchor
 /// followed by the corners of a box around it, which is only estimated from
 /// the font size: the map model knows nothing of font metrics.
-fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)> {
+fn text_coords(text: &TextObject, font_size: f64) -> Result<(ObjectType, Vec<FileCoord>)> {
     let corners = |center: Coord, width: f64, height: f64| {
         [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)].map(|(x, y)| {
             center
@@ -400,7 +400,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
     };
     match &text.geometry {
         TextGeometry::Path(path) => Ok((
-            object_type::LINE_TEXT,
+            ObjectType::LineText,
             write_rings([&**path], BothMarks::AsCorner)?,
         )),
         TextGeometry::WrapBox(wrap) => {
@@ -408,7 +408,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
                 .into_iter()
                 .map(FileCoord::from_coord)
                 .collect::<Result<Vec<_>>>()?;
-            Ok((object_type::FORMATTED_TEXT, coords))
+            Ok((ObjectType::FormattedText, coords))
         }
         TextGeometry::SingleAnchor(anchor) => {
             let lines: Vec<&str> = text.text.lines().collect();
@@ -436,7 +436,7 @@ fn text_coords(text: &TextObject, font_size: f64) -> Result<(u8, Vec<FileCoord>)
                 let corner = *anchor + rotate(center, text.rotation) + corner;
                 coords.push(FileCoord::from_coord(corner)?);
             }
-            Ok((object_type::UNFORMATTED_TEXT, coords))
+            Ok((ObjectType::UnformattedText, coords))
         }
     }
 }

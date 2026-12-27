@@ -10,14 +10,27 @@ use geo_types::Coord;
 
 use crate::ocd::units::FileCoord;
 
-/// The symbol type values.
-pub(crate) mod symbol_type {
-    pub(crate) const POINT: u8 = 1;
-    pub(crate) const LINE: u8 = 2;
-    pub(crate) const AREA: u8 = 3;
-    pub(crate) const TEXT: u8 = 4;
-    pub(crate) const LINE_TEXT: u8 = 6;
-    pub(crate) const RECTANGLE: u8 = 7;
+// An unknown value of the enums is no error, as it would keep the rest of the
+// file from being read.
+
+/// What a symbol is for.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SymbolType {
+    #[brw(magic = 1u8)]
+    Point,
+    #[brw(magic = 2u8)]
+    Line,
+    #[brw(magic = 3u8)]
+    Area,
+    #[brw(magic = 4u8)]
+    Text,
+    #[brw(magic = 6u8)]
+    LineText,
+    #[brw(magic = 7u8)]
+    Rectangle,
+    Unknown(u8),
 }
 
 /// The part every symbol starts with.
@@ -29,7 +42,7 @@ pub(crate) struct BaseSymbol {
     pub size: i32,
     /// 1000 times the symbol number: 203.145 is 203145.
     pub number: i32,
-    pub symbol_type: u8,
+    pub symbol_type: SymbolType,
     pub flags: u8,
     pub selected: u8,
     pub status: u8,
@@ -62,7 +75,7 @@ impl BaseSymbol {
 
     /// A base for a symbol of `symbol_type` numbered `number`, all else
     /// zero.
-    pub(crate) fn new(number: i32, symbol_type: u8) -> Self {
+    pub(crate) fn new(number: i32, symbol_type: SymbolType) -> Self {
         Self {
             size: 0,
             number,
@@ -106,6 +119,46 @@ pub(crate) struct PointTail {
     pub reserved: u16,
 }
 
+/// Which parts of a double line are dashed: each value adds to those before it.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DoubleMode {
+    /// There is no double line.
+    #[default]
+    #[brw(magic = 0u16)]
+    Off,
+    #[brw(magic = 1u16)]
+    Continuous,
+    /// The left border is dashed.
+    #[brw(magic = 2u16)]
+    LeftDashed,
+    /// Both borders are dashed.
+    #[brw(magic = 3u16)]
+    BordersDashed,
+    /// The borders and the filling are dashed.
+    #[brw(magic = 4u16)]
+    AllDashed,
+    Unknown(u16),
+}
+
+/// Which way the symbols along a line get smaller.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum DecreaseMode {
+    #[default]
+    #[brw(magic = 0u16)]
+    Off,
+    #[brw(magic = 1u16)]
+    ToEnd,
+    #[brw(magic = 2u16)]
+    ToBothEnds,
+    #[brw(magic = 3u16)]
+    ToStart,
+    Unknown(u16),
+}
+
 /// What follows the base of a line symbol.
 #[binrw]
 #[brw(little)]
@@ -124,7 +177,7 @@ pub(crate) struct LineTail {
     pub minimum_symbols: i16,
     pub primary_symbol_count: i16,
     pub primary_symbol_distance: i16,
-    pub double_mode: u16,
+    pub double_mode: DoubleMode,
     pub double_flags: u16,
     pub double_fill_color: u16,
     pub double_left_color: u16,
@@ -136,8 +189,8 @@ pub(crate) struct LineTail {
     pub double_gap: i16,
     pub double_background_color: u16,
     pub reserved_1: [u16; 2],
-    /// Which way the symbols along the line get smaller: the `DECREASE_*` values.
-    pub decrease_mode: u16,
+    /// Which way the symbols along the line get smaller.
+    pub decrease_mode: DecreaseMode,
     /// The size of the last symbol, in percent.
     pub decrease_symbol_size: i16,
     /// Whether the distance between the symbols gets smaller too. OCAD's
@@ -159,24 +212,6 @@ pub(crate) struct LineTail {
 }
 
 impl LineTail {
-    /// Double line mode: off.
-    pub(crate) const DOUBLE_OFF: u16 = 0;
-    /// Double line mode: continuous.
-    pub(crate) const DOUBLE_CONTINUOUS: u16 = 1;
-    /// Double line mode: the left border is dashed.
-    pub(crate) const DOUBLE_LEFT_DASHED: u16 = 2;
-    /// Double line mode: both borders are dashed.
-    pub(crate) const DOUBLE_BORDERS_DASHED: u16 = 3;
-    /// Double line mode: the borders and the filling are dashed.
-    pub(crate) const DOUBLE_ALL_DASHED: u16 = 4;
-
-    /// Decrease mode: towards the end.
-    pub(crate) const DECREASE_TO_END: u16 = 1;
-    /// Decrease mode: towards both ends.
-    pub(crate) const DECREASE_TO_BOTH_ENDS: u16 = 2;
-    /// Decrease mode: towards the first symbol.
-    pub(crate) const DECREASE_TO_START: u16 = 3;
-
     /// Active symbol: the end symbol is drawn.
     pub(crate) const USE_END: u8 = 0x01;
     /// Active symbol: the start symbol is drawn.
@@ -192,6 +227,37 @@ impl LineTail {
     pub(crate) const DOUBLE_BACKGROUND_ON: u16 = 0x02;
 }
 
+/// How many sets of lines an area is hatched with.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum HatchMode {
+    #[default]
+    #[brw(magic = 0u16)]
+    Off,
+    #[brw(magic = 1u16)]
+    Single,
+    #[brw(magic = 2u16)]
+    Cross,
+    Unknown(u16),
+}
+
+/// How the point symbols in an area are placed.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum StructureMode {
+    #[default]
+    #[brw(magic = 0u8)]
+    Off,
+    #[brw(magic = 1u8)]
+    Aligned,
+    /// Every other row is shifted by half the width.
+    #[brw(magic = 2u8)]
+    Shifted,
+    Unknown(u8),
+}
+
 /// What follows the base of an area symbol.
 #[binrw]
 #[brw(little)]
@@ -200,7 +266,7 @@ pub(crate) struct AreaTail {
     /// The number of the line symbol that draws the border.
     pub border_symbol: i32,
     pub fill_color: u16,
-    pub hatch_mode: u16,
+    pub hatch_mode: HatchMode,
     pub hatch_color: u16,
     pub hatch_line_width: u16,
     pub hatch_distance: u16,
@@ -208,7 +274,7 @@ pub(crate) struct AreaTail {
     pub hatch_angle_2: i16,
     pub fill_on: u8,
     pub border_on: u8,
-    pub structure_mode: u8,
+    pub structure_mode: StructureMode,
     pub structure_draw: u8,
     pub structure_width: u16,
     pub structure_height: u16,
@@ -219,21 +285,6 @@ pub(crate) struct AreaTail {
     pub reserved: u16,
     /// The size of the structure's elements, in 8-byte units.
     pub data_size: u16,
-}
-
-impl AreaTail {
-    /// Hatch mode: no hatching.
-    pub(crate) const HATCH_NONE: u16 = 0;
-    /// Hatch mode: one set of lines.
-    pub(crate) const HATCH_SINGLE: u16 = 1;
-    /// Hatch mode: two sets of lines.
-    pub(crate) const HATCH_CROSS: u16 = 2;
-    /// Structure mode: no structure.
-    pub(crate) const STRUCTURE_NONE: u8 = 0;
-    /// Structure mode: aligned rows.
-    pub(crate) const STRUCTURE_ALIGNED: u8 = 1;
-    /// Structure mode: every other row shifted by half the width.
-    pub(crate) const STRUCTURE_SHIFTED: u8 = 2;
 }
 
 /// The longest start of `text` of whole characters that fits `bytes`.
@@ -314,13 +365,48 @@ impl BasicText {
     pub(crate) const TOP: u16 = 0x08;
 }
 
+/// What text is framed with.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FramingMode {
+    #[default]
+    #[brw(magic = 0u8)]
+    Off,
+    #[brw(magic = 1u8)]
+    Shadow,
+    #[brw(magic = 2u8)]
+    Line,
+    #[brw(magic = 3u8)]
+    Rectangle,
+    Unknown(u8),
+}
+
+/// The joins of the line that frames text.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum FramingLineStyle {
+    /// OCAD 8's default, miter.
+    #[default]
+    #[brw(magic = 0u8)]
+    Default,
+    #[brw(magic = 1u8)]
+    Round,
+    #[brw(magic = 2u8)]
+    Bevel,
+    #[brw(magic = 4u8)]
+    Miter,
+    Unknown(u8),
+}
+
 /// How text is framed.
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Framing {
-    pub mode: u8,
-    pub line_style: u8,
+    pub mode: FramingMode,
+    pub line_style: FramingLineStyle,
     pub point_symbol_on: u8,
     pub point_symbol_number: u32,
     pub reserved: [u8; 19],
@@ -334,19 +420,6 @@ pub(crate) struct Framing {
     pub italic: u16,
     pub offset_x: i16,
     pub offset_y: i16,
-}
-
-impl Framing {
-    pub(crate) const NONE: u8 = 0;
-    pub(crate) const SHADOW: u8 = 1;
-    pub(crate) const LINE: u8 = 2;
-    pub(crate) const RECTANGLE: u8 = 3;
-    /// Framing line style: round joins.
-    pub(crate) const ROUND: u8 = 1;
-    /// Framing line style: bevel joins.
-    pub(crate) const BEVEL: u8 = 2;
-    /// Framing line style: miter joins.
-    pub(crate) const MITER: u8 = 4;
 }
 
 /// What follows the base of a text symbol.
@@ -379,6 +452,24 @@ pub(crate) struct LineTextTail {
     pub framing: Framing,
 }
 
+/// The joins of a rectangle, which OCAD gives by the caps.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum RectangleLineStyle {
+    /// Round caps, so round joins.
+    #[default]
+    #[brw(magic = 0u16)]
+    Round,
+    /// Flat caps. Taken to join with a bevel, as in line symbols.
+    #[brw(magic = 1u16)]
+    Bevel,
+    /// Flat caps. Taken to join with a miter, as in line symbols.
+    #[brw(magic = 4u16)]
+    Miter,
+    Unknown(u16),
+}
+
 /// What follows the base of a rectangle symbol.
 #[binrw]
 #[brw(little)]
@@ -393,7 +484,7 @@ pub(crate) struct RectangleTail {
     pub reserved_1: [u16; 2],
     pub unnumbered_cells: u16,
     pub unnumbered_text: PascalString<3>,
-    pub line_style: u16,
+    pub line_style: RectangleLineStyle,
     pub reserved_2: [u8; 32],
     pub reserved_3: u16,
     /// Tenths of a point, as in text symbols.
@@ -410,13 +501,28 @@ impl RectangleTail {
     /// Grid flag: the numbers start at the bottom. Not documented, but OCAD
     /// Viewer draws it so.
     pub(crate) const FROM_BOTTOM: u16 = 0x04;
+}
 
-    /// Line style: round caps, so round joins.
-    pub(crate) const ROUND: u16 = 0;
-    /// Line style: flat caps. Taken to join with a bevel, as in line symbols.
-    pub(crate) const BEVEL: u16 = 1;
-    /// Line style: flat caps. Taken to join with a miter, as in line symbols.
-    pub(crate) const MITER: u16 = 4;
+/// What a point symbol element draws.
+#[binrw]
+#[brw(little)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ElementType {
+    #[brw(magic = 1u16)]
+    Line,
+    #[brw(magic = 2u16)]
+    Area,
+    #[brw(magic = 3u16)]
+    Circle,
+    #[brw(magic = 4u16)]
+    Dot,
+    Unknown(u16),
+}
+
+impl Default for ElementType {
+    fn default() -> Self {
+        Self::Unknown(0)
+    }
 }
 
 /// A point symbol element's header; its coordinates follow it.
@@ -424,20 +530,13 @@ impl RectangleTail {
 #[brw(little)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ElementHeader {
-    pub element_type: u16,
+    pub element_type: ElementType,
     pub flags: u16,
     pub color: u16,
     pub line_width: i16,
     pub diameter: i16,
     pub coord_count: u16,
     pub reserved: [u8; 4],
-}
-
-impl ElementHeader {
-    pub(crate) const LINE: u16 = 1;
-    pub(crate) const AREA: u16 = 2;
-    pub(crate) const CIRCLE: u16 = 3;
-    pub(crate) const DOT: u16 = 4;
 }
 
 /// A point symbol element: a dot, circle, line or area of one color.

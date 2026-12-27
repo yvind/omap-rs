@@ -11,8 +11,8 @@ use geo_types::Coord;
 
 use super::icon::Picture;
 use super::raw::{
-    BaseSymbol, BasicText, Framing as FileFraming, LineTextTail, PascalString, TextTail,
-    symbol_type,
+    BaseSymbol, BasicText, Framing as FileFraming, FramingLineStyle,
+    FramingMode as FileFramingMode, LineTextTail, PascalString, SymbolType, TextTail,
 };
 use super::write::{SymbolBytes, Writer};
 use super::{ReadSymbol, Reader, SymbolNumbers};
@@ -130,21 +130,20 @@ impl Reader<'_> {
 
     fn framing(&mut self, code: Code, framing: &FileFraming) -> Option<Framing> {
         let mode = match framing.mode {
-            FileFraming::NONE => return None,
-            FileFraming::SHADOW => FramingMode::Shadow,
-            FileFraming::LINE => FramingMode::Line,
-            FileFraming::RECTANGLE => FramingMode::Rectangle,
-            _ => {
+            FileFramingMode::Off => return None,
+            FileFramingMode::Shadow => FramingMode::Shadow,
+            FileFramingMode::Line => FramingMode::Line,
+            FileFramingMode::Rectangle => FramingMode::Rectangle,
+            FileFramingMode::Unknown(_) => {
                 self.warnings.symbol(code, Issue::UnknownTextFraming);
                 return None;
             }
         };
         let line_join = match framing.line_style {
-            // 0 is OCAD 8's default, miter.
-            0 | FileFraming::MITER => JoinStyle::Miter,
-            FileFraming::ROUND => JoinStyle::Round,
-            FileFraming::BEVEL => JoinStyle::Bevel,
-            _ => {
+            FramingLineStyle::Default | FramingLineStyle::Miter => JoinStyle::Miter,
+            FramingLineStyle::Round => JoinStyle::Round,
+            FramingLineStyle::Bevel => JoinStyle::Bevel,
+            FramingLineStyle::Unknown(_) => {
                 self.warnings.symbol(code, Issue::UnknownFramingJoin);
                 JoinStyle::Miter
             }
@@ -378,7 +377,7 @@ impl Writer<'_> {
         variant: TextVariant,
     ) -> Result<usize> {
         let code = common.code;
-        let mut bytes = self.start(number, symbol_type::LINE_TEXT, common);
+        let mut bytes = self.start(number, SymbolType::LineText, common);
         let basic = self.basic_text(&mut bytes, text, variant);
         let mut plain = text.clone();
         if plain
@@ -407,7 +406,7 @@ impl Writer<'_> {
         variant: TextVariant,
     ) -> Result<usize> {
         let code = common.code;
-        let mut bytes = self.start(number, symbol_type::TEXT, common);
+        let mut bytes = self.start(number, SymbolType::Text, common);
         let mut tail = TextTail {
             basic: self.basic_text(&mut bytes, text, variant),
             line_spacing: bytes.fit_u16(text.line_spacing.get() * 100.),
@@ -446,22 +445,22 @@ impl Writer<'_> {
             written.color = color;
             match framing.mode {
                 FramingMode::Shadow => {
-                    written.mode = FileFraming::SHADOW;
+                    written.mode = FileFramingMode::Shadow;
                     written.offset_x = bytes.units_i16(framing.shadow_offset.x);
                     written.offset_y = bytes.units_i16(framing.shadow_offset.y);
                 }
                 FramingMode::Line => {
-                    written.mode = FileFraming::LINE;
+                    written.mode = FileFramingMode::Line;
                     written.line_style = match framing.line_join {
-                        JoinStyle::Round => FileFraming::ROUND,
+                        JoinStyle::Round => FramingLineStyle::Round,
                         // As Mapper draws framing and writes it.
-                        JoinStyle::Miter => FileFraming::MITER,
-                        JoinStyle::Bevel => FileFraming::BEVEL,
+                        JoinStyle::Miter => FramingLineStyle::Miter,
+                        JoinStyle::Bevel => FramingLineStyle::Bevel,
                     };
                     written.line_width = bytes.units_u16(framing.line_half_width.get());
                 }
                 FramingMode::Rectangle => {
-                    written.mode = FileFraming::RECTANGLE;
+                    written.mode = FileFramingMode::Rectangle;
                     let margins = &framing.margins;
                     written.border_left = bytes.units_u16(margins.left.get());
                     written.border_bottom = bytes.units_u16(margins.bottom.get());
