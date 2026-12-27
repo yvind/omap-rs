@@ -472,9 +472,6 @@ pub struct Extras {
     /// Whether this object is hidden, whatever its symbol. An object is also not
     /// drawn if its symbol is hidden, which this does not tell.
     pub is_hidden: bool,
-    /// The name of the layer the object was on in the file it was imported from,
-    /// such as a DXF file. OCAD keeps it.
-    pub layer: Option<String>,
 }
 
 /// The [`Extras`] of an object. Boxed, as most objects have none: changing them

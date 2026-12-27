@@ -164,7 +164,8 @@ fn a_long_layer_name_on_many_objects_is_refused() {
     let part = map.parts.get_mut(0).expect("a map has a part");
     for _ in 0..1000 {
         let mut point = PointObject::new(None, geo_types::Point::new(0., 0.));
-        point.extras.layer = Some("layer".repeat(10_000));
+        let tag = ("Layer".to_owned(), "layer".repeat(10_000));
+        point.extras.tags.extend([tag]);
         part.add_object(point);
     }
     let mut written = Vec::new();

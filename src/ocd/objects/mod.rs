@@ -24,6 +24,10 @@ use crate::ocd::units::{FileCoord, radians};
 use crate::symbols::{Symbol, SymbolRef, SymbolSet};
 use crate::warning::{Issue, Warning, Warnings};
 
+/// The tag for the name of the layer an object was on in the file it was imported
+/// from, such as a DXF file. It is the only tag OCAD has a place for.
+const LAYER_TAG: &str = "Layer";
+
 /// An object index entry.
 #[binrw]
 #[brw(little)]
@@ -167,7 +171,8 @@ pub(super) fn read_objects(
                 let name = layers.get(&entry.layer).cloned();
                 let name = name.unwrap_or_else(|| entry.layer.to_string());
                 file.count_read(name.len())?;
-                object.extras_mut().layer = Some(name);
+                let tags = &mut object.extras_mut().tags;
+                let _none = tags.insert(LAYER_TAG.to_owned(), name);
             }
         }
         objects.extend(read);

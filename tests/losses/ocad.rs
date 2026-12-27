@@ -977,14 +977,15 @@ fn imported_objects_keep_their_layer() {
     let mut map = map().0;
     for layer in layers {
         let mut point = PointObject::new(None, Point::new(0., 0.));
-        point.extras.layer = layer.map(str::to_owned);
+        let tags = layer.map(|name| ("Layer".to_owned(), name.to_owned()));
+        point.extras.tags.extend(tags);
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.extras().layer.as_deref())
+        .map(|object| object.extras().tags.get("Layer").map(String::as_str))
         .collect();
     assert_eq!(read, layers);
 }

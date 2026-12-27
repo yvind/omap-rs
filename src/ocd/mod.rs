@@ -10,6 +10,9 @@
 //! differently. What only OCAD's own settings hold, such as print and export
 //! settings or display options the map has no place for, is left out
 //! without one, as Mapper leaves it out.
+//!
+//! The layer an object was imported from is its tag `Layer`, the only tag OCAD has a
+//! place for.
 
 mod colors;
 mod error;

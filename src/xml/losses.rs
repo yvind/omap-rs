@@ -54,9 +54,6 @@ fn object_issues<'a>(
     paths: impl IntoIterator<Item = &'a BezierPath>,
 ) -> Vec<Issue> {
     let mut issues = Vec::new();
-    if extras.layer.is_some() {
-        issues.push(Issue::Layers);
-    }
     if extras.is_hidden {
         issues.push(Issue::HiddenObjects);
     }

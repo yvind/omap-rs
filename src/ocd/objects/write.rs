@@ -10,7 +10,7 @@ use std::io::Cursor;
 use binrw::BinWrite as _;
 use geo_types::Coord;
 
-use super::{ObjectHeader, ObjectIndexEntry, object_type};
+use super::{LAYER_TAG, ObjectHeader, ObjectIndexEntry, object_type};
 use crate::Omap;
 use crate::objects::{
     BezierPath, HorizontalAlign, MapObject, TextGeometry, TextObject, VertexMarks, VerticalAlign,
@@ -56,7 +56,8 @@ pub(crate) fn write_objects(
     let mut items = Vec::new();
     let mut layers = Layers::default();
     for (index, object) in map.iter_all_objects().enumerate() {
-        if !object.extras().tags.is_empty() {
+        let tags = &object.extras().tags;
+        if tags.keys().any(|key| key != LAYER_TAG) {
             warnings.map(Issue::ObjectTags);
         }
         match object {
@@ -100,7 +101,7 @@ pub(crate) fn write_objects(
         {
             warnings.map(Issue::FixedPatterns);
         }
-        let layer = match &object.extras().layer {
+        let layer = match tags.get(LAYER_TAG) {
             Some(name) => layers.number(name)?,
             None => 0,
         };
