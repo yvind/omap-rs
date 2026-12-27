@@ -28,7 +28,7 @@ use crate::warning::{Issue, Warning, Warnings};
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
-pub struct ObjectIndexEntry {
+pub(super) struct ObjectIndexEntry {
     pub bottom_left: FileCoord,
     pub top_right: FileCoord,
     pub position: u32,
@@ -50,17 +50,17 @@ pub struct ObjectIndexEntry {
 
 impl ObjectIndexEntry {
     /// Status: deleted.
-    pub const DELETED: u8 = 0;
+    pub(super) const DELETED: u8 = 0;
     /// Status: normal.
-    pub const NORMAL: u8 = 1;
+    pub(super) const NORMAL: u8 = 1;
     /// Status: hidden.
-    pub const HIDDEN: u8 = 2;
+    pub(super) const HIDDEN: u8 = 2;
     /// Status: deleted, kept for undo.
-    pub const DELETED_FOR_UNDO: u8 = 3;
+    pub(super) const DELETED_FOR_UNDO: u8 = 3;
 
     /// View type: a course setting preview, modified or not, or a temporary
     /// object; none of them is part of the map.
-    pub const NOT_MAP_VIEW_TYPES: std::ops::RangeInclusive<u8> = 2..=4;
+    pub(super) const NOT_MAP_VIEW_TYPES: std::ops::RangeInclusive<u8> = 2..=4;
 }
 
 impl IndexEntry for ObjectIndexEntry {
@@ -86,7 +86,7 @@ impl IndexEntry for ObjectIndexEntry {
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
-pub struct ObjectHeader {
+pub(super) struct ObjectHeader {
     pub symbol: i32,
     pub object_type: u8,
     pub customer: u8,
@@ -111,14 +111,14 @@ pub struct ObjectHeader {
 }
 
 /// The object type values.
-pub mod object_type {
-    pub const POINT: u8 = 1;
-    pub const LINE: u8 = 2;
-    pub const AREA: u8 = 3;
-    pub const UNFORMATTED_TEXT: u8 = 4;
-    pub const FORMATTED_TEXT: u8 = 5;
-    pub const LINE_TEXT: u8 = 6;
-    pub const RECTANGLE: u8 = 7;
+pub(super) mod object_type {
+    pub(crate) const POINT: u8 = 1;
+    pub(crate) const LINE: u8 = 2;
+    pub(crate) const AREA: u8 = 3;
+    pub(crate) const UNFORMATTED_TEXT: u8 = 4;
+    pub(crate) const FORMATTED_TEXT: u8 = 5;
+    pub(crate) const LINE_TEXT: u8 = 6;
+    pub(crate) const RECTANGLE: u8 = 7;
 }
 
 /// An object as the file stores it.
@@ -129,7 +129,7 @@ struct FileObject {
 }
 
 /// Read every object in `file` that is not deleted, in file order.
-pub fn read_objects(
+pub(super) fn read_objects(
     file: &OcdFile,
     strings: &[ParameterString],
     symbols: &SymbolSet,
@@ -363,4 +363,4 @@ impl<'a> ObjectReader<'a> {
 
 mod write;
 
-pub use write::write_objects;
+pub(super) use write::write_objects;

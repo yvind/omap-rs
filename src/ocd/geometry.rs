@@ -47,7 +47,7 @@ impl PathBuilder {
 
 /// The rings `coords` describe, each as a Bézier path; empty rings are left
 /// out.
-pub fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
+pub(super) fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
     let mut rings = Vec::new();
     let mut ring = PathBuilder::default();
     let mut rest = coords;
@@ -76,20 +76,20 @@ pub fn read_rings(coords: &[FileCoord]) -> Vec<BezierPath> {
 
 /// Whether `path` is open but comes back from the file closed, as it ends where it
 /// starts.
-pub fn closes(path: &BezierPath) -> bool {
+pub(super) fn closes(path: &BezierPath) -> bool {
     !path.is_closed() && path.geometry().is_closed()
 }
 
 /// The area `coords` describe: the first ring is its outline, any later ones
 /// its holes. Every ring is closed.
-pub fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
+pub(super) fn read_polygon(coords: &[FileCoord]) -> Option<BezierPolygon> {
     let mut rings = read_rings(coords).into_iter();
     let exterior = rings.next()?;
     BezierPolygon::new(exterior, rings.collect()).ok()
 }
 
 /// `at` turned by `angle` radians counter-clockwise around the origin.
-pub fn rotate(at: Coord, angle: f64) -> Coord {
+pub(super) fn rotate(at: Coord, angle: f64) -> Coord {
     let (sin, cos) = angle.sin_cos();
     Coord {
         x: at.x * cos - at.y * sin,
@@ -100,13 +100,13 @@ pub fn rotate(at: Coord, angle: f64) -> Coord {
 /// What a vertex that is both a corner and a dash point is written as. OCAD has
 /// no way to say both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BothMarks {
+pub(super) enum BothMarks {
     AsCorner,
     AsDashPoint,
 }
 
 /// The coordinates of `rings`, each after the first starting a hole.
-pub fn write_rings<'a>(
+pub(super) fn write_rings<'a>(
     rings: impl IntoIterator<Item = &'a BezierPath>,
     both: BothMarks,
 ) -> Result<Vec<FileCoord>> {

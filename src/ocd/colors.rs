@@ -34,12 +34,12 @@ const CMYK_TOLERANCE: f64 = 0.005;
 
 /// The file's color numbers, and the colors they name.
 #[derive(Debug, Default)]
-pub struct ColorNumbers(HashMap<i32, SymbolColor>);
+pub(super) struct ColorNumbers(HashMap<i32, SymbolColor>);
 
 impl ColorNumbers {
     /// The color `number` names. A number the file does not define is no
     /// color, and is reported once.
-    pub fn get(&self, number: i32, warnings: &mut Warnings) -> SymbolColor {
+    pub(super) fn get(&self, number: i32, warnings: &mut Warnings) -> SymbolColor {
         if let Some(color) = self.0.get(&number) {
             return *color;
         }
@@ -49,7 +49,7 @@ impl ColorNumbers {
 }
 
 /// Read the color set from the file's parameter strings.
-pub fn read_colors(
+pub(super) fn read_colors(
     strings: &[ParameterString],
     warnings: &mut Warnings,
 ) -> (ColorSet, ColorNumbers) {
@@ -231,7 +231,7 @@ const REGISTRATION_NUMBER: u16 = 0;
 
 /// How a map's colors are written: which are colors, which only
 /// separations, and the numbers symbols name them by.
-pub struct ColorWriter {
+pub(super) struct ColorWriter {
     numbers: HashMap<ColorId, u16>,
     registration_used: Cell<bool>,
 }
@@ -242,7 +242,7 @@ impl ColorWriter {
     /// Every color is written as a color, except the spot colors after the
     /// last mixed color that no symbol uses: as Mapper writes them, and as
     /// reading leaves the separations of a file, they are only separations.
-    pub fn new(colors: &ColorSet, symbols: &SymbolSet) -> Result<Self> {
+    pub(super) fn new(colors: &ColorSet, symbols: &SymbolSet) -> Result<Self> {
         let used: HashSet<ColorId> = symbols.values().flat_map(own_colors).collect();
         let first_trailing_spot = colors
             .values()
@@ -267,7 +267,7 @@ impl ColorWriter {
     }
 
     /// The number `color` is written under, or `None` for no color.
-    pub fn number(&self, color: SymbolColor) -> Option<u16> {
+    pub(super) fn number(&self, color: SymbolColor) -> Option<u16> {
         match color {
             SymbolColor::Color(id) => self.numbers.get(&id).copied(),
             SymbolColor::RegistrationBlack => {
@@ -280,7 +280,7 @@ impl ColorWriter {
 
     /// The red, green and blue of every color, by its number. A lower number is
     /// above a higher one.
-    pub fn rgb(&self, colors: &ColorSet) -> Vec<[f64; 3]> {
+    pub(super) fn rgb(&self, colors: &ColorSet) -> Vec<[f64; 3]> {
         let mut rgb = vec![[0.; 3]; self.numbers.len() + 1];
         for (id, number) in &self.numbers {
             if let (Some(slot), Some(color)) = (rgb.get_mut(usize::from(*number)), colors.rgb(*id))
@@ -293,7 +293,7 @@ impl ColorWriter {
 
     /// The color and separation records, once the symbols have asked for
     /// every number they need.
-    pub fn strings(&self, colors: &ColorSet) -> Vec<ParameterString> {
+    pub(super) fn strings(&self, colors: &ColorSet) -> Vec<ParameterString> {
         let separations: Vec<&SpotColor> = colors
             .values()
             .filter_map(|color| match color {
@@ -357,7 +357,7 @@ impl ColorWriter {
 
 /// Report colors whose RGB is given beside their CMYK, as only the CMYK is
 /// written.
-pub fn warn_about_rgb(colors: &ColorSet, warnings: &mut Warnings) {
+pub(super) fn warn_about_rgb(colors: &ColorSet, warnings: &mut Warnings) {
     let has_own_rgb = |color: &Color| match color {
         Color::Spot(spot) => matches!(spot.values, SpotColorValues::Both { .. }),
         Color::Mixed(mixed) => matches!(

@@ -11,10 +11,10 @@ use crate::ocd::{Error, Result};
 use crate::warning::{Issue, Warnings};
 
 /// The mark every OCAD file starts with.
-pub const OCAD_MARK: u16 = 0x0cad;
+pub(super) const OCAD_MARK: u16 = 0x0cad;
 
 /// The number of entries in one index block.
-pub const ENTRIES_PER_BLOCK: usize = 256;
+pub(super) const ENTRIES_PER_BLOCK: usize = 256;
 
 /// How many times its own size a file may be read. Records do not share bytes
 /// in a sound file, so each kind of record adds up to at most the size of the
@@ -26,7 +26,7 @@ const MAX_TIMES_READ: usize = 4;
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
-pub struct FileHeader {
+pub(super) struct FileHeader {
     pub mark: u16,
     pub file_type: u8,
     pub file_status: u8,
@@ -48,18 +48,18 @@ pub struct FileHeader {
 
 impl FileHeader {
     /// The header's size in the file.
-    pub const SIZE: usize = 60;
+    pub(super) const SIZE: usize = 60;
 
     /// The file versions this crate reads, which share one layout.
-    pub const VERSIONS: [u16; 2] = [12, 2018];
+    pub(super) const VERSIONS: [u16; 2] = [12, 2018];
 
     /// File type: a map, the only kind this crate reads.
-    pub const MAP: u8 = 0;
+    pub(super) const MAP: u8 = 0;
 }
 
 /// An index entry: the fixed-size record an index block holds for each
 /// parameter string, symbol or object.
-pub trait IndexEntry:
+pub(super) trait IndexEntry:
     for<'a> BinRead<Args<'a> = ()> + for<'a> BinWrite<Args<'a> = ()> + Default + Clone
 {
     /// The entry's size in the file.
@@ -78,7 +78,7 @@ pub trait IndexEntry:
 }
 
 /// A file read into memory, which entities are read from by file position.
-pub struct OcdFile {
+pub(super) struct OcdFile {
     bytes: Vec<u8>,
     header: FileHeader,
     /// How many bytes have been read as records.
@@ -87,7 +87,7 @@ pub struct OcdFile {
 
 impl OcdFile {
     /// Check the header of `bytes` and keep them for reading.
-    pub fn new(bytes: Vec<u8>) -> Result<Self> {
+    pub(super) fn new(bytes: Vec<u8>) -> Result<Self> {
         if bytes.len() < FileHeader::SIZE {
             return Err(Error::NotOcad);
         }
@@ -108,12 +108,12 @@ impl OcdFile {
         })
     }
 
-    pub fn header(&self) -> &FileHeader {
+    pub(super) fn header(&self) -> &FileHeader {
         &self.header
     }
 
     /// The bytes from `position` to the end of the file.
-    pub fn bytes_from(&self, position: u32) -> Result<&[u8]> {
+    pub(super) fn bytes_from(&self, position: u32) -> Result<&[u8]> {
         self.bytes
             .get(position as usize..)
             .filter(|rest| !rest.is_empty())
@@ -129,7 +129,7 @@ impl OcdFile {
     ///
     /// Returns [`Error::OverlappingRecords`] if that is more than the file can
     /// hold.
-    pub fn count_read(&self, size: usize) -> Result<()> {
+    pub(super) fn count_read(&self, size: usize) -> Result<()> {
         let total = self.bytes_read.get().saturating_add(size);
         self.bytes_read.set(total);
         if total > self.bytes.len().saturating_mul(MAX_TIMES_READ) {
@@ -143,7 +143,7 @@ impl OcdFile {
     ///
     /// An entry is used when it names a position. One outside the file is
     /// skipped with a warning. The chain ends at a next-block position of 0.
-    pub fn index<E: IndexEntry>(
+    pub(super) fn index<E: IndexEntry>(
         &self,
         first_block: u32,
         warnings: &mut Warnings,
@@ -185,13 +185,13 @@ fn pad_to_8(bytes: &mut Vec<u8>) {
 
 /// A file being laid out: the header, then each index's blocks followed by
 /// the entities they list.
-pub struct Layout {
+pub(super) struct Layout {
     bytes: Vec<u8>,
 }
 
 impl Layout {
     /// An empty file with room for the header.
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             bytes: vec![0; FileHeader::SIZE],
         }
@@ -201,7 +201,7 @@ impl Layout {
     /// and return the position of its first block.
     ///
     /// An empty index still gets one block, as OCAD writes it.
-    pub fn add_index<E: IndexEntry>(&mut self, items: Vec<(E, Vec<u8>)>) -> Result<u32> {
+    pub(super) fn add_index<E: IndexEntry>(&mut self, items: Vec<(E, Vec<u8>)>) -> Result<u32> {
         let block_size = 4 + ENTRIES_PER_BLOCK * E::SIZE;
         let block_count = items.len().div_ceil(ENTRIES_PER_BLOCK).max(1);
         pad_to_8(&mut self.bytes);
@@ -234,7 +234,7 @@ impl Layout {
     }
 
     /// The finished file, with `header` at its start.
-    pub fn finish(mut self, header: &FileHeader) -> Result<Vec<u8>> {
+    pub(super) fn finish(mut self, header: &FileHeader) -> Result<Vec<u8>> {
         header.write_le(&mut Cursor::new(&mut self.bytes[..FileHeader::SIZE]))?;
         Ok(self.bytes)
     }

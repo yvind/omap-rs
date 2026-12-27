@@ -33,7 +33,7 @@ use crate::{Code, Omap};
 
 /// The symbols as written, and which of them objects are written under.
 #[derive(Debug, Default)]
-pub struct WrittenSymbols {
+pub(crate) struct WrittenSymbols {
     pub items: Vec<(SymbolIndexEntry, Vec<u8>)>,
     /// What each of the items starts with.
     bases: Vec<BaseSymbol>,
@@ -53,7 +53,7 @@ enum WrittenPart {
 
 impl WrittenSymbols {
     /// The symbols that objects of `symbol` are written under, each once.
-    pub fn of(&self, symbol: SymbolId) -> Vec<&BaseSymbol> {
+    pub(crate) fn of(&self, symbol: SymbolId) -> Vec<&BaseSymbol> {
         let mut found = Vec::new();
         let mut seen = HashSet::new();
         let mut pending = vec![WrittenPart::Symbol(symbol)];
@@ -71,7 +71,7 @@ impl WrittenSymbols {
     }
 
     /// The symbol that `text`, an object of `symbol`, is written under.
-    pub fn of_text(&self, symbol: SymbolId, text: &TextObject) -> Option<&BaseSymbol> {
+    pub(crate) fn of_text(&self, symbol: SymbolId, text: &TextObject) -> Option<&BaseSymbol> {
         let variants = self.text_variants.get(&symbol)?;
         let needed = TextVariant::of(text);
         variants
@@ -162,7 +162,7 @@ fn number_symbols(
 }
 
 /// Write every symbol of `map`, asking `colors` for the colors they use.
-pub fn write_symbols(
+pub(crate) fn write_symbols(
     map: &Omap,
     colors: &ColorWriter,
     warnings: &mut Warnings,

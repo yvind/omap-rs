@@ -16,29 +16,29 @@ use crate::ocd::{Error, Result};
 const UNITS_PER_MM: f64 = 100.;
 
 /// A file length in millimetres.
-pub fn mm(value: impl Into<f64>) -> f64 {
+pub(super) fn mm(value: impl Into<f64>) -> f64 {
     value.into() / UNITS_PER_MM
 }
 
 /// A file length in millimetres, with negative lengths read as 0.
-pub fn length(value: impl Into<f64>) -> NonNegativeF64 {
+pub(super) fn length(value: impl Into<f64>) -> NonNegativeF64 {
     NonNegativeF64::clamped_from(mm(value))
 }
 
 /// Millimetres as a file length, rounded to the nearest unit.
-pub fn to_units(mm: f64) -> f64 {
+pub(super) fn to_units(mm: f64) -> f64 {
     (mm * UNITS_PER_MM).round()
 }
 
 /// A file angle in radians, counter-clockwise, in `[0, 2π)`.
-pub fn radians(tenths_of_degree: impl Into<f64>) -> f64 {
+pub(super) fn radians(tenths_of_degree: impl Into<f64>) -> f64 {
     (tenths_of_degree.into() / 10.)
         .rem_euclid(360.)
         .to_radians()
 }
 
 /// Radians as a file angle in tenths of a degree, in `[0, 3600)`.
-pub fn to_tenths_of_degree(radians: f64) -> i16 {
+pub(super) fn to_tenths_of_degree(radians: f64) -> i16 {
     let tenths = (radians.to_degrees() * 10.).round().rem_euclid(3600.);
     // In [0, 3600), so it fits.
     tenths as i16
@@ -49,22 +49,22 @@ pub fn to_tenths_of_degree(radians: f64) -> i16 {
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct FileCoord {
+pub(super) struct FileCoord {
     pub x: i32,
     pub y: i32,
 }
 
 impl FileCoord {
     /// Flag on x: the first control point of a Bézier curve.
-    pub const FIRST_CONTROL_POINT: i32 = 0x01;
+    pub(super) const FIRST_CONTROL_POINT: i32 = 0x01;
     /// Flag on x: the second control point of a Bézier curve.
-    pub const SECOND_CONTROL_POINT: i32 = 0x02;
+    pub(super) const SECOND_CONTROL_POINT: i32 = 0x02;
     /// Flag on y: a corner point.
-    pub const CORNER_POINT: i32 = 0x01;
+    pub(super) const CORNER_POINT: i32 = 0x01;
     /// Flag on y: the first point of a hole in an area.
-    pub const HOLE_START: i32 = 0x02;
+    pub(super) const HOLE_START: i32 = 0x02;
     /// Flag on y: a dash point.
-    pub const DASH_POINT: i32 = 0x08;
+    pub(super) const DASH_POINT: i32 = 0x08;
 
     /// Flag on x: a double line has no left border up to the next point.
     const NO_LEFT_BORDER: i32 = 0x04;
@@ -78,7 +78,7 @@ impl FileCoord {
     const MAX_VALUE: f64 = ((1 << 23) - 1) as f64;
 
     /// The point in map millimetres.
-    pub fn coord(self) -> Coord {
+    pub(super) fn coord(self) -> Coord {
         Coord {
             x: mm(value(self.x)),
             y: mm(value(self.y)),
@@ -86,7 +86,7 @@ impl FileCoord {
     }
 
     /// `coord`, in map millimetres, as a file coordinate without flags.
-    pub fn from_coord(coord: Coord) -> Result<Self> {
+    pub(super) fn from_coord(coord: Coord) -> Result<Self> {
         let component = |mm: f64| {
             let units = to_units(mm);
             if !units.is_finite() || units.abs() > Self::MAX_VALUE {
@@ -101,16 +101,16 @@ impl FileCoord {
         })
     }
 
-    pub fn is_first_control_point(self) -> bool {
+    pub(super) fn is_first_control_point(self) -> bool {
         self.x & Self::FIRST_CONTROL_POINT != 0
     }
 
-    pub fn is_hole_start(self) -> bool {
+    pub(super) fn is_hole_start(self) -> bool {
         self.y & Self::HOLE_START != 0
     }
 
     /// This point with `gap` up to the next.
-    pub fn with_gap(mut self, gap: VirtualGap) -> Self {
+    pub(super) fn with_gap(mut self, gap: VirtualGap) -> Self {
         let flag = |is_on, flag| if is_on { flag } else { 0 };
         self.x |= flag(gap.line, Self::VIRTUAL_GAP);
         self.x |= flag(gap.left_border, Self::NO_LEFT_BORDER);
@@ -119,7 +119,7 @@ impl FileCoord {
     }
 
     /// Whether this is a corner point or a dash point, and the gap after it.
-    pub fn marks(self) -> VertexMarks {
+    pub(super) fn marks(self) -> VertexMarks {
         VertexMarks {
             is_corner: self.y & Self::CORNER_POINT != 0,
             is_dash_point: self.y & Self::DASH_POINT != 0,

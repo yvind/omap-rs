@@ -155,7 +155,7 @@ impl Circle {
 }
 
 /// Whether `symbol` draws nothing.
-pub fn is_empty(symbol: &PointSymbol) -> bool {
+pub(crate) fn is_empty(symbol: &PointSymbol) -> bool {
     symbol.elements.is_empty()
         && (symbol.inner_color == SymbolColor::NoColor || symbol.inner_radius.get() <= 0.)
         && (symbol.outer_color == SymbolColor::NoColor || symbol.outer_width.get() <= 0.)

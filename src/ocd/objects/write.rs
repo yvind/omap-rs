@@ -43,7 +43,7 @@ type ObjectItems = Vec<(ObjectIndexEntry, Vec<u8>)>;
 
 /// Write every object of `map`, and the names of the layers they were imported
 /// from.
-pub fn write_objects(
+pub(crate) fn write_objects(
     map: &Omap,
     symbols: &WrittenSymbols,
     warnings: &mut Warnings,

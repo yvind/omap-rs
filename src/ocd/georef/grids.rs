@@ -9,7 +9,7 @@
 /// The grid number, first zone and first EPSG code of each run of grids whose
 /// zones and codes count up together, and how long it is. The comments name the
 /// first of each. A code found twice is written as its first.
-pub const GRID_ZONES: [(u16, u16, u16, u16); 151] = [
+pub(super) const GRID_ZONES: [(u16, u16, u16, u16); 151] = [
     (35, 0, 2462, 1),    // Albanian 1987 / Gauss-Kruger zone 4
     (20, 1, 28348, 11),  // GDA94 / MGA zone 48
     (20, 12, 3112, 1),   // GDA94 / Geoscience Australia Lambert

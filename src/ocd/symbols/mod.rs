@@ -9,7 +9,7 @@ mod area;
 mod icon;
 mod line;
 mod point;
-pub mod raw;
+pub(super) mod raw;
 mod rectangle;
 mod text;
 mod write;
@@ -27,16 +27,16 @@ use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
 use crate::warning::{Issue, Warning, Warnings};
-pub use point::is_empty;
+pub(super) use point::is_empty;
 use raw::{BaseSymbol, symbol_type};
-pub use text::warn_about_alignment;
-pub use write::{WrittenSymbols, write_symbols};
+pub(super) use text::warn_about_alignment;
+pub(super) use write::{WrittenSymbols, write_symbols};
 
 /// A symbol index entry: the symbol's file position.
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
-pub struct SymbolIndexEntry {
+pub(super) struct SymbolIndexEntry {
     pub position: u32,
 }
 
@@ -71,7 +71,7 @@ impl Code {
 /// The file's symbol numbers, the symbols they name, and what the file says
 /// about a symbol that its objects need.
 #[derive(Debug, Default)]
-pub struct SymbolNumbers {
+pub(super) struct SymbolNumbers {
     by_number: HashMap<i32, SymbolId>,
     /// How text objects of each text symbol are aligned.
     pub text_alignment: HashMap<SymbolId, (HorizontalAlign, VerticalAlign)>,
@@ -79,13 +79,13 @@ pub struct SymbolNumbers {
 
 impl SymbolNumbers {
     /// The symbol `number` names, if the file defines it.
-    pub fn get(&self, number: i32) -> Option<SymbolId> {
+    pub(super) fn get(&self, number: i32) -> Option<SymbolId> {
         self.by_number.get(&number).copied()
     }
 }
 
 /// What reading the symbols needs to hand around.
-pub struct Reader<'a> {
+pub(super) struct Reader<'a> {
     colors: &'a ColorNumbers,
     warnings: &'a mut Warnings,
 }
@@ -118,7 +118,7 @@ impl ReadSymbol {
 }
 
 /// Read every symbol in `file`, in file order.
-pub fn read_symbols(
+pub(super) fn read_symbols(
     file: &OcdFile,
     colors: &ColorNumbers,
     warnings: &mut Warnings,

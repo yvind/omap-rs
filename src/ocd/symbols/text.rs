@@ -173,7 +173,7 @@ const UNUSED_ALIGNMENT: (HorizontalAlign, VerticalAlign) =
     (HorizontalAlign::HCenter, VerticalAlign::Baseline);
 
 /// Report the text symbols whose alignment is lost, as none of `objects` has them.
-pub fn warn_about_alignment(
+pub(crate) fn warn_about_alignment(
     symbols: &SymbolSet,
     numbers: &SymbolNumbers,
     objects: &[MapObject],

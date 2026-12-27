@@ -16,7 +16,7 @@ use crate::view::TemplateVisibility;
 use crate::warning::{Issue, Warnings};
 
 /// Read the background maps.
-pub fn read_templates(strings: &[ParameterString], warnings: &mut Warnings) -> Templates {
+pub(super) fn read_templates(strings: &[ParameterString], warnings: &mut Warnings) -> Templates {
     let mut behind: Vec<TemplateEntry> = strings
         .iter()
         .filter(|string| string.kind == kind::TEMPLATE)
@@ -109,7 +109,10 @@ fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
 
 /// The background map strings for `templates`, in the order reading gives
 /// back.
-pub fn write_templates(templates: &Templates, warnings: &mut Warnings) -> Vec<ParameterString> {
+pub(super) fn write_templates(
+    templates: &Templates,
+    warnings: &mut Warnings,
+) -> Vec<ParameterString> {
     if templates
         .in_front
         .iter()

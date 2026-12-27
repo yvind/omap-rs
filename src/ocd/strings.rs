@@ -11,28 +11,28 @@ use crate::ocd::{Error, Result};
 use crate::warning::{Issue, Warnings};
 
 /// The record types this crate reads or writes.
-pub mod kind {
+pub(super) mod kind {
     /// A background map (template).
-    pub const TEMPLATE: i32 = 8;
+    pub(crate) const TEMPLATE: i32 = 8;
     /// A color.
-    pub const COLOR: i32 = 9;
+    pub(crate) const COLOR: i32 = 9;
     /// A spot color separation.
-    pub const SPOT_COLOR: i32 = 10;
+    pub(crate) const SPOT_COLOR: i32 = 10;
     /// The name of a layer of imported objects.
-    pub const IMPORT_LAYER: i32 = 13;
+    pub(crate) const IMPORT_LAYER: i32 = 13;
     /// The view: center, zoom and display modes.
-    pub const VIEW: i32 = 1030;
+    pub(crate) const VIEW: i32 = 1030;
     /// Scale and georeferencing.
-    pub const SCALE: i32 = 1039;
+    pub(crate) const SCALE: i32 = 1039;
     /// The map notes.
-    pub const NOTES: i32 = 1061;
+    pub(crate) const NOTES: i32 = 1061;
 }
 
 /// A string index entry.
 #[binrw]
 #[brw(little)]
 #[derive(Debug, Clone, Default)]
-pub struct StringIndexEntry {
+pub(super) struct StringIndexEntry {
     pub position: u32,
     pub size: u32,
     pub kind: i32,
@@ -58,7 +58,7 @@ impl IndexEntry for StringIndexEntry {
 
 /// One parameter string.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ParameterString {
+pub(super) struct ParameterString {
     pub kind: i32,
     pub text: String,
 }
@@ -69,7 +69,7 @@ impl ParameterString {
     /// A tab in `first` would end the field and a NUL the record, so each is
     /// written as a space; so are they in the values of [`Self::push`]. A
     /// record of free text is made with [`Self::free_text`] instead.
-    pub fn new(kind: i32, first: &str) -> Self {
+    pub(super) fn new(kind: i32, first: &str) -> Self {
         Self {
             kind,
             text: without_separators(first),
@@ -79,7 +79,7 @@ impl ParameterString {
     /// A record of `kind` that is all free text, with no fields: a tab in
     /// it is kept, and only a NUL, which would end the record, is written as
     /// a space.
-    pub fn free_text(kind: i32, text: &str) -> Self {
+    pub(super) fn free_text(kind: i32, text: &str) -> Self {
         Self {
             kind,
             text: text.replace('\0', " "),
@@ -87,7 +87,7 @@ impl ParameterString {
     }
 
     /// Append a field with `code` and `value`.
-    pub fn push(&mut self, code: char, value: impl std::fmt::Display) {
+    pub(super) fn push(&mut self, code: char, value: impl std::fmt::Display) {
         use std::fmt::Write as _;
         // Writing to a `String` cannot fail.
         let value = without_separators(&value.to_string());
@@ -95,12 +95,12 @@ impl ParameterString {
     }
 
     /// The first field, up to the first tab.
-    pub fn first(&self) -> &str {
+    pub(super) fn first(&self) -> &str {
         self.text.split('\t').next().unwrap_or_default()
     }
 
     /// The coded fields after the first, in order, as code and value.
-    pub fn fields(&self) -> impl Iterator<Item = (char, &str)> {
+    pub(super) fn fields(&self) -> impl Iterator<Item = (char, &str)> {
         self.text.split('\t').skip(1).filter_map(|field| {
             let mut chars = field.chars();
             let code = chars.next()?;
@@ -115,7 +115,10 @@ fn without_separators(text: &str) -> String {
 }
 
 /// Every parameter string in `file` that is not deleted, in file order.
-pub fn read_strings(file: &OcdFile, warnings: &mut Warnings) -> Result<Vec<ParameterString>> {
+pub(super) fn read_strings(
+    file: &OcdFile,
+    warnings: &mut Warnings,
+) -> Result<Vec<ParameterString>> {
     let entries: Vec<StringIndexEntry> = file.index(file.header().first_string_block, warnings)?;
     let mut strings = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -138,7 +141,9 @@ pub fn read_strings(file: &OcdFile, warnings: &mut Warnings) -> Result<Vec<Param
 }
 
 /// The index items for `strings`: each zero-terminated, as OCAD stores them.
-pub fn string_items(strings: &[ParameterString]) -> Result<Vec<(StringIndexEntry, Vec<u8>)>> {
+pub(super) fn string_items(
+    strings: &[ParameterString],
+) -> Result<Vec<(StringIndexEntry, Vec<u8>)>> {
     strings
         .iter()
         .map(|string| {
@@ -156,7 +161,7 @@ pub fn string_items(strings: &[ParameterString]) -> Result<Vec<(StringIndexEntry
 }
 
 /// The value of a field as a number, if it is one.
-pub fn number(value: &str) -> Option<f64> {
+pub(super) fn number(value: &str) -> Option<f64> {
     value.trim().parse().ok().filter(|v: &f64| v.is_finite())
 }
 

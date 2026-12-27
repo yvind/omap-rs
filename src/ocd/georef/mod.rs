@@ -36,7 +36,7 @@ mod grid {
 
 /// The scale and georeferencing, and the grid spacing in metres if the file
 /// states one.
-pub fn read_georef(
+pub(super) fn read_georef(
     strings: &[ParameterString],
     default_scale: NonZeroU32,
     warnings: &mut Warnings,
@@ -144,7 +144,11 @@ fn crs(code: i32) -> Option<CrsType> {
 ///
 /// OCAD stores the paper origin's easting and northing as whole metres, as
 /// Mapper writes them; a fraction is rounded off with a warning.
-pub fn write_georef(georef: &GeoRef, grid: &Grid, warnings: &mut Warnings) -> ParameterString {
+pub(super) fn write_georef(
+    georef: &GeoRef,
+    grid: &Grid,
+    warnings: &mut Warnings,
+) -> ParameterString {
     let scale = f64::from(georef.scale_denominator.get());
     let spacing = grid.h_spacing.min(grid.v_spacing);
     let (on_map, on_ground) = match grid.unit {

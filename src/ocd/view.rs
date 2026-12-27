@@ -8,7 +8,7 @@ use crate::ocd::strings::{ParameterString, kind, number};
 use crate::view::{GridUnit, View};
 
 /// The map notes, with OCAD's CR LF line breaks as LF.
-pub fn read_notes(strings: &[ParameterString]) -> String {
+pub(super) fn read_notes(strings: &[ParameterString]) -> String {
     strings
         .iter()
         .filter(|string| string.kind == kind::NOTES)
@@ -17,7 +17,7 @@ pub fn read_notes(strings: &[ParameterString]) -> String {
 }
 
 /// The view, with the grid spacing in metres the georeferencing states.
-pub fn read_view(strings: &[ParameterString], grid_spacing: Option<f64>) -> View {
+pub(super) fn read_view(strings: &[ParameterString], grid_spacing: Option<f64>) -> View {
     let mut view = View::default();
     if let Some(spacing) = grid_spacing {
         view.grid.unit = GridUnit::MetersOnGround;
@@ -46,13 +46,13 @@ pub fn read_view(strings: &[ParameterString], grid_spacing: Option<f64>) -> View
 }
 
 /// The notes string, if there are notes.
-pub fn write_notes(notes: &str) -> Option<ParameterString> {
+pub(super) fn write_notes(notes: &str) -> Option<ParameterString> {
     (!notes.is_empty())
         .then(|| ParameterString::free_text(kind::NOTES, &notes.replace('\n', "\r\n")))
 }
 
 /// The view string, with the fields Mapper writes.
-pub fn write_view(view: &View) -> ParameterString {
+pub(super) fn write_view(view: &View) -> ParameterString {
     let mut string = ParameterString::new(kind::VIEW, "");
     string.push('x', view.view_centre.x);
     string.push('y', view.view_centre.y);
