@@ -334,7 +334,6 @@ impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id,
     }
 }
 
-#[expect(clippy::unwrap_used, reason = "tests build known-good values")]
 #[cfg(test)]
 mod tests {
     use geo_types::LineString;
@@ -355,7 +354,7 @@ mod tests {
     #[test]
     fn only_references_that_are_gone_are_pruned() {
         let mut colors = ColorSet::new();
-        let cmyk = Cmyk::new(0., 0., 0., 1.).unwrap();
+        let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
         let [kept, gone] =
             ["kept", "gone"].map(|name| colors.push(SpotColor::new(name, name, cmyk)));
         let _removed = colors.remove(gone);
@@ -409,7 +408,7 @@ mod tests {
     #[test]
     fn colors_include_private_parts_at_any_depth() {
         let mut colors = ColorSet::new();
-        let cmyk = Cmyk::new(0., 0., 0., 1.).unwrap();
+        let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
         let mut color = |name: &str| colors.push(SpotColor::new(name, name, cmyk));
         let (own, inner, public) = (color("own"), color("inner"), color("public"));
         let last = color("last");
