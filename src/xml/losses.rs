@@ -4,9 +4,7 @@
 //! They are reported here, in one place for the whole map.
 
 use crate::colors::BlendMode;
-use crate::objects::{
-    BezierPath, HorizontalAlign, MapObject, ObjectMetadata, TextGeometry, VirtualGap,
-};
+use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry, VirtualGap};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
     OuterDashes, PointSymbol, Symbol, TextSymbol,
@@ -40,23 +38,17 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         {
             warnings.map(Issue::JustifiedText);
         }
-        for issue in object_issues(object.metadata(), paths(object)) {
+        for issue in object_issues(paths(object)) {
             warnings.map(issue);
         }
     }
     warnings.into_vec()
 }
 
-/// What Mapper lacks of an object with `metadata` and `paths`, on the map or in a
+/// What Mapper lacks of an object with `paths`, on the map or in a
 /// point symbol.
-fn object_issues<'a>(
-    metadata: &ObjectMetadata,
-    paths: impl IntoIterator<Item = &'a BezierPath>,
-) -> Vec<Issue> {
+fn object_issues<'a>(paths: impl IntoIterator<Item = &'a BezierPath>) -> Vec<Issue> {
     let mut issues = Vec::new();
-    if metadata.is_hidden {
-        issues.push(Issue::HiddenObjects);
-    }
     let marks: Vec<_> = paths
         .into_iter()
         .flat_map(BezierPath::vertex_marks)
@@ -103,17 +95,14 @@ fn point_issues(point: &PointSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
     for element in &point.elements {
         match element {
-            Element::Point { symbol, object } => {
-                issues.extend(point_issues(symbol));
-                issues.extend(object_issues(&object.metadata, []));
-            }
+            Element::Point { symbol, .. } => issues.extend(point_issues(symbol)),
             Element::Line { symbol, object } => {
                 issues.extend(line_issues(symbol));
-                issues.extend(object_issues(&object.metadata, [&object.geometry]));
+                issues.extend(object_issues([&object.geometry]));
             }
             Element::Area { symbol, object } => {
                 issues.extend(area_issues(symbol));
-                issues.extend(object_issues(&object.metadata, object.geometry.rings()));
+                issues.extend(object_issues(object.geometry.rings()));
             }
         }
     }
@@ -180,13 +169,6 @@ fn line_issues(line: &LineSymbol) -> Vec<Issue> {
     }
     if line.shrinking.is_some() {
         issues.push(Issue::ShrinkingSymbols);
-    }
-    if line
-        .switched_off
-        .as_ref()
-        .is_some_and(|off| !off.is_empty())
-    {
-        issues.push(Issue::SwitchedOffSymbols);
     }
     // The second mid symbol is left out as a whole.
     let kept = [

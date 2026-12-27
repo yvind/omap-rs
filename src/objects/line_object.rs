@@ -1,6 +1,6 @@
 use geo_types::Coord;
 
-use super::{BezierPath, ObjectMetadata};
+use super::{BezierPath, Tags};
 use crate::{Transformable, symbols::LinePathSymbolId};
 
 /// A line object whose geometry retains straight and cubic segments.
@@ -9,10 +9,10 @@ use crate::{Transformable, symbols::LinePathSymbolId};
 pub struct LineObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectMetadata::is_empty")
+        serde(default, skip_serializing_if = "Tags::is_empty")
     )]
-    /// The tags of the object, and what else few objects have.
-    pub metadata: ObjectMetadata,
+    /// The tags of the object.
+    pub tags: Tags,
     /// The line or combined-line symbol used to render this object.
     pub symbol: Option<LinePathSymbolId>,
     /// Where the object is, in mm of paper.
@@ -23,7 +23,7 @@ impl LineObject {
     /// Create a line object from a Bézier path, flattened path, or line string.
     pub fn new(symbol: Option<LinePathSymbolId>, geometry: impl Into<BezierPath>) -> Self {
         Self {
-            metadata: ObjectMetadata::default(),
+            tags: Tags::default(),
             symbol,
             geometry: geometry.into(),
         }

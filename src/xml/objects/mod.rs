@@ -11,9 +11,7 @@ use geo_types::Coord;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use quick_xml::{Reader, Writer};
 
-use crate::objects::{
-    BezierPath, BezierSegment, BezierString, MapObject, ObjectMetadata, Tags, VertexMarks,
-};
+use crate::objects::{BezierPath, BezierSegment, BezierString, MapObject, Tags, VertexMarks};
 use crate::xml::attrs::try_get_attr;
 use crate::xml::read_text;
 use crate::xml::units::{from_file_coords, to_file_coords};
@@ -193,11 +191,8 @@ fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
     Ok(())
 }
 
-/// Reads the tags of an object into its `metadata`.
-fn parse_tags<R: std::io::BufRead>(
-    reader: &mut Reader<R>,
-    metadata: &mut ObjectMetadata,
-) -> Result<()> {
+/// Reads the tags of an object into `object_tags`.
+fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>, object_tags: &mut Tags) -> Result<()> {
     let mut buf = Vec::new();
 
     let mut tags = Tags::default();
@@ -220,7 +215,7 @@ fn parse_tags<R: std::io::BufRead>(
         }
     }
     if !tags.is_empty() {
-        metadata.tags = tags;
+        *object_tags = tags;
     }
     Ok(())
 }
@@ -230,7 +225,7 @@ fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<
         return Ok(());
     }
     writer.write_event(Event::Start(BytesStart::new("tags")))?;
-    for (key, value) in tags {
+    for (key, value) in tags.iter() {
         writer.write_event(Event::Start(
             BytesStart::new("t").with_attributes([("k", key.as_str())]),
         ))?;

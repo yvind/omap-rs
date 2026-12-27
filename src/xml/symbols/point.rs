@@ -307,11 +307,7 @@ mod tests {
         let path = LineString::from(vec![(0., 0.), (1., 0.), (1., 1.), (0., 0.)]);
         let mut line = LineObject::new(None, path.clone());
         let mut area = AreaObject::new(None, Polygon::new(path, Vec::new()));
-        for tags in [
-            &mut point.metadata.tags,
-            &mut line.metadata.tags,
-            &mut area.metadata.tags,
-        ] {
+        for tags in [&mut point.tags, &mut line.tags, &mut area.tags] {
             let _old = tags.insert("key".to_owned(), "a < b".to_owned());
         }
         let line_symbol = || Box::new(LineSymbol::new(Code::new(2, 0, 0), "line"));

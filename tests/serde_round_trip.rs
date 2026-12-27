@@ -150,13 +150,11 @@ fn the_reference_graph_survives_a_json_round_trip() -> TestResult {
 }
 
 #[test]
-fn hidden_objects_and_tags_survive() -> TestResult {
+fn tags_survive() -> TestResult {
     let mut map = sample_map()?;
     let object = map.iter_all_objects_mut().next().expect("has an object");
-    object.metadata_mut().is_hidden = true;
     let _old = object
-        .metadata_mut()
-        .tags
+        .tags_mut()
         .insert("key".to_owned(), "value".to_owned());
 
     let json = serde_json::to_string(&map).expect("serialize");

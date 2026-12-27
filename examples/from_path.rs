@@ -122,9 +122,7 @@ fn main() -> omap::Result<()> {
         // geometry coordinates are always in mm of paper
         LineString::new(vec![Coord { x: -60., y: -50. }, Coord { x: 60., y: -50. }]),
     );
-    ls.metadata
-        .tags
-        .insert("Some Key".to_owned(), "My value".to_owned());
+    ls.tags.insert("Some Key".to_owned(), "My value".to_owned());
 
     map.parts
         .get_mut(0)

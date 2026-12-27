@@ -1,6 +1,6 @@
 use geo_types::{Coord, Polygon};
 
-use super::{BezierPath, ObjectMetadata};
+use super::{BezierPath, Tags};
 use crate::{
     NonNegativeF64, Result, Transformable, symbols::AreaPathSymbolId, utils::LocalTransform,
 };
@@ -201,10 +201,10 @@ impl Transformable for PatternRotation {
 pub struct AreaObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectMetadata::is_empty")
+        serde(default, skip_serializing_if = "Tags::is_empty")
     )]
-    /// The tags of the object, and what else few objects have.
-    pub metadata: ObjectMetadata,
+    /// The tags of the object.
+    pub tags: Tags,
     /// The fill-pattern rotation and origin.
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
@@ -217,7 +217,7 @@ impl AreaObject {
     /// Create an area object from a Bézier or `geo_types` polygon.
     pub fn new(symbol: Option<AreaPathSymbolId>, geometry: impl Into<BezierPolygon>) -> Self {
         Self {
-            metadata: ObjectMetadata::default(),
+            tags: Tags::default(),
             pattern_rotation: PatternRotation::default(),
             symbol,
             geometry: geometry.into(),

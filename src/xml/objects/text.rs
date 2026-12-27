@@ -9,7 +9,7 @@ use quick_xml::{Reader, Writer};
 use super::{parse_tags, write_tags};
 use crate::NonNegativeF64;
 use crate::objects::{
-    BezierPath, HorizontalAlign, ObjectMetadata, TextGeometry, TextObject, VerticalAlign, WrapBox,
+    BezierPath, HorizontalAlign, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
 use crate::symbols::{SymbolSet, TextSymbolId};
 use crate::xml::attrs::try_get_attr_raw;
@@ -71,7 +71,7 @@ impl TextObject {
             bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
         }
         writer.write_event(Event::Start(bs))?;
-        write_tags(writer, &self.metadata.tags)?;
+        write_tags(writer, &self.tags)?;
 
         match &self.geometry {
             TextGeometry::SingleAnchor(coord) => {
@@ -152,14 +152,14 @@ impl TextObject {
         rotation: f64,
     ) -> Result<Self> {
         let mut text_geo = TextGeometry::SingleAnchor(Coord::default());
-        let mut metadata = ObjectMetadata::default();
+        let mut tags = Tags::default();
         let mut text = String::new();
         let mut buf = Vec::new();
         loop {
             match reader.read_event_into(&mut buf)? {
                 Event::Start(bytes_start) => {
                     match bytes_start.local_name().as_ref() {
-                        "tags" => parse_tags(reader, &mut metadata)?,
+                        "tags" => parse_tags(reader, &mut tags)?,
                         "size" => {
                             // Override box size from <size> element (takes precedence)
                             let w = try_get_attr_raw(&bytes_start, "width")?.unwrap_or(0);
@@ -240,7 +240,7 @@ impl TextObject {
             }
         }
         Ok(Self {
-            metadata,
+            tags,
             symbol,
             geometry: text_geo,
             text,

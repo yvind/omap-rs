@@ -7,7 +7,7 @@ use super::{
     add_file_coords, parse_file_coords, parse_tags, paths_from_file_coords, write_file_coords,
     write_tags,
 };
-use crate::objects::{BezierPath, LineObject, ObjectMetadata, PatternRotation};
+use crate::objects::{BezierPath, LineObject, PatternRotation, Tags};
 use crate::symbols::{LinePathSymbolId, SymbolSet};
 use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::{Error, Result, Section};
@@ -42,7 +42,7 @@ impl LineObject {
         }
         writer.write_event(Event::Start(start))?;
 
-        write_tags(writer, &self.metadata.tags)?;
+        write_tags(writer, &self.tags)?;
 
         let mut coords = Vec::new();
         add_file_coords(&self.geometry, &mut coords)?;
@@ -61,7 +61,7 @@ impl LineObject {
         reader: &mut Reader<R>,
         symbol: Option<LinePathSymbolId>,
     ) -> Result<Vec<Self>> {
-        let mut metadata = ObjectMetadata::default();
+        let mut tags = Tags::default();
         let mut file_coords = Vec::new();
         let mut buf = Vec::new();
 
@@ -75,7 +75,7 @@ impl LineObject {
                             .unwrap_or(0);
                         file_coords.reserve(count);
                     }
-                    "tags" => parse_tags(reader, &mut metadata)?,
+                    "tags" => parse_tags(reader, &mut tags)?,
                     _ => (),
                 },
                 Event::End(end) if end.local_name().as_ref() == "object" => break,
@@ -89,9 +89,9 @@ impl LineObject {
         if paths.is_empty() {
             paths.push(BezierPath::empty());
         }
-        let metadata = std::iter::repeat_n(metadata, paths.len());
-        let lines = metadata.zip(paths).map(|(metadata, geometry)| Self {
-            metadata,
+        let tags = std::iter::repeat_n(tags, paths.len());
+        let lines = tags.zip(paths).map(|(tags, geometry)| Self {
+            tags,
             symbol,
             geometry,
         });
@@ -120,7 +120,7 @@ mod tests {
 
         let closed: Vec<_> = lines.iter().map(|line| line.geometry.is_closed()).collect();
         assert_eq!(closed, [true, false]);
-        assert!(lines.iter().all(|line| line.metadata.tags.len() == 1));
+        assert!(lines.iter().all(|line| line.tags.len() == 1));
         Ok(())
     }
 

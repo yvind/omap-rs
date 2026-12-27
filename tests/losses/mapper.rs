@@ -1,15 +1,15 @@
 //! What Mapper has no place for is reported when a map is written for it.
 
 use omap::colors::{BlendMode, MixedColor};
-use omap::geo_types::{Coord, LineString, Point};
+use omap::geo_types::{Coord, LineString};
 use omap::objects::{
-    BezierPath, HorizontalAlign, LineObject, MapObject, PointObject, RectangleObject, TextGeometry,
-    TextObject, VertexMarks,
+    BezierPath, HorizontalAlign, LineObject, MapObject, RectangleObject, TextGeometry, TextObject,
+    VertexMarks,
 };
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
     Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PointSymbol, RectangleGrid,
-    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextSymbol,
+    RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextSymbol,
 };
 use omap::{Code, Omap};
 
@@ -120,10 +120,7 @@ fn a_rectangle_becomes_a_closed_line() {
         let mut map = empty_map();
         let symbol = map.symbol_set.add_rectangle_symbol(symbol);
         let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
-        let _old = rectangle
-            .metadata
-            .tags
-            .insert("key".to_owned(), String::new());
+        let _old = rectangle.tags.insert("key".to_owned(), String::new());
         add(&mut map, rectangle);
 
         let (map, warnings) = through("omap", &map);
@@ -135,7 +132,7 @@ fn a_rectangle_becomes_a_closed_line() {
             panic!("no line");
         };
         assert!(line.symbol.is_some());
-        assert_eq!(line.metadata.tags.len(), 1);
+        assert_eq!(line.tags.len(), 1);
         let path = &line.geometry;
         assert!(path.is_closed());
         assert_eq!(path.num_vertices(), vertices);
@@ -174,16 +171,6 @@ fn text_along_a_path_becomes_straight() {
         assert_eq!(text.h_align, written);
         assert!((text.rotation - rotation).abs() < 1e-9);
     }
-}
-
-#[test]
-fn a_hidden_object_becomes_visible() {
-    let mut object = PointObject::new(None, Point::new(0., 0.));
-    object.metadata.is_hidden = true;
-    let (map, warnings) = through("omap", &map_with(object));
-    assert_warns(&warnings, &["cannot hide single objects"]);
-    let object = map.iter_all_objects().next().expect("is kept");
-    assert!(!object.metadata().is_hidden);
 }
 
 fn point() -> PointSymbol {
@@ -236,19 +223,6 @@ fn symbols_stop_shrinking_along_a_line() {
     });
     let (read, warnings) = symbol_through("omap", shrinking, &empty_map());
     assert_warns(&warnings, &["shrink symbols along a line"]);
-    assert_eq!(read, line.into());
-}
-
-#[test]
-fn point_symbols_that_are_switched_off_are_left_out() {
-    let line = LineSymbol::new(code(), "line");
-    let mut off = line.clone();
-    off.switched_off = Some(Box::new(SwitchedOffSymbols {
-        end: Some(point()),
-        ..SwitchedOffSymbols::default()
-    }));
-    let (read, warnings) = symbol_through("omap", off, &empty_map());
-    assert_warns(&warnings, &["switched off point symbols"]);
     assert_eq!(read, line.into());
 }
 

@@ -1,8 +1,6 @@
 use geo_types::Coord;
 
-use crate::{
-    NonNegativeF64, Result, Transformable, objects::ObjectMetadata, symbols::RectangleSymbolId,
-};
+use crate::{NonNegativeF64, Result, Transformable, objects::Tags, symbols::RectangleSymbolId};
 
 /// A rectangle placed on the map.
 ///
@@ -13,10 +11,10 @@ use crate::{
 pub struct RectangleObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectMetadata::is_empty")
+        serde(default, skip_serializing_if = "Tags::is_empty")
     )]
-    /// The tags of the object, and what else few objects have.
-    pub metadata: ObjectMetadata,
+    /// The tags of the object.
+    pub tags: Tags,
     /// The rectangle symbol used to render this object.
     pub symbol: Option<RectangleSymbolId>,
     /// The bottom left, bottom right, top right and top left corners, as the
@@ -51,7 +49,7 @@ impl RectangleObject {
     /// A rectangle by its corners, see [`Self::corners`].
     pub fn from_corners(symbol: Option<RectangleSymbolId>, corners: [Coord; 4]) -> Self {
         Self {
-            metadata: ObjectMetadata::default(),
+            tags: Tags::default(),
             symbol,
             corners,
         }

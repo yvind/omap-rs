@@ -1,4 +1,4 @@
-use super::{AreaObject, LineObject, ObjectMetadata, PointObject, RectangleObject, TextObject};
+use super::{AreaObject, LineObject, PointObject, RectangleObject, Tags, TextObject};
 use crate::{Result, Transformable, symbols::SymbolId};
 use geo_types::Coord;
 
@@ -30,25 +30,25 @@ impl MapObject {
         }
     }
 
-    /// The tags of the object, and what else few objects have.
-    pub fn metadata(&self) -> &ObjectMetadata {
+    /// The tags of the object.
+    pub fn tags(&self) -> &Tags {
         match self {
-            Self::Point(object) => &object.metadata,
-            Self::Line(object) => &object.metadata,
-            Self::Area(object) => &object.metadata,
-            Self::Text(object) => &object.metadata,
-            Self::Rectangle(object) => &object.metadata,
+            Self::Point(object) => &object.tags,
+            Self::Line(object) => &object.tags,
+            Self::Area(object) => &object.tags,
+            Self::Text(object) => &object.tags,
+            Self::Rectangle(object) => &object.tags,
         }
     }
 
-    /// The tags of the object, and what else few objects have, to change.
-    pub fn metadata_mut(&mut self) -> &mut ObjectMetadata {
+    /// The tags of the object, to change.
+    pub fn tags_mut(&mut self) -> &mut Tags {
         match self {
-            Self::Point(object) => &mut object.metadata,
-            Self::Line(object) => &mut object.metadata,
-            Self::Area(object) => &mut object.metadata,
-            Self::Text(object) => &mut object.metadata,
-            Self::Rectangle(object) => &mut object.metadata,
+            Self::Point(object) => &mut object.tags,
+            Self::Line(object) => &mut object.tags,
+            Self::Area(object) => &mut object.tags,
+            Self::Text(object) => &mut object.tags,
+            Self::Rectangle(object) => &mut object.tags,
         }
     }
 }

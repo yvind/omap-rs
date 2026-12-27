@@ -10,6 +10,7 @@ use crate::Transformable;
 use geo_types::{Coord, LineString};
 use indexmap::IndexMap;
 pub use linestring2bezier::{BezierSegment, BezierString};
+use std::sync::LazyLock;
 
 pub use area_object::{AreaObject, BezierPolygon, PatternRotation};
 pub use line_object::LineObject;
@@ -21,8 +22,43 @@ pub use map_object::MapObject;
 
 use super::{Error, Result};
 
-/// The tags of an object, in the order they were added.
-pub type Tags = IndexMap<String, String>;
+/// The tags of an object, in the order they were added. Boxed, as most objects have
+/// none: changing them allocates, reading does not.
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Tags(Option<Box<IndexMap<String, String>>>);
+
+impl std::ops::Deref for Tags {
+    type Target = IndexMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        static NONE: LazyLock<IndexMap<String, String>> = LazyLock::new(IndexMap::new);
+        self.0.as_deref().unwrap_or(&NONE)
+    }
+}
+
+impl std::ops::DerefMut for Tags {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.get_or_insert_with(Box::default)
+    }
+}
+
+impl Tags {
+    /// Whether there are no tags.
+    pub fn is_empty(&self) -> bool {
+        (**self).is_empty()
+    }
+}
+
+/// No tags are equal to tags that were all removed.
+impl PartialEq for Tags {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl Eq for Tags {}
 
 /// The parts of a line that are not drawn between a vertex and the next. OCAD
 /// calls it a virtual gap: the path goes on, but its symbol is not drawn there.
@@ -462,56 +498,6 @@ fn join_seam(marks: &mut [VertexMarks]) {
     }
 }
 
-/// What an object has besides its geometry and symbol. Most objects have none.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
-pub struct Metadata {
-    /// The tags of the object.
-    pub tags: Tags,
-    /// Whether this object is hidden, whatever its symbol. An object is also not
-    /// drawn if its symbol is hidden, which this does not tell.
-    pub is_hidden: bool,
-}
-
-/// The [`Metadata`] of an object. Boxed, as most objects have none: changing it
-/// allocates it, reading does not.
-#[derive(Debug, Clone, Default)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
-pub struct ObjectMetadata(Option<Box<Metadata>>);
-
-impl std::ops::Deref for ObjectMetadata {
-    type Target = Metadata;
-
-    fn deref(&self) -> &Metadata {
-        static NONE: std::sync::LazyLock<Metadata> = std::sync::LazyLock::new(Metadata::default);
-        self.0.as_deref().unwrap_or(&NONE)
-    }
-}
-
-impl std::ops::DerefMut for ObjectMetadata {
-    fn deref_mut(&mut self) -> &mut Metadata {
-        self.0.get_or_insert_with(Box::default)
-    }
-}
-
-impl ObjectMetadata {
-    /// Whether the object has no tags and is not hidden.
-    pub fn is_empty(&self) -> bool {
-        **self == Metadata::default()
-    }
-}
-
-/// No metadata is equal to metadata with nothing in it.
-impl PartialEq for ObjectMetadata {
-    fn eq(&self, other: &Self) -> bool {
-        **self == **other
-    }
-}
-
-impl Eq for ObjectMetadata {}
-
 #[cfg(test)]
 mod tests {
     use geo_types::{Coord, LineString};
@@ -531,20 +517,12 @@ mod tests {
     }
 
     #[test]
-    fn metadata_that_is_removed_is_equal_to_none() {
+    fn tags_that_are_removed_are_equal_to_none() {
         let object = PointObject::new(None, geo_types::Point::new(0., 0.));
         let mut changed = object.clone();
-        let _old = changed
-            .metadata
-            .tags
-            .insert("key".to_owned(), String::new());
+        let _old = changed.tags.insert("key".to_owned(), String::new());
         assert_ne!(changed, object);
-        changed.metadata.tags.clear();
-        assert_eq!(changed, object);
-
-        changed.metadata.is_hidden = true;
-        assert_ne!(changed, object);
-        changed.metadata.is_hidden = false;
+        changed.tags.clear();
         assert_eq!(changed, object);
     }
 

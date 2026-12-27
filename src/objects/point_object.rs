@@ -1,8 +1,6 @@
 use geo_types::{Coord, Point};
 
-use crate::{
-    Result, Transformable, objects::ObjectMetadata, symbols::PointSymbolId, utils::LocalTransform,
-};
+use crate::{Result, Transformable, objects::Tags, symbols::PointSymbolId, utils::LocalTransform};
 
 /// A point object placed at a single location on the map.
 #[derive(Debug, Clone, PartialEq)]
@@ -10,10 +8,10 @@ use crate::{
 pub struct PointObject {
     #[cfg_attr(
         feature = "serde",
-        serde(default, skip_serializing_if = "ObjectMetadata::is_empty")
+        serde(default, skip_serializing_if = "Tags::is_empty")
     )]
-    /// The tags of the object, and what else few objects have.
-    pub metadata: ObjectMetadata,
+    /// The tags of the object.
+    pub tags: Tags,
     /// Rotation of the symbol in radians.
     pub rotation: f64,
     /// The point symbol used to render this object.
@@ -26,7 +24,7 @@ impl PointObject {
     /// Create a new point object with the given symbol and position.
     pub fn new(symbol: Option<PointSymbolId>, geometry: Point) -> Self {
         Self {
-            metadata: ObjectMetadata::default(),
+            tags: Tags::default(),
             rotation: 0.0,
             symbol,
             geometry,

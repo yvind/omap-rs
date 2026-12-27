@@ -21,7 +21,7 @@ use crate::ocd::units::length;
 use crate::symbols::{
     BorderDash, BorderStyle, CapStyle, CombinedLineSymbol, Component, DashStyle, JoinStyle,
     LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol,
-    ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, SymbolCommon,
+    ShrinkTowards, Shrinking, Symbol, SymbolCommon,
 };
 use crate::warning::Issue;
 use crate::{Code, NonNegativeF64};
@@ -201,26 +201,23 @@ impl Reader<'_> {
         cursor: &mut Cursor<&[u8]>,
     ) -> Result<()> {
         let code = symbol.common.code;
-        // Each symbol is on, or off, or not there.
         let mut slot = |size, is_on: bool| -> Result<_> {
             let elements = read_elements(cursor, size)?;
-            let point = (!elements.is_empty()).then(|| self.point_pattern(code, &elements));
-            Ok(if is_on { (point, None) } else { (None, point) })
+            if elements.is_empty() {
+                return Ok(None);
+            }
+            if !is_on {
+                self.warnings.symbol(code, Issue::SwitchedOffSymbols);
+                return Ok(None);
+            }
+            Ok(Some(self.point_pattern(code, &elements)))
         };
         let is_active = |flag| tail.active_symbols & flag != 0;
-        let (primary, _) = slot(tail.primary_data_size, true)?;
-        let (secondary, second_mid) =
-            slot(tail.secondary_data_size, is_active(LineTail::USE_SECONDARY))?;
-        let (corner, dash) = slot(tail.corner_data_size, is_active(LineTail::USE_CORNER))?;
-        let (start, start_off) = slot(tail.start_data_size, is_active(LineTail::USE_START))?;
-        let (end, end_off) = slot(tail.end_data_size, is_active(LineTail::USE_END))?;
-        let off = SwitchedOffSymbols {
-            start: start_off,
-            second_mid,
-            end: end_off,
-            dash,
-        };
-        symbol.switched_off = (!off.is_empty()).then(|| Box::new(off));
+        let primary = slot(tail.primary_data_size, true)?;
+        let secondary = slot(tail.secondary_data_size, is_active(LineTail::USE_SECONDARY))?;
+        let corner = slot(tail.corner_data_size, is_active(LineTail::USE_CORNER))?;
+        let start = slot(tail.start_data_size, is_active(LineTail::USE_START))?;
+        let end = slot(tail.end_data_size, is_active(LineTail::USE_END))?;
 
         // With only a secondary gap, Mapper swaps the gaps.
         let gaps_swapped = tail.secondary_gap != 0 && tail.main_gap == 0 && tail.main_length != 0;
@@ -658,29 +655,17 @@ impl Writer<'_> {
         }
         // OCAD 11 and later draw only the point symbols marked active, as
         // OCAD itself and Mapper mark every one that has elements.
-        let off = line.switched_off.as_deref();
-        let mut on_or_off = |on: Vec<Element>, flag, off: Option<&Option<PointSymbol>>| {
-            let off = off.and_then(Option::as_ref);
-            if on.is_empty() {
-                return off.map_or(Ok(on), |off| self.elements(bytes, off, origin));
+        for (elements, flag) in [
+            (&secondary, LineTail::USE_SECONDARY),
+            (&corner, LineTail::USE_CORNER),
+            (&start, LineTail::USE_START),
+            (&end, LineTail::USE_END),
+        ] {
+            if !elements.is_empty() {
+                tail.active_symbols |= flag;
             }
-            tail.active_symbols |= flag;
-            if off.is_some() {
-                self.warnings.symbol(code, Issue::ReplacedSwitchedOffSymbol);
-            }
-            Ok(on)
-        };
-        let elements = [
-            primary,
-            on_or_off(
-                secondary,
-                LineTail::USE_SECONDARY,
-                off.map(|off| &off.second_mid),
-            )?,
-            on_or_off(corner, LineTail::USE_CORNER, off.map(|off| &off.dash))?,
-            on_or_off(start, LineTail::USE_START, off.map(|off| &off.start))?,
-            on_or_off(end, LineTail::USE_END, off.map(|off| &off.end))?,
-        ];
+        }
+        let elements = [primary, secondary, corner, start, end];
         tail.primary_data_size = data_size(&elements[0])?;
         tail.secondary_data_size = data_size(&elements[1])?;
         tail.corner_data_size = data_size(&elements[2])?;

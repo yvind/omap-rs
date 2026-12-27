@@ -360,10 +360,6 @@ pub(super) fn has_point_symbols(line: &LineSymbol) -> bool {
     .into_iter()
     .flatten()
     .any(|point| !super::point::is_empty(point))
-        || line
-            .switched_off
-            .as_ref()
-            .is_some_and(|off| !off.is_empty())
 }
 
 fn has_visible_border(line: &LineSymbol) -> bool {

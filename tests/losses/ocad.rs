@@ -10,7 +10,7 @@ use omap::symbols::{
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, Element, FillPattern, Framing,
     FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId, LineSymbol,
     LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PointSymbol, RectangleGrid,
-    RectangleSymbol, ShrinkTowards, Shrinking, SwitchedOffSymbols, Symbol, TextMargins, TextSymbol,
+    RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     ImageTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
@@ -909,10 +909,7 @@ fn box_text_that_moves_to_the_top_is_reported() {
 #[test]
 fn tags_are_reported() {
     let mut point = PointObject::new(None, Point::new(0., 0.));
-    point
-        .metadata
-        .tags
-        .insert("name".to_owned(), "hill".to_owned());
+    point.tags.insert("name".to_owned(), "hill".to_owned());
     assert_warns(&object_warnings(map().0, point), &["object tags"]);
 }
 
@@ -978,33 +975,16 @@ fn imported_objects_keep_their_layer() {
     for layer in layers {
         let mut point = PointObject::new(None, Point::new(0., 0.));
         let tags = layer.map(|name| ("Layer".to_owned(), name.to_owned()));
-        point.metadata.tags.extend(tags);
+        point.tags.extend(tags);
         add(&mut map, point);
     }
     let (map, warnings) = through("ocd", &map);
     assert_warns(&warnings, &[]);
     let read: Vec<_> = map
         .iter_all_objects()
-        .map(|object| object.metadata().tags.get("Layer").map(String::as_str))
+        .map(|object| object.tags().get("Layer").map(String::as_str))
         .collect();
     assert_eq!(read, layers);
-}
-
-#[test]
-fn a_hidden_object_stays_hidden() {
-    let mut map = map().0;
-    for is_hidden in [true, false] {
-        let mut point = PointObject::new(None, Point::new(0., 0.));
-        point.metadata.is_hidden = is_hidden;
-        add(&mut map, point);
-    }
-    let (map, warnings) = through("ocd", &map);
-    assert_warns(&warnings, &[]);
-    let hidden: Vec<_> = map
-        .iter_all_objects()
-        .map(|object| object.metadata().is_hidden)
-        .collect();
-    assert_eq!(hidden, [true, false]);
 }
 
 #[test]
@@ -1063,6 +1043,8 @@ struct LineFile {
     bytes: Vec<u8>,
     /// The line symbol's flags for which point symbols are switched on.
     active_symbols: usize,
+    /// The status of the line object.
+    status: usize,
     /// The first coordinate of the line object.
     coords: usize,
 }
@@ -1079,9 +1061,11 @@ fn line_file() -> LineFile {
     let mut bytes = Vec::new();
     assert_eq!(ocd::write(&map, &mut bytes).expect("writes"), []);
     let symbol = symbol_at(&bytes);
-    let object = u32_at(&bytes, u32_at(&bytes, 12) + 4 + 16);
+    let entry = u32_at(&bytes, 12) + 4;
+    let object = u32_at(&bytes, entry + 16);
     LineFile {
         active_symbols: symbol + 796 + 74,
+        status: entry + 30,
         coords: object + 56,
         bytes,
     }
@@ -1094,7 +1078,17 @@ fn read_warnings(bytes: &[u8]) -> (Omap, Vec<String>) {
 }
 
 #[test]
-fn a_point_symbol_that_is_switched_off_stays_off() {
+fn a_hidden_object_becomes_visible() {
+    const HIDDEN: u8 = 2;
+    let mut file = line_file();
+    file.bytes[file.status] = HIDDEN;
+    let (map, warnings) = read_warnings(&file.bytes);
+    assert_warns(&warnings, &["hidden objects became visible"]);
+    assert_eq!(map.iter_all_objects().count(), 1);
+}
+
+#[test]
+fn a_point_symbol_that_is_switched_off_is_left_out() {
     let line = |map: &Omap| match map.symbol_set.values().next() {
         Some(Symbol::Line(line)) => (**line).clone(),
         _ => panic!("no line symbol"),
@@ -1102,36 +1096,17 @@ fn a_point_symbol_that_is_switched_off_stays_off() {
     let mut file = line_file();
     let (map, warnings) = read_warnings(&file.bytes);
     assert_warns(&warnings, &[]);
-    let start = line(&map).start_symbol.expect("is on");
+    let on = line(&map);
+    assert!(on.start_symbol.is_some());
 
     file.bytes[file.active_symbols] = 0;
     let (map, warnings) = read_warnings(&file.bytes);
-    assert_warns(&warnings, &[]);
-    let off = line(&map);
-    assert_eq!(off.start_symbol, None);
-    let switched_off = off.switched_off.as_ref().expect("is kept");
-    assert_eq!(switched_off.start.as_ref(), Some(&*start));
-
-    let (map, warnings) = through("ocd", &map);
-    assert_warns(&warnings, &[]);
-    assert_eq!(line(&map), off);
-}
-
-#[test]
-fn every_place_for_a_point_symbol_can_be_switched_off() {
-    let (map, black) = map();
-    let mut line = LineSymbol::new(code(), "line").with_mid_symbol(in_gaps(dot(black, 0.9)));
-    line.switched_off = Some(Box::new(SwitchedOffSymbols {
-        start: Some(dot(black, 0.1)),
-        second_mid: Some(dot(black, 0.2)),
-        end: Some(dot(black, 0.3)),
-        dash: Some(dot(black, 0.4)),
-    }));
-    assert_kept(line.clone(), &map);
-
-    let line = line.with_start_symbol(dot(black, 0.8));
-    let (_, warnings) = line_through_ocad(line, &map);
-    assert_warns(&warnings, &["another one is in its place"]);
+    assert_warns(&warnings, &["switched off"]);
+    let expected = LineSymbol {
+        start_symbol: None,
+        ..on
+    };
+    assert_eq!(line(&map), expected);
 }
 
 /// The marks of the vertices of the first object, a line.

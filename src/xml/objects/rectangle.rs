@@ -24,7 +24,7 @@ impl RectangleObject {
             .and_then(|id| symbol_set.rectangle_symbol(id))
             .map_or(0., |symbol| symbol.corner_radius.get());
         let line = LineObject {
-            metadata: self.metadata.clone(),
+            tags: self.tags.clone(),
             ..LineObject::new(None, self.outline(radius)?)
         };
         line.write_content(writer, Some(symbol_set.file_index(self.symbol)))
