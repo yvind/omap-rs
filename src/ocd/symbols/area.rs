@@ -68,7 +68,7 @@ impl Reader<'_> {
             && tail.structure_height > 0
             && !elements.is_empty()
         {
-            self.structure(&mut area, &tail, &elements);
+            self.point_patterns(&mut area, &tail, &elements);
         }
 
         if tail.border_on == 0 {
@@ -92,7 +92,7 @@ impl Reader<'_> {
     /// Add the structure's point patterns. Shifted rows become two patterns of
     /// twice the row spacing, the second offset by half a row and half a
     /// point, as Mapper reads them.
-    fn structure(&mut self, area: &mut AreaSymbol, tail: &AreaTail, elements: &[Element]) {
+    fn point_patterns(&mut self, area: &mut AreaSymbol, tail: &AreaTail, elements: &[Element]) {
         let code = area.common.code;
         let clip_options = match tail.structure_draw {
             1 => ClippingOption::NoClippingIfCompletelyInside,
@@ -138,8 +138,8 @@ impl Reader<'_> {
     }
 }
 
-/// A pattern of points, to be written as a structure.
-struct Structure<'a> {
+/// A pattern of points, which OCAD calls a structure.
+struct PointPattern<'a> {
     pattern: &'a FillPattern,
     point: &'a PointSymbol,
     distance: NonNegativeF64,
@@ -148,7 +148,7 @@ struct Structure<'a> {
     irregularity: Irregularity,
 }
 
-impl<'a> Structure<'a> {
+impl<'a> PointPattern<'a> {
     /// `pattern`, if it is one of points.
     fn of(pattern: &'a FillPattern) -> Option<Self> {
         match &pattern.kind {
@@ -210,7 +210,7 @@ impl Writer<'_> {
             tail.border_symbol = border;
         }
         self.hatching(&mut bytes, &area.patterns, &mut tail);
-        let elements = self.structure(&mut bytes, &area.patterns, &mut tail)?;
+        let elements = self.point_patterns(&mut bytes, &area.patterns, &mut tail)?;
         bytes.append(&tail)?;
         bytes.append(&elements)?;
         self.finish(bytes, 0, Picture::area(&tail, &elements))
@@ -259,7 +259,7 @@ impl Writer<'_> {
     }
 
     /// Writes the patterns of points.
-    fn structure(
+    fn point_patterns(
         &mut self,
         bytes: &mut SymbolBytes,
         patterns: &[FillPattern],
@@ -267,16 +267,16 @@ impl Writer<'_> {
     ) -> Result<Vec<Element>> {
         let code = bytes.code;
         // One that draws nothing does not take the place of one that does.
-        let structures: Vec<_> = patterns
+        let patterns: Vec<_> = patterns
             .iter()
-            .filter_map(Structure::of)
-            .filter(|structure| !super::point::is_empty(structure.point))
+            .filter_map(PointPattern::of)
+            .filter(|pattern| !super::point::is_empty(pattern.point))
             .collect();
-        let Some(first) = structures.first() else {
+        let Some(first) = patterns.first() else {
             return Ok(Vec::new());
         };
         let elements = self.elements(bytes, first.point, Coord::zero())?;
-        let is_shifted = match structures.get(1) {
+        let is_shifted = match patterns.get(1) {
             Some(second) if first.is_shifted_by(second) => {
                 // Only to compare: its colors do not count as used.
                 let common = SymbolCommon {
@@ -292,7 +292,7 @@ impl Writer<'_> {
         if first.pattern.line_offset.get() != 0. || first.offset_along_line.get() != 0. {
             self.warnings.symbol(code, Issue::StructureOffsets);
         }
-        if structures.len() > if is_shifted { 2 } else { 1 } {
+        if patterns.len() > if is_shifted { 2 } else { 1 } {
             self.warnings.symbol(code, Issue::MoreThanOneStructure);
         }
         tail.structure_mode = if is_shifted {
