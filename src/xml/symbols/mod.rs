@@ -11,17 +11,17 @@ use std::collections::BTreeMap;
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
-use crate::Code;
 use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
-    PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolId, SymbolKind, SymbolSet,
-    TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LinePathSymbolId,
+    LineSymbol, PathSymbolId, PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolKind,
+    SymbolSet, TextSymbol,
 };
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::{Error, Result};
+use crate::{Code, Handle};
 
 /// A public component read from the file, to resolve once every symbol is
 /// parsed.
@@ -132,10 +132,10 @@ impl Symbol {
 }
 
 impl SymbolSet {
-    /// The integer the format stores for a symbol reference. No symbol,
-    /// or a removed one, is the format's `-1` sentinel.
-    pub(in crate::xml) fn file_index(&self, id: Option<impl Into<SymbolId>>) -> i32 {
-        id.and_then(|id| self.index_of(id.into()))
+    /// The integer the format stores for a symbol reference. No symbol, a
+    /// removed one or one of a kind `id` cannot name is the format's `-1`.
+    pub(in crate::xml) fn file_index(&self, id: Option<impl Handle<Item = Symbol>>) -> i32 {
+        id.and_then(|id| self.position(id))
             .map_or(-1, |index| index as i32)
     }
 
@@ -164,15 +164,13 @@ impl SymbolSet {
         let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
 
         let lines = combined_lines(&symbols, &components);
-        let symbols = symbols
-            .into_iter()
-            .zip(lines)
-            .map(|(symbol, is_line)| match symbol {
+        let mut symbol_set = Self::new(name);
+        for (symbol, is_line) in symbols.into_iter().zip(lines) {
+            let _id = symbol_set.add(match symbol {
                 Symbol::CombinedArea(combined) if is_line => combined.into_line().into(),
                 symbol => symbol,
-            })
-            .collect();
-        let mut symbol_set = Self { symbols, name };
+            });
+        }
         symbol_set.resolve_components(components)?;
         if symbol_set.has_cycle() {
             return Err(crate::Error::Cycle.into());
@@ -213,12 +211,12 @@ impl SymbolSet {
             } in components
             {
                 let component = self
-                    .find_at(file_index)
+                    .at(file_index)
                     .ok_or(Error::UnknownSymbol(file_index))?;
                 let kind = component.kind();
-                let path = component.as_path();
-                let line = component.as_line_path();
-                match self.symbols.get_at_mut(index) {
+                let path = component.narrow::<PathSymbolId>();
+                let line = component.narrow::<LinePathSymbolId>();
+                match self.at_mut(index) {
                     Some(Symbol::CombinedArea(combined)) => {
                         set_public(combined, position, path.ok_or(Error::ComponentKind(kind))?);
                     }
@@ -236,7 +234,7 @@ impl SymbolSet {
     /// Whether some combined symbol contains itself.
     fn has_cycle(&self) -> bool {
         self.iter().any(|symbol| {
-            self.symbols_reached_by(symbol.symbol())
+            self.symbols_reached_by(symbol.value())
                 .any(|(id, _)| id == symbol.id())
         })
     }

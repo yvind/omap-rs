@@ -134,17 +134,13 @@ impl Omap {
     /// is removed.
     ///
     /// Handles you already hold stay valid across this call — only the map's own
-    /// references to removed values change. [`Omap::validate`] reports the
-    /// references this removes, and a combined symbol that contains itself, which
-    /// this leaves.
+    /// references to removed values change, and only values that change are
+    /// copied. [`Omap::validate`] reports the references this removes, and a
+    /// combined symbol that contains itself, which this leaves.
     pub fn prune_dangling_references(&mut self) {
         let live = Live::of(&self.color_set, &self.symbol_set);
-        for color in self.color_set.values_mut() {
-            color.prune(&live);
-        }
-        for symbol in self.symbol_set.values_mut() {
-            symbol.prune(&live);
-        }
+        self.color_set.prune(&live);
+        self.symbol_set.prune(&live);
         for object in self.iter_all_objects_mut() {
             object.prune(&live);
         }
@@ -331,18 +327,16 @@ mod tests {
     #[test]
     fn validate_reports_the_dangling_object_location() -> Result<()> {
         let mut map = Omap::new(NonZeroU32::new(10_000).ok_or(Error::ObjectError)?);
-        let point = map
-            .symbol_set
-            .add_point_symbol(crate::symbols::PointSymbol::new(
-                crate::Code::new(1, 0, 0),
-                "dot",
-            ));
+        let point = map.symbol_set.add(crate::symbols::PointSymbol::new(
+            crate::Code::new(1, 0, 0),
+            "dot",
+        ));
 
         let part = map.parts.get_mut(0).ok_or(Error::ObjectError)?;
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
         assert!(map.validate().is_ok(), "a live handle must validate");
 
-        let _removed = map.symbol_set.remove(point.into());
+        let _removed = map.symbol_set.remove(point);
         assert!(
             matches!(
                 map.validate(),
@@ -369,35 +363,34 @@ mod tests {
         let code = crate::Code::new(1, 0, 0);
         let frame = map
             .symbol_set
-            .add_point_symbol(crate::symbols::PointSymbol::new(code, "frame"));
+            .add(crate::symbols::PointSymbol::new(code, "frame"));
         let mut text = crate::symbols::TextSymbol::new(code, "text");
         text.framing_symbol = Some(frame);
-        let text = map.symbol_set.add_text_symbol(text);
+        let text = map.symbol_set.add(text);
         assert!(map.validate().is_ok());
 
-        let _removed = map.symbol_set.remove(frame.into());
+        let _removed = map.symbol_set.remove(frame);
         assert!(matches!(
             map.validate(),
             Err(ValidationError::DanglingSymbolReference { symbol_index: 0 })
         ));
         map.prune_dangling_references();
         assert!(map.validate().is_ok());
-        let text = map.symbol_set.text_symbol(text).expect("is kept");
+        let text = map.symbol_set.get(text).expect("is kept");
         assert_eq!(text.framing_symbol, None);
     }
 
     #[test]
     fn a_mixed_color_with_a_removed_component_is_found() -> Result<()> {
-        use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor, SpotColorId};
+        use crate::colors::{Cmyk, ColorComponent, MixedColor, SpotColor};
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
         let cmyk = Cmyk::new(0., 0., 0., 1.)?;
-        let spot = map.color_set.push(SpotColor::new("spot", "spot", cmyk));
+        let spot = map.color_set.add(SpotColor::new("spot", "spot", cmyk));
         let component = ColorComponent {
             factor: crate::UnitF64::one(),
-            color: SpotColorId::try_from(map.color_set.get(spot).expect("was added"))?,
+            color: spot,
         };
-        map.color_set
-            .push(MixedColor::new("mixed", vec![component]));
+        map.color_set.add(MixedColor::new("mixed", vec![component]));
         assert!(map.validate().is_ok());
 
         let _removed = map.color_set.remove(spot);
@@ -415,12 +408,10 @@ mod tests {
     #[test]
     fn pruning_drops_references_to_removed_symbols() {
         let mut map = Omap::new(NonZeroU32::new(10_000).expect("the scale is nonzero"));
-        let point = map
-            .symbol_set
-            .add_point_symbol(crate::symbols::PointSymbol::new(
-                crate::Code::new(1, 0, 0),
-                "dot",
-            ));
+        let point = map.symbol_set.add(crate::symbols::PointSymbol::new(
+            crate::Code::new(1, 0, 0),
+            "dot",
+        ));
 
         let part = map
             .parts
@@ -428,7 +419,7 @@ mod tests {
             .expect("the default map has a first part");
         part.add_object(PointObject::new(Some(point), Point::new(1.0, 2.0)));
 
-        let _removed = map.symbol_set.remove(point.into());
+        let _removed = map.symbol_set.remove(point);
         assert!(map.validate().is_err(), "the object now dangles");
 
         map.prune_dangling_references();

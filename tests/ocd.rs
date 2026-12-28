@@ -2,6 +2,10 @@
 
 #![cfg(feature = "ocd")]
 
+#[path = "common/handles.rs"]
+mod handles;
+
+use handles::by_place;
 use omap::ocd;
 
 /// A bare 60-byte OCAD file header of `version`, with no index blocks.
@@ -104,7 +108,7 @@ fn a_map_through_ocad_once_comes_through_again_unchanged() {
         assert!(once.color_set.len() >= map.color_set.len(), "{name}");
         let twice = through_ocad(&once);
         assert!(
-            format!("{twice:#?}") == format!("{once:#?}"),
+            by_place(&twice, &twice) == by_place(&once, &once),
             "{name}: the second pass through OCAD changed the map"
         );
     }
@@ -116,11 +120,11 @@ const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.ocd");
 #[test]
 fn a_file_that_is_cut_short_is_never_read_as_whole() {
     let whole = ocd::read(FROM_PATH).expect("reads").map;
-    let whole = format!("{whole:?}");
+    let whole = by_place(&whole, &whole);
     for cut in (0..FROM_PATH.len()).step_by(499) {
         if let Ok(reading) = ocd::read(&FROM_PATH[..cut]) {
             assert!(
-                !reading.warnings.is_empty() || format!("{:?}", reading.map) == whole,
+                !reading.warnings.is_empty() || by_place(&reading.map, &reading.map) == whole,
                 "cut at {cut}"
             );
         }

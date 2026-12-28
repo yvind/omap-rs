@@ -79,8 +79,8 @@ fn framing_that_mapper_lacks_is_left_out() {
 
     let mut map = empty_map();
     let mut text = text;
-    text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
-    map.symbol_set.add_text_symbol(text);
+    text.framing_symbol = Some(map.symbol_set.add(point()));
+    map.symbol_set.add(text);
     assert_warns(&through("omap", &map).1, &["text with a point symbol"]);
 }
 
@@ -122,7 +122,7 @@ fn a_rectangle_becomes_a_closed_line() {
             numbering: None,
         });
         let mut map = empty_map();
-        let symbol = map.symbol_set.add_rectangle_symbol(symbol);
+        let symbol = map.symbol_set.add(symbol);
         let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
         let _old = rectangle.tags.insert("key".to_owned(), String::new());
         add(&mut map, rectangle);
@@ -240,9 +240,7 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
         assert!(path.set_vertex_marks(0, marks));
         let mut map = map_with(LineObject::new(None, path));
-        let symbol = map
-            .symbol_set
-            .add_line_symbol(LineSymbol::new(code(), "line"));
+        let symbol = map.symbol_set.add(LineSymbol::new(code(), "line"));
         for object in map.iter_all_objects_mut() {
             if let MapObject::Line(line) = object {
                 line.symbol = Some(symbol.into());
@@ -284,7 +282,7 @@ fn a_multiplied_color_covers_those_below_it() {
     let mut map = empty_map();
     let mut color = MixedColor::new("Blue", Vec::new());
     color.blend_mode = BlendMode::Multiply;
-    let _id = map.color_set.push(color);
+    let _id = map.color_set.add(color);
     let (read, warnings) = through("omap", &map);
     assert_warns(&warnings, &["cannot multiply colors"]);
     let color = read.color_set.values().next().expect("is kept");

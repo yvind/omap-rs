@@ -1,4 +1,5 @@
 mod area_object;
+mod ids;
 mod line_object;
 mod point_object;
 mod rectangle_object;
@@ -18,6 +19,7 @@ pub use point_object::PointObject;
 pub use rectangle_object::RectangleObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
+pub use ids::ObjectKind;
 pub use map_object::MapObject;
 
 use super::{Error, Result};

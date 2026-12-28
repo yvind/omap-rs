@@ -181,7 +181,7 @@ pub(crate) fn warn_about_alignment(
     warnings: &mut Warnings,
 ) {
     let used: HashSet<SymbolId> = objects.iter().filter_map(MapObject::symbol).collect();
-    for symbol in symbols.iter() {
+    for symbol in symbols {
         let alignment = numbers.text_alignment.get(&symbol.id());
         if alignment.is_some_and(|alignment| *alignment != UNUSED_ALIGNMENT)
             && !used.contains(&symbol.id())

@@ -16,15 +16,13 @@
 //! `None`, and a dangling mixed-color component is removed.
 //! A reference that still resolves is left exactly as it is.
 
-use std::collections::HashSet;
-
-use crate::colors::{Color, ColorId, ColorKey, ColorSet, MixedColor, SymbolColor};
+use crate::colors::{Color, ColorId, ColorSet, MixedColor, SymbolColor};
 use crate::objects::{AreaObject, LineObject, MapObject, PointObject, RectangleObject, TextObject};
 use crate::symbols::{
     AreaOrLineSymbol, AreaPathSymbolId, AreaSymbol, BorderStyle, CombinedSymbol, Component,
     DashSymbol, Element, FillPattern, Framing, LineBelow, LinePathSymbolId, LineSymbol,
     LineSymbolBorder, MidSymbol, PatternKind, PointSymbol, PointSymbolId, RectangleSymbol,
-    RectangleSymbolId, Symbol, SymbolId, SymbolKey, SymbolSet, TextSymbol, TextSymbolId,
+    RectangleSymbolId, Symbol, SymbolId, SymbolSet, TextSymbol, TextSymbolId,
 };
 
 /// A color or symbol a value refers to.
@@ -35,24 +33,26 @@ pub enum Reference {
 }
 
 /// The handles still present in each set.
+///
+/// A snapshot, so the sets can be changed while it is consulted.
 pub struct Live {
-    symbols: HashSet<SymbolKey>,
-    colors: HashSet<ColorKey>,
+    symbols: SymbolSet,
+    colors: ColorSet,
 }
 
 impl Live {
-    /// The handles in the two sets now.
+    /// A snapshot of the two sets. This is cheap, as the sets are shared.
     pub(crate) fn of(color_set: &ColorSet, symbol_set: &SymbolSet) -> Self {
         Self {
-            symbols: symbol_set.ids().map(|id| id.0).collect(),
-            colors: color_set.ids().map(|id| id.0).collect(),
+            symbols: symbol_set.clone(),
+            colors: color_set.clone(),
         }
     }
 
     pub(crate) fn holds(&self, reference: Reference) -> bool {
         match reference {
-            Reference::Color(id) => self.colors.contains(&id.0),
-            Reference::Symbol(id) => self.symbols.contains(&id.0),
+            Reference::Color(id) => self.colors.contains(id),
+            Reference::Symbol(id) => self.symbols.contains(id),
         }
     }
 
@@ -357,17 +357,17 @@ mod tests {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
         let [kept, gone] =
-            ["kept", "gone"].map(|name| colors.push(SpotColor::new(name, name, cmyk)));
+            ["kept", "gone"].map(|name| colors.add(SpotColor::new(name, name, cmyk)));
         let _removed = colors.remove(gone);
         let mut symbols = SymbolSet::new("test");
-        let [line, gone_line] = ["kept", "gone"]
-            .map(|name| symbols.add_line_symbol(LineSymbol::new(Code::default(), name)));
-        let _removed = symbols.remove(gone_line.into());
+        let [line, gone_line] =
+            ["kept", "gone"].map(|name| symbols.add(LineSymbol::new(Code::default(), name)));
+        let _removed = symbols.remove(gone_line);
         let live = Live::of(&colors, &symbols);
 
-        let share = |color: ColorId| ColorComponent {
+        let share = |color: SpotColorId| ColorComponent {
             factor: UnitF64::one(),
-            color: SpotColorId(color.0),
+            color,
         };
         let mut mixed = MixedColor::new("mixed", vec![share(gone), share(kept)]);
         assert!(mixed.dangling(&live).is_some());
@@ -387,7 +387,7 @@ mod tests {
             }
             symbol
         };
-        let color = SymbolColor::Color;
+        let color = |id: SpotColorId| SymbolColor::Color(id.into());
         let mut symbol = combined(
             [Some(gone_line.into()), Some(line.into())],
             [color(gone), color(kept)],
@@ -412,17 +412,15 @@ mod tests {
     fn colors_include_private_parts_at_any_depth() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
-        let mut color = |name: &str| colors.push(SpotColor::new(name, name, cmyk));
+        let mut color = |name: &str| ColorId::from(colors.add(SpotColor::new(name, name, cmyk)));
         let (own, inner, public) = (color("own"), color("inner"), color("public"));
         let last = color("last");
 
         let mut symbol_set = SymbolSet::new("test");
-        let area = symbol_set.add_area_symbol(
-            AreaSymbol::new(Code::default(), "public").with_color(SymbolColor::Color(public)),
-        );
-        let last_area = symbol_set.add_area_symbol(
-            AreaSymbol::new(Code::default(), "last").with_color(SymbolColor::Color(last)),
-        );
+        let area = symbol_set
+            .add(AreaSymbol::new(Code::default(), "public").with_color(SymbolColor::Color(public)));
+        let last_area = symbol_set
+            .add(AreaSymbol::new(Code::default(), "last").with_color(SymbolColor::Color(last)));
         let mut private_line = LineSymbol::new(Code::default(), "private");
         private_line.color = SymbolColor::Color(inner);
         let mut inner_combined = CombinedAreaSymbol::new(Code::default(), "inner");
@@ -432,7 +430,7 @@ mod tests {
         inner_combined
             .components
             .push(Component::Public(Some(area.into())));
-        let inner_combined = symbol_set.add_combined_area_symbol(inner_combined);
+        let inner_combined = symbol_set.add(inner_combined);
         let mut outer = CombinedAreaSymbol::new(Code::default(), "outer");
         outer
             .components

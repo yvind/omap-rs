@@ -128,7 +128,7 @@ fn main() -> omap::Result<()> {
 
     // O-mapper makes no difference between line objects and area objects, but we do.
     let mut ls = LineObject::new(
-        Some(LinePathSymbolId::try_from(erosion_gully)?),
+        erosion_gully.narrow::<LinePathSymbolId>(),
         // LineStrings become straight Bézier segments. Geometry
         // coordinates are always in mm of paper.
         LineString::new(vec![Coord { x: 0., y: 0. }, Coord { x: 200., y: 100. }]),

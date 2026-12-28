@@ -6,6 +6,10 @@
 
 #![cfg(feature = "ocd")]
 
+#[path = "common/handles.rs"]
+mod handles;
+
+use handles::by_place;
 use omap::geo_referencing::CrsType;
 use omap::objects::{HorizontalAlign, MapObject, VerticalAlign};
 use omap::ocd;
@@ -41,7 +45,7 @@ fn the_example_reads_back_as_the_same_map_after_writing() {
         .expect("the written map reads")
         .map;
     assert!(
-        format!("{again:#?}") == format!("{map:#?}"),
+        by_place(&again, &again) == by_place(&map, &map),
         "the map read back differs from the map written"
     );
 }

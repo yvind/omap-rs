@@ -64,7 +64,7 @@ fn main() -> omap::Result<()> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow())
         .expect("the default map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -86,7 +86,7 @@ fn main() -> omap::Result<()> {
         }
     }
     if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
-        println!("{:?}", s.symbol());
+        println!("{:?}", s.value());
     }
 
     let mut num = 0;

@@ -77,7 +77,7 @@ pub(crate) fn write_objects(
         }
         let symbol = object
             .symbol()
-            .and_then(|id| Some((id, map.symbol_set.get(id)?.symbol())));
+            .and_then(|id| Some((id, map.symbol_set.get(id)?)));
         let written_as = match (object, symbol) {
             (_, None) => vec![&no_symbol],
             (MapObject::Text(text), Some((id, _))) => {

@@ -3,6 +3,7 @@
 use quick_xml::Writer;
 
 use super::UnresolvedComponent;
+use crate::Handle;
 use crate::references::References;
 use crate::symbols::{
     AreaOrLineSymbol, CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component,
@@ -13,7 +14,7 @@ use crate::xml::reader::{XmlReader, attr};
 use crate::xml::tag::Tag;
 use crate::xml::{Error, Result};
 
-impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
+impl<Id: Handle<Item = Symbol> + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private> {
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,

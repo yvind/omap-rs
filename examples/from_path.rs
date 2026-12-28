@@ -114,7 +114,7 @@ fn main() -> omap::Result<()> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow())
         .expect("the example map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -132,7 +132,7 @@ fn main() -> omap::Result<()> {
     let contour_value = map
         .symbol_set
         .find_by_name("Contour value")
-        .and_then(|symbol| symbol.as_text())
+        .and_then(|symbol| symbol.narrow())
         .expect("no text symbol named Contour value");
 
     let ts = TextObject::new(

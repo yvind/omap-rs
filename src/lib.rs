@@ -4,7 +4,8 @@
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.
 
-mod arena;
+/// The collection behind every set in a map.
+mod collection;
 /// Color definitions: color set, spot colors, mixed colors, CMYK, RGB.
 pub mod colors;
 pub mod format;
@@ -39,6 +40,8 @@ mod readme {}
 /// Re-export `chrono` for the dates [`geo_referencing::GeoRef::initialize`] takes
 #[cfg(feature = "geo_ref")]
 pub use chrono;
+pub(crate) use collection::Collection;
+pub use collection::{Entry, Handle, Iter, Kind};
 pub use format::Format;
 pub use geo_referencing::Transformable;
 /// Re-export `geo_types` for convenience for downstream users
@@ -61,6 +64,14 @@ pub enum Error {
     /// Map parts could not be merged (indices out of range or identical).
     #[error("Could not merge map parts. Check that the indices are different and in range")]
     MapPartMergeError,
+    /// A position is past the end of a collection.
+    #[error("position {position} is out of range for a collection of {len}")]
+    PositionOutOfRange {
+        /// The position asked for.
+        position: usize,
+        /// The number of items in the collection.
+        len: usize,
+    },
     /// Failed to parse an integer.
     #[error(transparent)]
     ParseIntError(#[from] std::num::ParseIntError),
@@ -70,23 +81,16 @@ pub enum Error {
     /// A Bézier-curve conversion error.
     #[error(transparent)]
     BezierConversionError(#[from] linestring2bezier::Error),
-    /// A color definition is missing its id.
-    #[error("missing color id")]
-    MissingColorId,
     /// An invalid color definition.
     #[error("Color definition error")]
     ColorError,
-    /// A handle does not name a color of the kind the operation requires.
-    #[error("expected a color handle of kind {expected:?}, found {found:?}")]
-    ColorKindMismatch {
-        /// The kinds the target handle type accepts.
-        expected: &'static [colors::ColorKind],
-        /// The kind the handle actually names.
-        found: colors::ColorKind,
-    },
     /// A combined symbol contains itself.
     #[error("a combined symbol contains itself")]
     Cycle,
+    /// The handle names nothing here: what it named was removed, or it is
+    /// from another map.
+    #[error("the handle names nothing here")]
+    NotFound,
     /// Could not convert signed integer to unsigned integer
     #[error(transparent)]
     TryFromIntError(#[from] std::num::TryFromIntError),
@@ -136,14 +140,6 @@ pub enum Error {
     /// Only affine transforms within the same projection are available without the `geo_ref` feature
     #[error("Failed to get a coordinate transform between the old and new GeoRef")]
     CannotGetTransformBetweenDifferentGeoRef,
-    /// A handle does not name a symbol of the kind the operation requires.
-    #[error("expected a symbol handle of kind {expected:?}, found {found:?}")]
-    SymbolKindMismatch {
-        /// The kinds the target handle type accepts.
-        expected: &'static [symbols::SymbolKind],
-        /// The kind the handle actually names.
-        found: symbols::SymbolKind,
-    },
     /// Tried to do a transform to WGS84, but the transform could not be done as no there were no available transform between the map coordinates and WGS84
     #[cfg(feature = "geo_ref")]
     #[error("Tried a conversion to WGS84, but no transform to WGS84 is available")]

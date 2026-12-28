@@ -20,6 +20,7 @@ use omap::templates::{
 use omap::view::GridUnit;
 use omap::{Code, Omap, UnitF64, ocd};
 
+use crate::handles::by_place;
 use crate::{add, assert_warns, code, empty_map, mm, symbol_through, through};
 
 /// An empty map with one color. It is not of any ink, as those are read as
@@ -31,8 +32,8 @@ fn map() -> (Omap, SymbolColor) {
     black.values = MixedColorValues::RgbFromCmyk {
         cmyk: Source::Given(cmyk),
     };
-    let black = map.color_set.push(black);
-    (map, SymbolColor::Color(black))
+    let black = map.color_set.add(black);
+    (map, SymbolColor::Color(black.into()))
 }
 
 /// Asserts that `symbol` comes through OCAD whole, but for the icon that every
@@ -40,10 +41,13 @@ fn map() -> (Omap, SymbolColor) {
 #[track_caller]
 fn assert_kept(symbol: impl Into<Symbol>, map: &Omap) {
     let symbol = symbol.into();
-    let (mut read, warnings) = symbol_through("ocd", symbol.clone(), map);
+    let mut with_symbol = map.clone();
+    with_symbol.symbol_set.add(symbol.clone());
+    let (read, warnings) = through("ocd", &with_symbol);
     assert_warns(&warnings, &[]);
-    read.common_mut().custom_icon = None;
-    assert_eq!(read, symbol);
+    let mut kept = read.symbol_set.values().next().expect("is kept").clone();
+    kept.common_mut().custom_icon = None;
+    assert_eq!(by_place(&read, &kept), by_place(map, &symbol));
 }
 
 fn written(map: &Omap) -> Vec<u8> {
@@ -200,7 +204,7 @@ fn caps_that_ocad_lacks_are_reported() {
     };
     let caps = "line's caps and joins";
     assert_warns(&line_through_ocad(line(1.), &map).1, &[caps]);
-    map.symbol_set.add_combined_line_symbol(
+    map.symbol_set.add(
         CombinedLineSymbol::new(code(), "framed")
             .with_component(Component::Private(line(1.)))
             .with_component(Component::Private(line(2.))),
@@ -318,7 +322,7 @@ fn symbols_keep_shrinking_along_a_line() {
 
         // The switch in the file, as OCAD Viewer takes it.
         let mut map = map.clone();
-        map.symbol_set.add_line_symbol(line);
+        map.symbol_set.add(line);
         let bytes = written(&map);
         assert_eq!(bytes[symbol_at(&bytes) + 796 + 56], u8::from(flag));
     }
@@ -361,7 +365,7 @@ fn a_dash_symbol_that_changes_at_the_ends_is_reported() {
     };
     let warnings = |line| {
         let mut map = map.clone();
-        let _id = map.symbol_set.add_line_symbol(line);
+        let _id = map.symbol_set.add(line);
         let warnings = ocd::write(&map, Vec::new()).expect("writes");
         warnings.iter().map(ToString::to_string).collect::<Vec<_>>()
     };
@@ -543,7 +547,7 @@ fn text_along_a_path_is_kept() {
         },
         color: black,
     });
-    let symbol = map.symbol_set.add_text_symbol(text);
+    let symbol = map.symbol_set.add(text);
     let curve = BezierSegment::new(
         coord! { x: 0., y: 0. },
         Some((coord! { x: 0., y: 1. }, coord! { x: 2., y: 1. })),
@@ -577,7 +581,7 @@ fn text_along_a_path_is_kept() {
     assert_warns(&warnings, &[]);
     // OCAD aligns text by symbol, so there is one for each.
     assert_eq!(map.symbol_set.len(), 2);
-    for (_, symbol) in map.symbol_set.iter_text_symbols() {
+    for symbol in map.symbol_set.iter_of::<TextSymbol>() {
         assert!(symbol.follows_path && !symbol.common.is_hidden);
         assert!(symbol.framing.is_some());
     }
@@ -599,7 +603,7 @@ fn text_along_a_path_is_kept() {
 #[test]
 fn what_only_ordinary_text_has_is_reported_along_a_path() {
     let (mut map, black) = map();
-    let frame = map.symbol_set.add_point_symbol(dot(black, 2.));
+    let frame = map.symbol_set.add(dot(black, 2.));
     let mut text = TextSymbol::new(Code::new(900, 0, 0), "text").with_color(black);
     text.kerning = false;
     text.follows_path = true;
@@ -609,7 +613,7 @@ fn what_only_ordinary_text_has_is_reported_along_a_path() {
         width: mm(0.1),
         distance: mm(0.1),
     });
-    map.symbol_set.add_text_symbol(text);
+    map.symbol_set.add(text);
     let warnings = ocd::write(&map, Vec::new()).expect("writes");
     let warnings: Vec<_> = warnings
         .iter()
@@ -631,7 +635,7 @@ fn justified_text_at_the_top_is_reported() {
     let (mut map, black) = map();
     let mut text = TextSymbol::new(code(), "text").with_color(black);
     text.kerning = false;
-    let symbol = map.symbol_set.add_text_symbol(text);
+    let symbol = map.symbol_set.add(text);
     let anchor = TextGeometry::SingleAnchor(Coord::zero());
     let mut object = TextObject::new(Some(symbol), anchor, "text");
     object.h_align = HorizontalAlign::Justified;
@@ -653,7 +657,7 @@ fn the_layout_of_text_is_kept() {
     text.font_size = mm(10. * 25.4 / 72.);
     assert_kept(text.clone(), &map);
 
-    let symbol = map.symbol_set.add_text_symbol(text);
+    let symbol = map.symbol_set.add(text);
     let wrap_box = WrapBox {
         anchor: Coord::zero(),
         width: mm(20.),
@@ -692,7 +696,7 @@ fn the_shadow_of_text_is_kept() {
 fn the_framing_of_text_is_kept() {
     let (mut map, black) = map();
     let frame = dot(black, 2.);
-    let frame = map.symbol_set.add_point_symbol(frame);
+    let frame = map.symbol_set.add(frame);
     let rectangle = FramingMode::Rectangle {
         margins: TextMargins {
             left: mm(0.1),
@@ -711,9 +715,9 @@ fn the_framing_of_text_is_kept() {
         text.kerning = false;
         text.framing = Some(Framing { mode, color: black });
         text.framing_symbol = Some(frame);
-        map.symbol_set.add_text_symbol(text);
+        map.symbol_set.add(text);
     }
-    if let Some(frame) = map.symbol_set.point_symbol_mut(frame) {
+    if let Some(frame) = map.symbol_set.get_mut(frame) {
         frame.common.code = Code::new(900, 0, 0);
     }
 
@@ -721,15 +725,13 @@ fn the_framing_of_text_is_kept() {
     assert_warns(&warnings, &[]);
     let framings = |map: &Omap| -> Vec<_> {
         map.symbol_set
-            .iter_text_symbols()
-            .map(|(_, text)| {
+            .iter_of::<TextSymbol>()
+            .map(|text| {
                 let framing = text.framing.as_ref().expect("is framed");
                 let frame = text.framing_symbol.expect("has a frame");
                 (
                     framing.mode,
-                    map.symbol_set
-                        .point_symbol(frame)
-                        .map(|frame| frame.common.code),
+                    map.symbol_set.get(frame).map(|frame| frame.common.code),
                 )
             })
             .collect()
@@ -741,7 +743,7 @@ fn the_framing_of_text_is_kept() {
 /// bottom up.
 fn icon(symbol: impl Into<Symbol>, map: &Omap) -> Vec<Vec<u8>> {
     let mut map = map.clone();
-    let _id = map.symbol_set.add_symbol(symbol);
+    let _id = map.symbol_set.add(symbol.into());
     let bytes = written(&map);
     let symbol = symbol_at(&bytes);
     let icon = &bytes[symbol + 184..symbol + 184 + 22 * 22];
@@ -755,8 +757,8 @@ fn icons_show_what_symbols_draw() {
     const RED: u8 = 100;
     let mut map = map().0;
     let cmyk = Cmyk::new(0., 1., 1., 0.).expect("is CMYK");
-    let red = map.color_set.push(SpotColor::new("Red", "Red", cmyk));
-    let red = SymbolColor::Color(red);
+    let red = map.color_set.add(SpotColor::new("Red", "Red", cmyk));
+    let red = SymbolColor::Color(red.into());
 
     let area = icon(AreaSymbol::new(code(), "area").with_color(red), &map);
     assert!(area.iter().flatten().all(|&pixel| pixel == RED));
@@ -826,7 +828,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     combined.common.custom_icon = Some(picture());
     combined.components = vec![Component::Private(line), Component::Private(double)];
     let mut set = map.clone();
-    set.symbol_set.add_combined_line_symbol(combined);
+    set.symbol_set.add(combined);
 
     let (read, _) = through("ocd", &set);
     let Some(Symbol::CombinedLine(symbol)) = read.symbol_set.values().next() else {
@@ -1009,7 +1011,7 @@ fn a_rectangle_keeps_its_grid_and_corners() {
         assert_kept(symbol.clone(), &map);
 
         let mut map = map.clone();
-        let id = map.symbol_set.add_rectangle_symbol(symbol.clone());
+        let id = map.symbol_set.add(symbol.clone());
         let corner = coord! { x: 1., y: 2. };
         let rectangle = RectangleObject::new(Some(id), corner, mm(30.), mm(20.), rotation);
         add(&mut map, rectangle.clone());
@@ -1046,7 +1048,7 @@ fn line_file() -> LineFile {
         .with_color(black)
         .with_line_width(mm(0.3))
         .with_start_symbol(dot(black, 0.5));
-    let symbol = map.symbol_set.add_line_symbol(line);
+    let symbol = map.symbol_set.add(line);
     let path = LineString::from(vec![(0., 0.), (5., 0.), (9., 9.)]);
     add(&mut map, LineObject::new(Some(symbol.into()), path));
     let mut bytes = Vec::new();
@@ -1087,17 +1089,14 @@ fn a_point_symbol_that_is_switched_off_is_left_out() {
     let mut file = line_file();
     let (map, warnings) = read_warnings(&file.bytes);
     assert_warns(&warnings, &[]);
-    let on = line(&map);
-    assert!(on.start_symbol.is_some());
+    let mut expected = line(&map);
+    assert!(expected.start_symbol.take().is_some());
+    let expected = by_place(&map, &expected);
 
     file.bytes[file.active_symbols] = 0;
     let (map, warnings) = read_warnings(&file.bytes);
     assert_warns(&warnings, &["switched off"]);
-    let expected = LineSymbol {
-        start_symbol: None,
-        ..on
-    };
-    assert_eq!(line(&map), expected);
+    assert_eq!(by_place(&map, &line(&map)), expected);
 }
 
 /// The marks of the vertices of the first object, a line.
@@ -1184,7 +1183,7 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
     let dashed = plain.clone().with_dash_style(DashStyle::default());
     let written = |line: LineSymbol| {
         let mut map = map.clone();
-        let symbol = map.symbol_set.add_line_symbol(line);
+        let symbol = map.symbol_set.add(line);
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (5., 0.)]));
         assert!(path.set_vertex_marks(0, VertexMarks::CORNER_AND_DASH_POINT));
         add(&mut map, LineObject::new(Some(symbol.into()), path));
@@ -1201,11 +1200,9 @@ fn a_dash_point_of_mapper_becomes_what_its_line_needs() {
 #[test]
 fn a_reference_to_a_removed_symbol_is_written_as_none() {
     let mut map = empty_map();
-    let id = map
-        .symbol_set
-        .add_point_symbol(PointSymbol::new(code(), "gone"));
+    let id = map.symbol_set.add(PointSymbol::new(code(), "gone"));
     add(&mut map, PointObject::new(Some(id), Point::new(0., 0.)));
-    let _removed = map.symbol_set.remove(id.into());
+    let _removed = map.symbol_set.remove(id);
 
     let (map, _) = through("ocd", &map);
     let object = map.iter_all_objects().next().expect("is kept");
@@ -1217,7 +1214,7 @@ fn a_reference_to_a_removed_symbol_is_written_as_none() {
 fn empty_point_symbols_on_a_line_make_no_difference() {
     let written = |line: LineSymbol| {
         let mut map = empty_map();
-        let symbol = map.symbol_set.add_line_symbol(line);
+        let symbol = map.symbol_set.add(line);
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
         assert!(path.set_vertex_marks(0, VertexMarks::CORNER_AND_DASH_POINT));
         add(&mut map, LineObject::new(Some(symbol.into()), path));
@@ -1250,7 +1247,7 @@ fn symbols_with_the_same_number_are_renumbered() {
         Code::new(1, 0, 7),
         Code::new(1, 1, 0),
     ] {
-        let _id = map.symbol_set.add_symbol(PointSymbol::new(code, "point"));
+        let _id = map.symbol_set.add(PointSymbol::new(code, "point"));
     }
     let (read, warnings) = through("ocd", &map);
     let same = "another symbol has the same number";
@@ -1265,9 +1262,9 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     let (mut map, black) = map();
     let symbols = &mut map.symbol_set;
     let area = |code| AreaSymbol::new(code, "area").with_color(black);
-    let own = symbols.add_area_symbol(area(Code::new(1, 0, 0)));
+    let own = symbols.add(area(Code::new(1, 0, 0)));
     let line = LineSymbol::new(Code::default(), "line").with_color(black);
-    let combined = symbols.add_combined_area_symbol(
+    let combined = symbols.add(
         CombinedAreaSymbol::new(code(), "combined")
             .with_component(Component::Private(AreaOrLineSymbol::Area(area(
                 Code::default(),
@@ -1300,7 +1297,7 @@ fn nested_combined_symbols_are_written_once_per_different_part() {
     let mut combine = |parts: Vec<Component<LinePathSymbolId, LineSymbol>>| {
         let mut combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
         combined.components = parts;
-        symbols.add_combined_line_symbol(combined)
+        symbols.add(combined)
     };
     let line = || Component::Private(LineSymbol::new(Code::new(1, 0, 0), "part"));
     let mut top = combine(vec![line(), line(), line(), line()]);
@@ -1354,7 +1351,7 @@ fn what_ocad_has_no_place_for_is_reported_once() {
         line.common.is_helper_symbol = true;
         line.common.description = "described".to_owned();
         line.minimum_length = one;
-        let _id = map.symbol_set.add_symbol(line);
+        let _id = map.symbol_set.add(line);
     }
     let mut point = PointSymbol::new(Code::new(3, 0, 0), "point");
     point.elements.push(Element::Line {
@@ -1370,7 +1367,7 @@ fn what_ocad_has_no_place_for_is_reported_once() {
             LineString::from(vec![(0., 0.), (1., 0.)]),
         )),
     });
-    let _id = map.symbol_set.add_symbol(point);
+    let _id = map.symbol_set.add(point);
     let area = AreaSymbol::new(Code::new(4, 0, 0), "area")
         .with_minimum_area(one)
         .with_pattern(FillPattern {
@@ -1383,7 +1380,7 @@ fn what_ocad_has_no_place_for_is_reported_once() {
                 },
             )
         });
-    let area = map.symbol_set.add_area_symbol(area);
+    let area = map.symbol_set.add(area);
     let ring = LineString::from(vec![(0., 0.), (9., 0.), (9., 9.), (0., 0.)]);
     let mut object = AreaObject::new(Some(area.into()), Polygon::new(ring, Vec::new()));
     object.pattern_rotation.rotation = 1.;
@@ -1430,9 +1427,7 @@ fn the_same_problem_of_many_objects_is_reported_once() {
 #[test]
 fn the_alignment_of_a_text_symbol_without_objects_is_reported() {
     let mut map = empty_map();
-    let symbol = map
-        .symbol_set
-        .add_text_symbol(TextSymbol::new(code(), "text"));
+    let symbol = map.symbol_set.add(TextSymbol::new(code(), "text"));
     let mut text = TextObject::new(
         Some(symbol),
         TextGeometry::SingleAnchor(Coord::zero()),

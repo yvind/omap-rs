@@ -64,7 +64,7 @@ pub(super) fn read_colors(
     let mut spots = SpotIds::new();
     for (_, color) in separations {
         let name = color.spotcolor_name.clone();
-        let id = SpotColorId(colors.push(color).0);
+        let id = colors.add(color);
         spots.entry(name).or_insert(id);
     }
     let mut numbers = ColorNumbers::default();
@@ -83,13 +83,13 @@ pub(super) fn read_colors(
                     rgb: Source::SpotColors,
                 };
             }
-            SymbolColor::Color(colors.push(color))
+            SymbolColor::Color(colors.add(color).into())
         };
         numbers.0.insert(number, read);
     }
     // The spot colors go below all others.
     colors
-        .0
+        .colors
         .sort_by_key(|color| matches!(color, Color::Spot(_)));
     (colors, numbers)
 }
@@ -246,10 +246,8 @@ impl ColorWriter {
         let used: HashSet<ColorId> = symbols.values().flat_map(own_colors).collect();
         let first_trailing_spot = colors
             .values()
-            .enumerate()
-            .filter(|(_, color)| matches!(color, Color::Mixed(_)))
-            .last()
-            .map_or(0, |(last_mixed, _)| last_mixed + 1);
+            .rposition(|color| matches!(color, Color::Mixed(_)))
+            .map_or(0, |last_mixed| last_mixed + 1);
         let mut numbers = HashMap::new();
         let mut next = REGISTRATION_NUMBER + 1;
         for (position, entry) in colors.iter().enumerate() {
@@ -318,21 +316,21 @@ impl ColorWriter {
             }
             strings.push(string);
         }
-        for entry in colors.iter() {
+        for entry in colors {
             let Some(&number) = self.numbers.get(&entry.id()) else {
                 continue;
             };
             let cmyk = entry.cmyk(colors);
             let mut string = color_string(entry.name(), number, cmyk);
-            push_drawing(&mut string, entry.color());
-            match entry.color() {
+            push_drawing(&mut string, entry.value());
+            match entry.value() {
                 Color::Spot(spot) => {
                     string.push('s', &spot.spotcolor_name);
                     string.push('p', 100);
                 }
                 Color::Mixed(mixed) => {
                     for component in &mixed.components {
-                        if let Some(spot) = colors.spot_color(component.color) {
+                        if let Some(spot) = colors.get(component.color) {
                             string.push('s', &spot.spotcolor_name);
                             string.push('p', as_percent(component.factor.get()));
                         }
@@ -424,13 +422,13 @@ mod tests {
     fn a_spot_color_a_symbol_cannot_use_is_only_a_separation() -> Result<()> {
         use crate::colors::{Cmyk, MixedColor, SpotColor};
         let mut colors = ColorSet::new();
-        let middle = colors.push(SpotColor::new("Middle", "Middle", Cmyk::default()));
-        let mixed = colors.push(MixedColor::new("Mixed", Vec::new()));
-        let trailing = colors.push(SpotColor::new("Trailing", "Trailing", Cmyk::default()));
+        let middle = colors.add(SpotColor::new("Middle", "Middle", Cmyk::default()));
+        let mixed = colors.add(MixedColor::new("Mixed", Vec::new()));
+        let trailing = colors.add(SpotColor::new("Trailing", "Trailing", Cmyk::default()));
         let writer = super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?;
-        assert_eq!(writer.number(SymbolColor::Color(middle)), Some(1));
-        assert_eq!(writer.number(SymbolColor::Color(mixed)), Some(2));
-        assert_eq!(writer.number(SymbolColor::Color(trailing)), None);
+        assert_eq!(writer.number(SymbolColor::Color(middle.into())), Some(1));
+        assert_eq!(writer.number(SymbolColor::Color(mixed.into())), Some(2));
+        assert_eq!(writer.number(SymbolColor::Color(trailing.into())), None);
         assert_eq!(writer.number(SymbolColor::NoColor), None);
         Ok(())
     }
@@ -443,7 +441,7 @@ mod tests {
         let mut color = MixedColor::new("Glass", Vec::new());
         color.opacity = UnitF64::clamped_from(0.4);
         color.blend_mode = BlendMode::Multiply;
-        let _id = colors.push(color);
+        let _id = colors.add(color);
 
         let strings =
             super::ColorWriter::new(&colors, &crate::symbols::SymbolSet::new(""))?.strings(&colors);

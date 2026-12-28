@@ -7,13 +7,11 @@ mod line_symbol;
 mod point_symbol;
 mod rectangle_symbol;
 mod symbol;
-mod symbol_ref;
 mod symbol_set;
 mod text_symbol;
 
 pub use area_symbol::{AreaSymbol, ClippingOption, FillPattern, Irregularity, PatternKind};
 pub use combined_symbol::{CombinedAreaSymbol, CombinedLineSymbol, CombinedSymbol, Component};
-pub(crate) use ids::SymbolKey;
 pub use ids::{
     AreaPathSymbolId, AreaSymbolId, CombinedAreaSymbolId, CombinedLineSymbolId, LinePathSymbolId,
     LineSymbolId, PathSymbolId, PointSymbolId, RectangleSymbolId, SymbolId, SymbolKind,
@@ -26,7 +24,6 @@ pub use line_symbol::{
 pub use point_symbol::{Element, PointSymbol};
 pub use rectangle_symbol::{GridNumbering, RectangleGrid, RectangleSymbol};
 pub use symbol::{Symbol, SymbolCommon};
-pub use symbol_ref::SymbolRef;
 pub use symbol_set::SymbolSet;
 pub use text_symbol::{Framing, FramingMode, LineBelow, TextMargins, TextSymbol};
 
