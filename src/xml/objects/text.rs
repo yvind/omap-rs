@@ -3,19 +3,18 @@
 use std::str::FromStr;
 
 use geo_types::Coord;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::Writer;
 
-use super::{parse_tags, write_tags};
+use super::{parse_file_coords, parse_tags, write_file_coords, write_tags};
 use crate::NonNegativeF64;
 use crate::objects::{
     BezierPath, HorizontalAlign, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
 };
-use crate::symbols::{SymbolSet, TextSymbolId};
-use crate::xml::attrs::try_get_attr_raw;
-use crate::xml::read_text;
-use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, Error, Result, Section};
+use crate::symbols::TextSymbolId;
+use crate::xml::reader::{XmlReader, length};
+use crate::xml::tag::Tag;
+use crate::xml::units::{from_file_coords, from_file_value, to_file_coords, to_file_value};
+use crate::xml::{Error, Result};
 
 impl FromStr for HorizontalAlign {
     type Err = Error;
@@ -25,7 +24,9 @@ impl FromStr for HorizontalAlign {
             "0" => Ok(Self::Left),
             "1" => Ok(Self::HCenter),
             "2" => Ok(Self::Right),
-            _ => Err(Error::ObjectError),
+            _ => Err(Error::Malformed(format!(
+                "unknown horizontal alignment {s:?}"
+            ))),
         }
     }
 }
@@ -39,7 +40,9 @@ impl FromStr for VerticalAlign {
             "1" => Ok(Self::Top),
             "2" => Ok(Self::VCenter),
             "3" => Ok(Self::Bottom),
-            _ => Err(Error::ObjectError),
+            _ => Err(Error::Malformed(format!(
+                "unknown vertical alignment {s:?}"
+            ))),
         }
     }
 }
@@ -48,65 +51,42 @@ impl TextObject {
     pub(in crate::xml) fn write<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
-        symbol_set: &SymbolSet,
+        symbol: i32,
     ) -> Result<()> {
-        let index = symbol_set.file_index(self.symbol);
-
-        if let TextGeometry::Path(path) = &self.geometry {
-            return self.beside(path)?.write(writer, symbol_set);
-        }
+        let mut size = None;
+        let coords = match &self.geometry {
+            TextGeometry::Path(path) => return self.beside(path)?.write(writer, symbol),
+            TextGeometry::SingleAnchor(anchor) => vec![(to_file_coords(*anchor)?, 0)],
+            TextGeometry::WrapBox(wrap_box) => {
+                let width = to_file_value(wrap_box.width.get())?;
+                let height = to_file_value(wrap_box.height.get())?;
+                size = Some(Tag::new("size").attr("width", width).attr("height", height));
+                let second = Coord {
+                    x: width,
+                    y: height,
+                };
+                vec![(to_file_coords(wrap_box.anchor)?, 0), (second, 0)]
+            }
+        };
         let h_align = match self.h_align {
             // Mapper cannot justify text. Its last lines are to the left.
             HorizontalAlign::Justified => HorizontalAlign::Left,
             other => other,
-        } as u8;
-        let mut bs = BytesStart::new("object").with_attributes([
-            ("type", "4"),
-            ("symbol", index.to_string().as_str()),
-            ("h_align", h_align.to_string().as_str()),
-            ("v_align", (self.v_align as u8).to_string().as_str()),
-        ]);
-
-        if self.rotation != 0. {
-            bs.push_attribute(("rotation", self.rotation.to_string().as_str()));
-        }
-        writer.write_event(Event::Start(bs))?;
-        write_tags(writer, &self.tags)?;
-
-        match &self.geometry {
-            TextGeometry::SingleAnchor(coord) => {
-                writer.write_event(Event::Start(
-                    BytesStart::new("coords").with_attributes([("count", "1")]),
-                ))?;
-                let fc = to_file_coords(*coord)?;
-                writer.write_event(Event::Text(BytesText::new(&format!("{} {};", fc.x, fc.y))))?;
-                writer.write_event(Event::End(BytesEnd::new("coords")))?;
-            }
-            // Replaced above.
-            TextGeometry::Path(_) => (),
-            TextGeometry::WrapBox(wb) => {
-                writer.write_event(Event::Start(
-                    BytesStart::new("coords").with_attributes([("count", "2")]),
-                ))?;
-                let fc = to_file_coords(wb.anchor)?;
-                let width = wb.width.to_file_value()?;
-                let height = wb.height.to_file_value()?;
-                writer.write_event(Event::Text(BytesText::new(&format!(
-                    "{} {};{} {};",
-                    fc.x, fc.y, width, height
-                ))))?;
-                writer.write_event(Event::End(BytesEnd::new("coords")))?;
-                writer.write_event(Event::Empty(BytesStart::new("size").with_attributes([
-                    ("width", width.to_string().as_str()),
-                    ("height", height.to_string().as_str()),
-                ])))?;
-            }
-        }
-        writer.write_event(Event::Start(BytesStart::new("text")))?;
-        writer.write_event(Event::Text(BytesText::new(&self.text)))?;
-        writer.write_event(Event::End(BytesEnd::new("text")))?;
-        writer.write_event(Event::End(BytesEnd::new("object")))?;
-        Ok(())
+        };
+        Tag::new("object")
+            .attr("type", 4)
+            .attr("symbol", symbol)
+            .attr("h_align", h_align as u8)
+            .attr("v_align", self.v_align as u8)
+            .nonzero("rotation", self.rotation)
+            .content(writer, |writer| {
+                write_tags(writer, &self.tags)?;
+                write_file_coords(writer, &coords)?;
+                if let Some(size) = size {
+                    size.empty(writer)?;
+                }
+                Tag::new("text").text(writer, &self.text)
+            })
     }
 
     /// This text, which runs along `path`, as a straight one beside it: at the
@@ -142,107 +122,48 @@ impl TextObject {
         })
     }
 
-    /// Parse a text object. The reader should be positioned right after
-    /// the `<object>` start event. Reads through `</object>`.
+    /// Parse a text object through its closing `object` element.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
+        reader: &mut XmlReader<R>,
         symbol: Option<TextSymbolId>,
         h_align: HorizontalAlign,
         v_align: VerticalAlign,
         rotation: f64,
     ) -> Result<Self> {
-        let mut text_geo = TextGeometry::SingleAnchor(Coord::default());
         let mut tags = Tags::default();
+        let mut coords = Vec::new();
+        let mut size = None;
         let mut text = String::new();
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(bytes_start) => {
-                    match bytes_start.local_name().as_ref() {
-                        "tags" => parse_tags(reader, &mut tags)?,
-                        "size" => {
-                            // Override box size from <size> element (takes precedence)
-                            let w = try_get_attr_raw(&bytes_start, "width")?.unwrap_or(0);
-                            let h = try_get_attr_raw(&bytes_start, "height")?.unwrap_or(0);
-                            if let TextGeometry::WrapBox(wb) = &mut text_geo {
-                                wb.width = NonNegativeF64::from_file_value(w);
-                                wb.height = NonNegativeF64::from_file_value(h);
-                            }
-                        }
-                        "coords" => match try_get_attr_raw::<u8>(&bytes_start, "count")? {
-                            Some(1) => text_geo = TextGeometry::SingleAnchor(Coord::default()),
-                            Some(2) => text_geo = TextGeometry::WrapBox(WrapBox::default()),
-                            _ => return Err(Error::ObjectError),
-                        },
-                        "text" => text = read_text(reader)?,
-                        _ => (),
-                    }
+        reader.children("object", |reader, name, element| {
+            match name {
+                "tags" => parse_tags(reader, &mut tags)?,
+                "coords" => parse_file_coords(&reader.text()?, &mut coords)?,
+                "size" => {
+                    size = Some((length(element, "width", 0)?, length(element, "height", 0)?));
                 }
-                Event::End(bytes_end) => {
-                    if matches!(bytes_end.local_name().as_ref(), "object") {
-                        break;
-                    }
-                }
-                Event::Text(bytes_text) => {
-                    let raw_xml = bytes_text.as_ref();
-
-                    if let Some((coords_str, opt_wh)) = raw_xml.split_once(';') {
-                        let mut split = coords_str.split_whitespace();
-
-                        let x: i32 = split
-                            .next()
-                            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::X))?
-                            .parse()?;
-                        let y: i32 = split
-                            .next()
-                            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::Y))?
-                            .parse()?;
-
-                        let coord = from_file_coords(Coord { x, y });
-
-                        let box_size = if !opt_wh.is_empty() {
-                            // opt_wh might be "w h;" or "w h;rest..."
-                            if let Some(wh_str) = opt_wh.split(';').next() {
-                                let mut wh_split = wh_str.split_whitespace();
-                                let w = wh_split.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                                let h = wh_split.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                                Some((
-                                    NonNegativeF64::from_file_value(w),
-                                    NonNegativeF64::from_file_value(h),
-                                ))
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-
-                        match &mut text_geo {
-                            TextGeometry::SingleAnchor(point) => *point = coord,
-                            // Never read.
-                            TextGeometry::Path(_) => (),
-                            TextGeometry::WrapBox(wrap_box) => {
-                                wrap_box.anchor = coord;
-                                if let Some((w, h)) = box_size {
-                                    wrap_box.width = w;
-                                    wrap_box.height = h;
-                                }
-                            }
-                        }
-                    } else {
-                        return Err(Error::MissingTextObjectCoordinates);
-                    }
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::TextObject));
-                }
+                "text" => text = reader.text()?,
                 _ => (),
             }
-        }
+            Ok(())
+        })?;
+        let geometry = match coords[..] {
+            [] => return Err(Error::MissingElement("coords")),
+            [(anchor, _)] => TextGeometry::SingleAnchor(from_file_coords(anchor)),
+            // A box also has its size as a second coordinate.
+            [(anchor, _), (second, _), ..] => {
+                let side = |value| NonNegativeF64::clamped_from(from_file_value(value));
+                let (width, height) = size.unwrap_or_else(|| (side(second.x), side(second.y)));
+                TextGeometry::WrapBox(WrapBox {
+                    anchor: from_file_coords(anchor),
+                    width,
+                    height,
+                })
+            }
+        };
         Ok(Self {
             tags,
             symbol,
-            geometry: text_geo,
+            geometry,
             text,
             h_align,
             v_align,

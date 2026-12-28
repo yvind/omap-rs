@@ -233,22 +233,12 @@ impl Omap {
         let path = path.as_ref();
         let format = format_for(path)?;
 
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        let file_name = path.file_name().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "OMAP output path must name a file",
-            )
-        })?;
-
         static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let save = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut temporary_name = file_name.to_os_string();
+        // A path with an extension has a file name.
+        let mut temporary_name = path.file_name().unwrap_or_default().to_os_string();
         temporary_name.push(format!(".omap-rs-{}-{save}.tmp", std::process::id()));
-        let temporary_path = parent.join(temporary_name);
+        let temporary_path = path.with_file_name(temporary_name);
 
         let saved = self
             .write_to_disk(format, &temporary_path)

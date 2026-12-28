@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use crate::UnitF64;
 use crate::ocd::strings::{ParameterString, kind, number};
 use crate::templates::{
-    ImageTemplate, MapTemplate, Template, TemplateCommon, TemplateEntry, TemplateTransform,
-    TemplateTransformations, Templates, TrackTemplate, VectorGeoreferencing,
+    Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
+    TemplateTransformations, Templates, VectorGeoreferencing,
 };
 use crate::view::TemplateVisibility;
 use crate::warning::{Issue, Warnings};
@@ -81,7 +81,10 @@ fn read_template(string: &ParameterString, warnings: &mut Warnings) -> TemplateE
         }),
     };
     TemplateEntry {
-        template: template_of_kind(&path, common),
+        template: Template {
+            kind: template_kind(&path),
+            common,
+        },
         visibility: TemplateVisibility {
             opacity: UnitF64::clamped_from((100. - dimming) / 100.),
             visible,
@@ -89,21 +92,16 @@ fn read_template(string: &ParameterString, warnings: &mut Warnings) -> TemplateE
     }
 }
 
-/// The kind of template a file of this name is, by its extension.
-fn template_of_kind(path: &Path, common: TemplateCommon) -> Template {
+/// The kind of template a file of this name is, by its extension. This also knows
+/// formats that are not compiled in, as the file is only named here, not read.
+fn template_kind(path: &Path) -> TemplateKind {
     let extension = path
         .extension()
         .map(|extension| extension.to_string_lossy().to_ascii_lowercase());
     match extension.as_deref() {
-        Some("ocd" | "omap" | "xmap") => Template::Map(MapTemplate { common }),
-        Some("gpx") => Template::Track(TrackTemplate {
-            common,
-            georeferencing: VectorGeoreferencing::default(),
-        }),
-        _ => Template::Image(ImageTemplate {
-            common,
-            crs_spec: None,
-        }),
+        Some("ocd" | "omap" | "xmap") => TemplateKind::Map,
+        Some("gpx") => TemplateKind::Track(VectorGeoreferencing::default()),
+        _ => TemplateKind::Image { crs_spec: None },
     }
 }
 
@@ -116,7 +114,7 @@ pub(super) fn write_templates(
     if templates
         .in_front
         .iter()
-        .any(|entry| entry.template.common().is_open)
+        .any(|entry| entry.template.common.is_open)
     {
         warnings.map(Issue::TemplatesInFront);
     }
@@ -128,7 +126,7 @@ pub(super) fn write_templates(
 }
 
 fn write_template(entry: &TemplateEntry, warnings: &mut Warnings) -> ParameterString {
-    let common = entry.template.common();
+    let common = &entry.template.common;
     if common.is_georeferenced {
         warnings.map(Issue::GeoreferencedTemplate);
     }
@@ -159,15 +157,15 @@ mod tests {
 
     use super::read_templates;
     use crate::ocd::strings::{ParameterString, kind};
-    use crate::templates::Template;
     use crate::templates::TemplateEntry;
+    use crate::templates::TemplateKind;
     use crate::warning::Warnings;
 
     /// The position a template is at.
     fn position(entry: &TemplateEntry) -> Option<Coord> {
         entry
             .template
-            .common()
+            .common
             .active_transform()
             .map(|transform| transform.template_pos)
     }
@@ -193,13 +191,13 @@ mod tests {
         assert_eq!(templates.behind.len(), 2);
         assert!(templates.in_front.is_empty());
         // Mapper loses the visibility of a closed template.
-        assert!(templates.iter().all(|t| t.template.common().is_open));
+        assert!(templates.iter().all(|t| t.template.common.is_open));
 
         let photo = &templates.behind[0];
-        assert!(matches!(photo.template, Template::Image(_)));
-        assert_eq!(photo.template.common().name, "photo.jpg");
+        assert!(matches!(photo.template.kind, TemplateKind::Image { .. }));
+        assert_eq!(photo.template.common.name, "photo.jpg");
         assert_eq!(position(photo), Some(Coord { x: 12.5, y: -3. }));
-        let transform = photo.template.common().active_transform();
+        let transform = photo.template.common.active_transform();
         assert!(
             transform.is_some_and(|t| (t.template_rotation - 10_f64.to_radians()).abs() < 1e-12)
         );
@@ -208,9 +206,9 @@ mod tests {
         assert!(photo.visibility.visible);
 
         let base = &templates.behind[1];
-        assert!(matches!(base.template, Template::Map(_)));
+        assert!(matches!(base.template.kind, TemplateKind::Map));
         assert_eq!(
-            base.template.common().path.to_string_lossy(),
+            base.template.common.path.to_string_lossy(),
             "C:/maps/base.ocd"
         );
         assert_eq!(

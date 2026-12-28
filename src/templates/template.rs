@@ -8,68 +8,36 @@ use crate::{
     templates::template_transform::{PassPoint, TemplateTransform},
 };
 
-/// A template attached to the map. Each variant carries type-specific data.
+/// A template attached to the map.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Template {
-    /// A raster image template.
-    Image(ImageTemplate),
-    /// A map file template.
-    Map(MapTemplate),
-    /// A GPS track template.
-    Track(TrackTemplate),
-    /// A geospatial raster data template via GDAL.
-    Gdal(GdalTemplate),
-    /// A geospatial vector data template via OGR.
-    Ogr(OgrTemplate),
+pub struct Template {
+    /// What every kind of template has.
+    pub common: TemplateCommon,
+    /// What kind of file it is, and what only that kind has.
+    pub kind: TemplateKind,
 }
 
-/// A raster image template.
+/// What is in the file of a [`Template`].
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ImageTemplate {
-    /// Fields shared by every template kind.
-    pub common: TemplateCommon,
-    /// Coordinate reference system of the image, if georeferenced.
-    pub crs_spec: Option<String>,
-}
-
-/// A map file template.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MapTemplate {
-    /// Fields shared by every template kind.
-    pub common: TemplateCommon,
-}
-
-/// A GPS track template.
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct TrackTemplate {
-    /// Fields shared by every template kind.
-    pub common: TemplateCommon,
-    /// How the track is georeferenced.
-    pub georeferencing: VectorGeoreferencing,
-}
-
-/// A geospatial raster data template (via GDAL).
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct GdalTemplate {
-    /// Fields shared by every template kind.
-    pub common: TemplateCommon,
-    /// Coordinate reference system of the raster data, if georeferenced.
-    pub crs_spec: Option<String>,
-}
-
-/// A geospatial vector data template (via OGR).
-#[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct OgrTemplate {
-    /// Fields shared by every template kind.
-    pub common: TemplateCommon,
-    /// How the data is georeferenced.
-    pub georeferencing: VectorGeoreferencing,
+pub enum TemplateKind {
+    /// A raster image.
+    Image {
+        /// Coordinate reference system of the image, if georeferenced.
+        crs_spec: Option<String>,
+    },
+    /// A map file.
+    Map,
+    /// A GPS track.
+    Track(VectorGeoreferencing),
+    /// Geospatial raster data, read with GDAL.
+    Gdal {
+        /// Coordinate reference system of the raster data, if georeferenced.
+        crs_spec: Option<String>,
+    },
+    /// Geospatial vector data, read with OGR.
+    Ogr(VectorGeoreferencing),
 }
 
 /// How a track or other vector data is georeferenced, if other than as the map.
@@ -84,48 +52,12 @@ pub struct VectorGeoreferencing {
     pub explicit: Option<Box<GeoRef>>,
 }
 
-impl Template {
-    /// Get the common properties shared by all template types.
-    pub fn common(&self) -> &TemplateCommon {
-        match self {
-            Self::Image(t) => &t.common,
-            Self::Map(t) => &t.common,
-            Self::Track(t) => &t.common,
-            Self::Gdal(t) => &t.common,
-            Self::Ogr(t) => &t.common,
-        }
-    }
-
-    /// Get the mutable common properties shared by all template types.
-    pub fn common_mut(&mut self) -> &mut TemplateCommon {
-        match self {
-            Self::Image(t) => &mut t.common,
-            Self::Map(t) => &mut t.common,
-            Self::Track(t) => &mut t.common,
-            Self::Gdal(t) => &mut t.common,
-            Self::Ogr(t) => &mut t.common,
-        }
-    }
-
-    /// Returns the template type name as used in the XML format.
-    pub fn type_name(&self) -> &'static str {
-        match self {
-            Self::Image(_) => "TemplateImage",
-            Self::Map(_) => "TemplateMap",
-            Self::Track(_) => "TemplateTrack",
-            Self::Gdal(_) => "GdalTemplate",
-            Self::Ogr(_) => "OgrTemplate",
-        }
-    }
-}
-
 /// A georeferenced template is left where it is, as its placement is derived from
 /// CRS metadata.
 impl Transformable for Template {
     fn try_transform<E>(&mut self, transform: impl Fn(Coord) -> Result<Coord, E>) -> Result<(), E> {
-        let common = self.common_mut();
-        match &mut common.transformations {
-            Some(transformations) if !common.is_georeferenced => {
+        match &mut self.common.transformations {
+            Some(transformations) if !self.common.is_georeferenced => {
                 transformations.try_transform(transform)
             }
             _ => Ok(()),

@@ -6,8 +6,8 @@
 use crate::colors::BlendMode;
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry, VirtualGap};
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, Element, FillPattern, FramingMode, JoinStyle, LineSymbol,
-    OuterDashes, PointSymbol, Symbol, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, Element, FramingMode, JoinStyle, LineSymbol, OuterDashes,
+    PatternKind, PointSymbol, Symbol, TextSymbol,
 };
 use crate::warning::{Issue, Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -112,11 +112,11 @@ fn point_issues(point: &PointSymbol) -> Vec<Issue> {
 fn area_issues(area: &AreaSymbol) -> Vec<Issue> {
     let mut issues = Vec::new();
     for pattern in &area.patterns {
-        if let FillPattern::PointPattern {
+        if let PatternKind::Points {
             irregularity,
             point,
             ..
-        } = pattern
+        } = &pattern.kind
         {
             if !irregularity.is_regular() {
                 issues.push(Issue::IrregularPattern);
@@ -141,13 +141,9 @@ fn text_issues(text: &TextSymbol) -> Vec<Issue> {
     if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
         issues.push(Issue::TextIndents);
     }
-    match &text.framing {
-        Some(framing) if framing.mode == FramingMode::Rectangle => {
-            issues.push(Issue::RectangleFraming);
-        }
-        Some(framing)
-            if framing.mode == FramingMode::Line && framing.line_join != JoinStyle::Miter =>
-        {
+    match text.framing.as_ref().map(|framing| framing.mode) {
+        Some(FramingMode::Rectangle { .. }) => issues.push(Issue::RectangleFraming),
+        Some(FramingMode::Line { join, .. }) if join != JoinStyle::Miter => {
             issues.push(Issue::FramingJoin);
         }
         _ => (),

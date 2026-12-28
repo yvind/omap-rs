@@ -1,214 +1,128 @@
 //! Point symbols and their elements.
 
-use quick_xml::events::{BytesEnd, BytesStart, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::Writer;
 
-use crate::NonNegativeF64;
-use crate::colors::{ColorSet, SymbolColor};
+use crate::Code;
+use crate::colors::ColorSet;
 use crate::objects::{AreaObject, LineObject, PointObject};
-use crate::symbols::{AreaSymbol, Element, LineSymbol, PointSymbol, SymbolCommon, SymbolKind};
-use crate::xml::attrs::try_get_attr_raw;
+use crate::symbols::{Element, PointSymbol, Symbol, SymbolCommon, SymbolKind};
 use crate::xml::colors::FileColors;
-use crate::xml::read_text;
-use crate::xml::{Error, Result, Section};
-
-/// Temporary enum used during element parsing
-enum ElementSymbolData {
-    Point(Box<PointSymbol>),
-    Line(Box<LineSymbol>),
-    Area(Box<AreaSymbol>),
-}
-
-/// Temporary enum used during element parsing
-enum ElementObjectData {
-    Point(Box<PointObject>),
-    Line(Vec<LineObject>),
-    Area(Box<AreaObject>),
-}
+use crate::xml::reader::{XmlReader, attr, attr_or, color, length};
+use crate::xml::tag::Tag;
+use crate::xml::{Error, Result};
 
 impl Element {
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        writer.write_event(Event::Start(BytesStart::new("element")))?;
-        match self {
+        // Objects in a point symbol do not name a symbol: theirs is written before
+        // them.
+        Tag::new("element").content(writer, |writer| match self {
             Self::Point { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write(writer, None)
             }
             Self::Line { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write(writer, None)
             }
             Self::Area { symbol, object } => {
                 symbol.write(writer, color_set)?;
-                object.write_as_element(writer)?;
+                object.write(writer, None)
             }
-        }
-        writer.write_event(Event::End(BytesEnd::new("element")))?;
-        Ok(())
+        })
     }
 
-    /// Parse a single element inside `point_symbol`
-    fn parse_element<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        color_set: &FileColors,
+    /// Reads a symbol and the object it draws, in that order. A line of several paths
+    /// becomes an element for each.
+    fn parse<R: std::io::BufRead>(
+        reader: &mut XmlReader<R>,
+        colors: &FileColors,
     ) -> Result<Vec<Self>> {
-        let mut symbol_data = None;
-        let mut object_data = None;
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(e) => match e.local_name().as_ref() {
-                    "symbol" => {
-                        let sym_type = try_get_attr_raw(&e, "type")?.unwrap_or(0_u8);
-                        let common = SymbolCommon::parse(&e);
-                        symbol_data = Some(match sym_type {
-                            1 => ElementSymbolData::Point(Box::new(PointSymbol::parse(
-                                reader, color_set, common,
-                            )?)),
-                            2 => ElementSymbolData::Line(Box::new(LineSymbol::parse(
-                                reader, color_set, common,
-                            )?)),
-                            4 => ElementSymbolData::Area(Box::new(AreaSymbol::parse(
-                                reader, color_set, common,
-                            )?)),
-                            _ => return Err(Error::UnknownElementSymbolType(sym_type)),
-                        });
-                    }
-                    "object" => {
-                        let obj_type = try_get_attr_raw(&e, "type")?.unwrap_or(6_u8);
-                        object_data = Some(match obj_type {
-                            0 => ElementObjectData::Point(Box::new(PointObject::parse(
-                                reader,
-                                None,
-                                try_get_attr_raw(&e, "rotation")
-                                    .ok()
-                                    .flatten()
-                                    .unwrap_or(0.),
-                            )?)),
-                            1 => match &symbol_data {
-                                Some(s) => match s {
-                                    ElementSymbolData::Line(_) => {
-                                        ElementObjectData::Line(LineObject::parse(reader, None)?)
-                                    }
-                                    ElementSymbolData::Area(_) => ElementObjectData::Area(
-                                        Box::new(AreaObject::parse(reader, None)?),
-                                    ),
-                                    ElementSymbolData::Point(_) => {
-                                        return Err(Error::ElementSymbolObjectMismatch);
-                                    }
-                                },
-                                None => return Err(Error::ElementObjectBeforeSymbol),
-                            },
-                            _ => return Err(Error::UnknownElementObjectType(obj_type)),
-                        });
-                    }
-                    _ => {}
-                },
-                Event::End(e) if e.local_name().as_ref() == "element" => {
-                    break;
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::Element));
-                }
-                _ => {}
-            }
-        }
-        if let Some(sd) = symbol_data
-            && let Some(od) = object_data
-        {
-            match (sd, od) {
-                (
-                    ElementSymbolData::Point(point_symbol),
-                    ElementObjectData::Point(point_object),
-                ) => {
-                    return Ok(vec![Self::Point {
-                        symbol: point_symbol,
-                        object: point_object,
-                    }]);
-                }
-                (ElementSymbolData::Line(line_symbol), ElementObjectData::Line(line_objects)) => {
-                    let symbols = std::iter::repeat_n(line_symbol, line_objects.len());
-                    let elements = symbols.zip(line_objects);
-                    return Ok(elements
-                        .map(|(symbol, object)| Self::Line {
+        // Mapper does not distinguish area from line objects; the symbol does.
+        let mut symbol = None;
+        let mut parsed = None;
+        reader.children("element", |reader, name, element| {
+            match name {
+                "symbol" => symbol = Some(Symbol::parse(reader, element, colors)?.0),
+                "object" => {
+                    let object_type = attr(element, "type")?.unwrap_or(u8::MAX);
+                    parsed = Some(match (symbol.take(), object_type) {
+                        (Some(Symbol::Point(symbol)), 0) => {
+                            let rotation = attr_or(element, "rotation", 0.);
+                            let object = Box::new(PointObject::parse(reader, None, rotation)?);
+                            vec![Self::Point { symbol, object }]
+                        }
+                        (Some(Symbol::Line(symbol)), 1) => {
+                            let lines = LineObject::parse(reader, None)?;
+                            let symbols = std::iter::repeat_n(symbol, lines.len());
+                            let elements = symbols.zip(lines).map(|(symbol, line)| Self::Line {
+                                symbol,
+                                object: Box::new(line),
+                            });
+                            elements.collect()
+                        }
+                        (Some(Symbol::Area(symbol)), 1) => vec![Self::Area {
                             symbol,
-                            object: Box::new(object),
-                        })
-                        .collect());
+                            object: Box::new(AreaObject::parse(reader, None)?),
+                        }],
+                        _ => {
+                            let message = "an <object> in an <element> does not come after a <symbol> that can draw it";
+                            return Err(Error::Malformed(message.to_owned()));
+                        }
+                    });
                 }
-                (ElementSymbolData::Area(area_symbol), ElementObjectData::Area(area_object)) => {
-                    return Ok(vec![Self::Area {
-                        symbol: area_symbol,
-                        object: area_object,
-                    }]);
-                }
-                _ => {
-                    return Err(Error::ElementSymbolObjectMismatch);
-                }
+                _ => (),
             }
-        }
-        Err(Error::MissingElementData)
+            Ok(())
+        })?;
+        parsed.ok_or(Error::MissingElement("object"))
     }
 }
 
 impl PointSymbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        color_set: &FileColors,
-        mut common: SymbolCommon,
+        reader: &mut XmlReader<R>,
+        colors: &FileColors,
+        common: SymbolCommon,
     ) -> Result<Self> {
-        let mut is_rotatable = false;
-        let mut inner_radius = NonNegativeF64::default();
-        let mut inner_color = SymbolColor::NoColor;
-        let mut outer_width = NonNegativeF64::default();
-        let mut outer_color = SymbolColor::NoColor;
-        let mut elements = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(e) => match e.local_name().as_ref() {
-                    "description" => common.description = read_text(reader)?,
-                    "point_symbol" => {
-                        is_rotatable = try_get_attr_raw(&e, "rotatable")?.unwrap_or(is_rotatable);
-                        inner_radius = NonNegativeF64::from_file_value(
-                            try_get_attr_raw(&e, "inner_radius")?.unwrap_or(0),
-                        );
-                        inner_color = SymbolColor::from_index(
-                            try_get_attr_raw(&e, "inner_color")?.unwrap_or(-1),
-                            color_set,
-                        );
-                        outer_width = NonNegativeF64::from_file_value(
-                            try_get_attr_raw(&e, "outer_width")?.unwrap_or(0),
-                        );
-                        outer_color = SymbolColor::from_index(
-                            try_get_attr_raw(&e, "outer_color")?.unwrap_or(-1),
-                            color_set,
-                        );
-                    }
-                    "element" => elements.extend(Element::parse_element(reader, color_set)?),
-                    "icon" => common.custom_icon = try_get_attr_raw(&e, "src")?,
-                    _ => {}
-                },
-                Event::End(e) if e.local_name().as_ref() == "symbol" => {
-                    break;
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::PointSymbol));
-                }
-                _ => {}
-            }
-        }
-
-        Ok(Self {
+        let mut symbol = Self {
             common,
-            is_rotatable,
-            elements,
-            inner_color,
-            outer_color,
-            inner_radius,
-            outer_width,
-        })
+            is_rotatable: false,
+            ..Self::new(Code::default(), "")
+        };
+        reader.children("symbol", |reader, name, element| {
+            match name {
+                "description" => symbol.common.description = reader.text()?,
+                "point_symbol" => {
+                    symbol.is_rotatable = attr(element, "rotatable")?.unwrap_or(false);
+                    symbol.inner_radius = length(element, "inner_radius", 0)?;
+                    symbol.inner_color = color(element, "inner_color", colors)?;
+                    symbol.outer_width = length(element, "outer_width", 0)?;
+                    symbol.outer_color = color(element, "outer_color", colors)?;
+                }
+                "element" => symbol.elements.extend(Element::parse(reader, colors)?),
+                "icon" => symbol.common.custom_icon = attr(element, "src")?,
+                _ => (),
+            }
+            Ok(())
+        })?;
+        Ok(symbol)
+    }
+
+    /// Reads the point symbol in the element `parent`.
+    pub(in crate::xml) fn parse_in<R: std::io::BufRead>(
+        reader: &mut XmlReader<R>,
+        parent: &'static str,
+        colors: &FileColors,
+    ) -> Result<Option<Box<Self>>> {
+        let mut symbol = None;
+        reader.children(parent, |reader, name, element| {
+            if name == "symbol" {
+                let common = SymbolCommon::parse(element);
+                symbol = Some(Box::new(Self::parse(reader, colors, common)?));
+            }
+            Ok(())
+        })?;
+        Ok(symbol)
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
@@ -220,55 +134,36 @@ impl PointSymbol {
         color_set: &ColorSet,
     ) -> Result<()> {
         self.common
-            .write_open(writer, SymbolKind::Point.type_id(), None)?;
-        self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+            .write(writer, SymbolKind::Point, None, |writer| {
+                self.write_body(writer, color_set)
+            })
     }
 
-    /// Write the type-specific body, between the halves of the shared
-    /// `<symbol>` frame written by [`Symbol::write`].
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("point_symbol");
-        if self.is_rotatable {
-            bs.push_attribute(("rotatable", "true"));
-        }
-        bs.push_attribute((
-            "inner_radius",
-            self.inner_radius.to_file_value()?.to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "inner_color",
-            self.inner_color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "outer_width",
-            self.outer_width.to_file_value()?.to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "outer_color",
-            self.outer_color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute(("elements", self.elements.len().to_string().as_str()));
-        writer.write_event(Event::Start(bs))?;
-
-        for element in &self.elements {
-            element.write(writer, color_set)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("point_symbol")))?;
-
-        Ok(())
+        Tag::new("point_symbol")
+            .flag("rotatable", self.is_rotatable)
+            .length("inner_radius", self.inner_radius)?
+            .attr("inner_color", self.inner_color.to_index(color_set))
+            .length("outer_width", self.outer_width)?
+            .attr("outer_color", self.outer_color.to_index(color_set))
+            .attr("elements", self.elements.len())
+            .content(writer, |writer| {
+                for element in &self.elements {
+                    element.write(writer, color_set)?;
+                }
+                Ok(())
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use geo_types::{LineString, Point, Polygon};
-    use quick_xml::{Reader, Writer, events::Event};
+    use quick_xml::Writer;
 
     use super::{Element, PointSymbol};
     use crate::{
@@ -276,6 +171,7 @@ mod tests {
         colors::ColorSet,
         objects::{AreaObject, BezierPath, BezierPolygon, LineObject, PointObject},
         symbols::{AreaSymbol, LineSymbol, SymbolCommon},
+        xml::reader::XmlReader,
     };
 
     /// What a test returns: any error fails it.
@@ -287,11 +183,7 @@ mod tests {
         symbol.write(&mut writer, &ColorSet::default())?;
         let xml = String::from_utf8(writer.into_inner())?;
 
-        let mut reader = Reader::from_str(&xml);
-        reader.config_mut().expand_empty_elements = true;
-        let Event::Start(start) = reader.read_event()? else {
-            panic!("starts with the symbol");
-        };
+        let (mut reader, start) = XmlReader::open(xml.as_bytes())?;
         Ok(PointSymbol::parse(
             &mut reader,
             &Default::default(),

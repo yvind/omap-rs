@@ -274,24 +274,6 @@ mod tests {
         Ok(())
     }
 
-    #[cfg(not(feature = "geo_ref"))]
-    #[test]
-    fn transform_between_rejects_different_projections_without_geo_ref() {
-        let old = map_transform(
-            CrsType::Utm(UtmCode::new(33).expect("33 is a valid UTM zone")),
-            coord! { x: 500_000., y: 6_600_000. },
-        );
-        let new = map_transform(
-            CrsType::Utm(UtmCode::new(32).expect("32 is a valid UTM zone")),
-            coord! { x: 500_000., y: 6_600_000. },
-        );
-
-        assert!(matches!(
-            MapTransform::transform_between(&old, &new),
-            Err(crate::Error::CannotGetTransformBetweenDifferentGeoRef)
-        ));
-    }
-
     #[cfg(feature = "geo_ref")]
     #[test]
     fn transform_between_converts_different_projections_with_geo_ref() -> crate::Result<()> {

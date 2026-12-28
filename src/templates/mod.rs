@@ -1,10 +1,7 @@
 mod template;
 mod template_transform;
 
-pub use template::{
-    GdalTemplate, ImageTemplate, MapTemplate, OgrTemplate, Template, TemplateCommon, TrackTemplate,
-    VectorGeoreferencing,
-};
+pub use template::{Template, TemplateCommon, TemplateKind, VectorGeoreferencing};
 pub use template_transform::{Matrix3x3, PassPoint, TemplateTransform, TemplateTransformations};
 
 use geo_types::Coord;

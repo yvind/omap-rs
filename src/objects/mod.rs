@@ -173,7 +173,7 @@ impl VertexMarks {
 ///
 /// The path is the geometry stored by line and area objects.
 #[derive(Debug, Clone)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BezierPath {
     /// The straight and cubic segments forming the path.
     pub(crate) geometry: BezierString,
@@ -393,12 +393,12 @@ impl BezierPath {
         let (line_string, segment_ends) = self
             .geometry
             .to_line_string_with_segment_ends(allowed_error.get())?;
-        let mut marks = vec![VertexMarks::NONE; line_string.0.len()];
-        let vertices = std::iter::once(0).chain(segment_ends);
-        for (index, vertex) in vertices.zip(&self.vertex_marks) {
-            marks[index..].fill(VertexMarks::NONE.with_gap(vertex.gap));
-            marks[index] = *vertex;
+        let mut marks = Vec::with_capacity(line_string.0.len());
+        for (end, vertex) in segment_ends.into_iter().zip(&self.vertex_marks) {
+            marks.push(*vertex);
+            marks.resize(end, VertexMarks::NONE.with_gap(vertex.gap));
         }
+        marks.extend(self.vertex_marks.last());
         Self::from_parts(straight_segments(&line_string), marks, self.is_closed)
     }
 
@@ -448,6 +448,22 @@ impl BezierPath {
             return Err(Error::InvalidBezierPath);
         }
         Ok(())
+    }
+}
+
+/// Checked as by [`BezierPath::from_parts`].
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for BezierPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Fields {
+            geometry: BezierString,
+            vertex_marks: Vec<VertexMarks>,
+            is_closed: bool,
+        }
+        let path = Fields::deserialize(deserializer)?;
+        Self::from_parts(path.geometry, path.vertex_marks, path.is_closed)
+            .map_err(serde::de::Error::custom)
     }
 }
 

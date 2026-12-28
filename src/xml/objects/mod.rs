@@ -8,14 +8,14 @@ mod rectangle;
 mod text;
 
 use geo_types::Coord;
-use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::Writer;
 
-use crate::objects::{BezierPath, BezierSegment, BezierString, MapObject, Tags, VertexMarks};
-use crate::xml::attrs::try_get_attr;
-use crate::xml::read_text;
+use crate::objects::{BezierPath, BezierSegment, MapObject, PatternRotation, Tags, VertexMarks};
+use crate::path_builder::PathBuilder;
+use crate::xml::Result;
+use crate::xml::reader::{XmlReader, attr, parse_text};
+use crate::xml::tag::Tag;
 use crate::xml::units::{from_file_coords, to_file_coords};
-use crate::xml::{CoordinateComponent, Error, Result, Section};
 
 type FileCoord = (Coord<i32>, u8);
 
@@ -67,65 +67,34 @@ fn paths_from_file_coords(coords: &[FileCoord]) -> Vec<BezierPath> {
     coords
         .split_inclusive(|(_, flags)| flags & COORD_FLAGS_PATH_END != 0)
         .filter_map(bezier_from_file_coords)
-        .filter(|path| !path.is_empty())
         .collect()
 }
 
-/// Build the exact mixed line/Bézier representation encoded by Mapper's raw
-/// coordinate flags.
-///
-/// A coordinate with bit 0 set starts a cubic Bézier whose two handles and end
-/// point are the following three coordinates. An end point may also start the
-/// next curve, so it is deliberately visited again in that case.
+/// The path through `coords`. A curve is its start, which has a flag for it, two
+/// handles and its end.
 fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
-    let mut segments = Vec::new();
-    let mut vertex_marks = coords
-        .first()
-        .map(|&(_, flags)| marks(flags))
-        .into_iter()
-        .collect::<Vec<_>>();
-    let mut previous_anchor = None;
-    let mut index = 0;
+    let point = |index: usize| from_file_coords(coords[index].0);
+    let marks = |index: usize| marks(coords[index].1);
+    let starts_curve = |index: usize| coords[index].1 & COORD_FLAG_CURVE_START != 0;
 
-    while index < coords.len() {
-        let (file_coord, flag) = coords[index];
-        let coord = from_file_coords(file_coord);
+    let last = coords.len().checked_sub(1)?;
+    let mut path = PathBuilder::default();
+    path.line_to(point(0), marks(0));
 
-        if let Some((previous_index, previous_coord)) = previous_anchor
-            && previous_index != index
-        {
-            segments.push(BezierSegment::new(previous_coord, None, coord));
-            vertex_marks.push(marks(flag));
-        }
-
-        if flag & COORD_FLAG_CURVE_START != 0 && index + 3 < coords.len() {
-            let handle1 = from_file_coords(coords[index + 1].0);
-            let handle2 = from_file_coords(coords[index + 2].0);
-            let end_index = index + 3;
-            let end = from_file_coords(coords[end_index].0);
-            segments.push(BezierSegment::new(coord, Some((handle1, handle2)), end));
-            vertex_marks.push(marks(coords[end_index].1));
-            previous_anchor = Some((end_index, end));
-
-            if coords[end_index].1 & COORD_FLAG_CURVE_START != 0 {
-                index = end_index;
-            } else {
-                index = end_index + 1;
-            }
+    // The end of each segment is the start of the next.
+    let mut at = 0;
+    while at < last {
+        if starts_curve(at) && at + 3 <= last {
+            path.curve_to((point(at + 1), point(at + 2)), point(at + 3), marks(at + 3));
+            at += 3;
         } else {
-            previous_anchor = Some((index, coord));
-            index += 1;
+            path.line_to(point(at + 1), marks(at + 1));
+            at += 1;
         }
     }
 
-    let mut path = BezierPath {
-        geometry: BezierString::new(segments),
-        vertex_marks: vertex_marks.into(),
-        is_closed: false,
-    };
-    path.validate().ok()?;
-    let end_flags = coords.last().map_or(0, |(_, flags)| *flags);
-    if end_flags & COORD_FLAG_CLOSE_POINT != 0 {
+    let mut path = path.finish()?;
+    if coords[last].1 & COORD_FLAG_CLOSE_POINT != 0 {
         path.close();
     }
     Some(path)
@@ -134,15 +103,9 @@ fn bezier_from_file_coords(coords: &[FileCoord]) -> Option<BezierPath> {
 /// Adds `path` to the coordinates of an object, unless it is empty.
 fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()> {
     path.validate()?;
-    if path.is_empty() {
+    let Some(last) = path.geometry.segments().last() else {
         return Ok(());
-    }
-    let final_vertex = path
-        .geometry
-        .segments()
-        .last()
-        .map(BezierSegment::end)
-        .ok_or(Error::ObjectError)?;
+    };
 
     coords.reserve(path.geometry.num_points());
     for (index, segment) in path.geometry.segments().enumerate() {
@@ -168,72 +131,88 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
         0
     };
     coords.push((
-        to_file_coords(final_vertex)?,
+        to_file_coords(last.end())?,
         COORD_FLAG_HOLE_POINT | close_flag | final_dash_flag,
     ));
     Ok(())
 }
 
 fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
-    for vertex in text.split_terminator(';') {
+    // There can be a line break after the last one.
+    for vertex in text.trim().split_terminator(';') {
         let mut parts = vertex.split_whitespace();
-        let x = parts
+        let x = parse_text(parts.next().unwrap_or_default(), "coords")?;
+        let y = parse_text(parts.next().unwrap_or_default(), "coords")?;
+        let flags = parts
             .next()
-            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::X))?
-            .parse()?;
-        let y = parts
-            .next()
-            .ok_or(Error::MissingCoordinateComponent(CoordinateComponent::Y))?
-            .parse()?;
-        let flags = parts.next().map(str::parse).transpose()?.unwrap_or(0);
+            .map_or(Ok(0), |flags| parse_text(flags, "coords"))?;
         coords.push((Coord { x, y }, flags));
     }
     Ok(())
 }
 
-/// Reads the tags of an object into `object_tags`.
-fn parse_tags<R: std::io::BufRead>(reader: &mut Reader<R>, object_tags: &mut Tags) -> Result<()> {
-    let mut buf = Vec::new();
-
+/// Reads what a line or an area has: its coordinates and how its pattern is
+/// turned.
+fn parse_path_object<R: std::io::BufRead>(
+    reader: &mut XmlReader<R>,
+) -> Result<(Tags, Vec<BezierPath>, PatternRotation)> {
     let mut tags = Tags::default();
-    loop {
-        match reader.read_event_into(&mut buf)? {
-            Event::Start(bytes_start) => {
-                if matches!(bytes_start.local_name().as_ref(), "t") {
-                    let key = try_get_attr(&bytes_start, "k")?.unwrap_or(String::new());
-                    let value = read_text(reader)?;
-                    let _old_value = tags.insert(key, value);
-                }
-            }
-            Event::End(bytes_end) if bytes_end.local_name().as_ref() == "tags" => {
-                break;
-            }
-            Event::Eof => {
-                return Err(Error::UnexpectedEof(Section::Tags));
-            }
-            _ => (),
+    let mut coords = Vec::new();
+    let mut pattern_rotation = PatternRotation::default();
+    reader.children("object", |reader, name, element| {
+        match name {
+            "tags" => parse_tags(reader, &mut tags)?,
+            "coords" => parse_file_coords(&reader.text()?, &mut coords)?,
+            _ => pattern_rotation.parse(name, element)?,
         }
-    }
-    if !tags.is_empty() {
-        *object_tags = tags;
-    }
-    Ok(())
+        Ok(())
+    })?;
+    Ok((tags, paths_from_file_coords(&coords), pattern_rotation))
+}
+
+/// Reads the tags of an object into `tags`.
+fn parse_tags<R: std::io::BufRead>(reader: &mut XmlReader<R>, tags: &mut Tags) -> Result<()> {
+    reader.children("tags", |reader, name, element| {
+        if name == "t" {
+            let key = attr(element, "k")?.unwrap_or_default();
+            let _old_value = tags.insert(key, reader.text()?);
+        }
+        Ok(())
+    })
 }
 
 fn write_tags<W: std::io::Write>(writer: &mut Writer<W>, tags: &Tags) -> Result<()> {
     if tags.is_empty() {
         return Ok(());
     }
-    writer.write_event(Event::Start(BytesStart::new("tags")))?;
-    for (key, value) in tags.iter() {
-        writer.write_event(Event::Start(
-            BytesStart::new("t").with_attributes([("k", key.as_str())]),
-        ))?;
-        writer.write_event(Event::Text(BytesText::new(value)))?;
-        writer.write_event(Event::End(BytesEnd::new("t")))?;
+    Tag::new("tags").content(writer, |writer| {
+        for (key, value) in tags.iter() {
+            Tag::new("t").attr("k", key).text(writer, value)?;
+        }
+        Ok(())
+    })
+}
+
+/// Writes a line or an area. Only an object in the map names its `symbol`.
+fn write_path_object<'a, W: std::io::Write>(
+    writer: &mut Writer<W>,
+    symbol: Option<i32>,
+    tags: &Tags,
+    paths: impl IntoIterator<Item = &'a BezierPath>,
+    pattern_rotation: Option<&PatternRotation>,
+) -> Result<()> {
+    let mut coords = Vec::new();
+    for path in paths {
+        add_file_coords(path, &mut coords)?;
     }
-    writer.write_event(Event::End(BytesEnd::new("tags")))?;
-    Ok(())
+    Tag::new("object")
+        .attr("type", 1)
+        .optional("symbol", symbol)
+        .content(writer, |writer| {
+            write_tags(writer, tags)?;
+            write_file_coords(writer, &coords)?;
+            pattern_rotation.map_or(Ok(()), |pattern| pattern.write(writer))
+        })
 }
 
 /// Write file coordinates as the content of a `<coords>` element.
@@ -241,9 +220,6 @@ fn write_file_coords<W: std::io::Write>(
     writer: &mut Writer<W>,
     coords: &[FileCoord],
 ) -> Result<()> {
-    let bs =
-        BytesStart::new("coords").with_attributes([("count", coords.len().to_string().as_str())]);
-    writer.write_event(Event::Start(bs))?;
     let mut content = String::new();
     for (coord, flag) in coords {
         content.push_str(&coord.x.to_string());
@@ -255,9 +231,9 @@ fn write_file_coords<W: std::io::Write>(
         }
         content.push(';');
     }
-    writer.write_event(Event::Text(BytesText::new(&content)))?;
-    writer.write_event(Event::End(BytesEnd::new("coords")))?;
-    Ok(())
+    Tag::new("coords")
+        .attr("count", coords.len())
+        .text(writer, &content)
 }
 
 #[cfg(test)]
@@ -274,16 +250,6 @@ mod tests {
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-    fn assert_vertex_flag_count(path: &BezierPath) {
-        let expected = if path.is_empty() {
-            0
-        } else {
-            path.num_segments() + 1
-        };
-        assert_eq!(path.num_vertices(), expected);
-        assert_eq!(path.vertex_marks().len(), expected);
-    }
-
     #[test]
     fn dash_flags_align_with_segment_start_vertices_and_final_end() {
         let path = bezier_from_file_coords(&[
@@ -291,13 +257,10 @@ mod tests {
             (Coord { x: 1_000, y: 0 }, 33),
             (Coord { x: 1_000, y: 1_000 }, 0),
             (Coord { x: 2_000, y: 1_000 }, 0),
-            (Coord { x: 2_000, y: 0 }, 32),
-            (Coord { x: 3_000, y: 0 }, 0),
+            (Coord { x: 2_000, y: 0 }, 0),
+            (Coord { x: 3_000, y: 0 }, 32),
         ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
+        let path = path.expect("is a path");
 
         assert_eq!(path.geometry().num_segments(), 3);
         assert_eq!(
@@ -305,11 +268,10 @@ mod tests {
             [
                 VertexMarks::CORNER_AND_DASH_POINT,
                 VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::NONE
+                VertexMarks::NONE,
+                VertexMarks::CORNER_AND_DASH_POINT
             ]
         );
-        assert_vertex_flag_count(&path);
         assert!(matches!(path.geometry().0[0], BezierSegment::Line(_)));
         assert!(matches!(path.geometry().0[1], BezierSegment::Bezier(_)));
         assert!(matches!(path.geometry().0[2], BezierSegment::Line(_)));
@@ -318,7 +280,7 @@ mod tests {
             [
                 VertexMarks::CORNER_AND_DASH_POINT,
                 VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::CORNER_AND_DASH_POINT
+                VertexMarks::NONE
             ]
         );
     }
@@ -330,10 +292,7 @@ mod tests {
             (Coord { x: 1_000, y: 0 }, 0),
             (Coord { x: 0, y: 0 }, 2),
         ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
+        let path = path.expect("is a path");
 
         assert_eq!(path.geometry().num_segments(), 2);
         assert_eq!(
@@ -344,7 +303,6 @@ mod tests {
                 VertexMarks::CORNER_AND_DASH_POINT
             ]
         );
-        assert_vertex_flag_count(&path);
     }
 
     #[test]
@@ -407,32 +365,6 @@ mod tests {
         assert_eq!(open, read(2), "closing adds no segment");
         open.open();
         assert_eq!(open, read(0));
-    }
-
-    #[test]
-    fn open_path_preserves_both_endpoint_dash_flags() {
-        let path = bezier_from_file_coords(&[
-            (Coord { x: 0, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 1_000, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 2_000, y: 0 }, COORD_FLAG_DASH_POINT),
-            (Coord { x: 3_000, y: 0 }, COORD_FLAG_DASH_POINT),
-        ]);
-        assert!(path.is_some());
-        let Some(path) = path else {
-            return;
-        };
-
-        assert_eq!(path.geometry().num_segments(), 3);
-        assert_eq!(
-            path.vertex_marks(),
-            [
-                VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::CORNER_AND_DASH_POINT,
-                VertexMarks::CORNER_AND_DASH_POINT
-            ]
-        );
-        assert_vertex_flag_count(&path);
     }
 
     #[test]

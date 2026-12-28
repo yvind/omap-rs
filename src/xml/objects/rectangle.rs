@@ -27,7 +27,7 @@ impl RectangleObject {
             tags: self.tags.clone(),
             ..LineObject::new(None, self.outline(radius)?)
         };
-        line.write_content(writer, Some(symbol_set.file_index(self.symbol)))
+        line.write(writer, Some(symbol_set.file_index(self.symbol)))
     }
 
     /// The outline, with its corners rounded by `radius`.

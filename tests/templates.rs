@@ -8,15 +8,15 @@ use geo_types::{Coord, Point, coord};
 use omap::Transformable as _;
 use omap::objects::{MapObject, PointObject, TextGeometry, TextObject};
 use omap::templates::{
-    ImageTemplate, PassPoint, Template, TemplateCommon, TemplateEntry, TemplateTransform,
+    PassPoint, Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
     TemplateTransformations, Templates,
 };
 use omap::{Omap, Standard, UnitF64};
 
 fn image(name: &str) -> TemplateEntry {
     TemplateEntry {
-        template: Template::Image(ImageTemplate {
-            crs_spec: None,
+        template: Template {
+            kind: TemplateKind::Image { crs_spec: None },
             common: TemplateCommon {
                 is_open: true,
                 name: name.to_owned(),
@@ -26,7 +26,7 @@ fn image(name: &str) -> TemplateEntry {
                 group: None,
                 transformations: Some(TemplateTransformations::default()),
             },
-        }),
+        },
         visibility: Default::default(),
     }
 }
@@ -34,7 +34,7 @@ fn image(name: &str) -> TemplateEntry {
 fn transformations(entry: &mut TemplateEntry) -> &mut TemplateTransformations {
     entry
         .template
-        .common_mut()
+        .common
         .transformations
         .as_mut()
         .expect("`image` sets them")
@@ -49,7 +49,7 @@ fn round_trip(map: &Omap) -> Omap {
 /// The names back-to-front, with `|` for the map.
 fn order(templates: &Templates) -> String {
     let names = |templates: &[TemplateEntry]| {
-        let names = templates.iter().map(|entry| &*entry.template.common().name);
+        let names = templates.iter().map(|entry| &*entry.template.common.name);
         names.collect::<String>()
     };
     format!(
@@ -110,7 +110,7 @@ fn a_dragged_pass_point_keeps_its_position_but_has_no_error() {
 fn closed_templates_are_written_last_and_not_counted() {
     let mut map = Omap::from_standard(Standard::Isom15000);
     map.templates = four();
-    map.templates.behind[0].template.common_mut().is_open = false;
+    map.templates.behind[0].template.common.is_open = false;
     map.templates.in_front[1].visibility.visible = true;
 
     let read = round_trip(&map).templates;

@@ -4,46 +4,60 @@ use crate::{
     colors::{ColorId, SymbolColor},
 };
 
-/// A fill pattern applied to an area.
+/// A fill pattern applied to an area: parallel lines, or rows of points.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum FillPattern {
-    /// A pattern of parallel lines.
-    LinePattern {
-        /// Rotation angle of the pattern.
-        angle: f64,
-        /// Spacing between adjacent pattern lines.
-        line_spacing: NonNegativeF64,
-        /// Perpendicular offset of the pattern lines.
-        line_offset: NonNegativeF64,
-        /// Color of the pattern lines.
-        line_color: SymbolColor,
-        /// Width of the pattern lines.
-        line_width: NonNegativeF64,
-        /// Whether the pattern may be rotated with an object.
-        rotatable: bool, // stored as flag 16 with the clip options
+pub struct FillPattern {
+    /// Rotation angle of the pattern.
+    pub angle: f64,
+    /// Spacing between adjacent lines or rows.
+    pub line_spacing: NonNegativeF64,
+    /// Perpendicular offset of the lines or rows.
+    pub line_offset: NonNegativeF64,
+    /// Whether the pattern may be rotated with an object.
+    pub rotatable: bool,
+    /// What the pattern is made of.
+    pub kind: PatternKind,
+}
+
+/// What a [`FillPattern`] is made of.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum PatternKind {
+    /// Parallel lines.
+    Lines {
+        /// Color of the lines.
+        color: SymbolColor,
+        /// Width of the lines.
+        width: NonNegativeF64,
     },
-    /// A pattern of regularly spaced points.
-    PointPattern {
-        /// How point elements are clipped at the area boundary.
-        clip_options: ClippingOption,
-        /// Rotation angle of the pattern.
-        angle: f64,
-        /// Spacing between rows of point elements.
-        line_spacing: NonNegativeF64,
-        /// Perpendicular offset of the point rows.
-        line_offset: NonNegativeF64,
-        /// Offset of the first point along each row.
-        offset_along_line: NonNegativeF64,
-        /// Spacing between point elements within a row.
-        point_distance: NonNegativeF64,
+    /// Rows of points.
+    Points {
         /// Point symbol repeated by the pattern.
         point: PointSymbol,
+        /// Spacing between points in a row.
+        distance: NonNegativeF64,
+        /// Offset of the first point along each row.
+        offset_along_line: NonNegativeF64,
+        /// How the points are clipped at the area boundary.
+        clip_options: ClippingOption,
         /// How far the points stray from their places.
         irregularity: Irregularity,
-        /// Whether the pattern may be rotated with an object.
-        rotatable: bool, // stored as flag 16 with the clip options
     },
+}
+
+impl FillPattern {
+    /// A pattern that turns with the object, without an offset of the lines or
+    /// rows.
+    pub fn new(line_spacing: NonNegativeF64, kind: PatternKind) -> Self {
+        Self {
+            angle: 0.,
+            line_spacing,
+            line_offset: NonNegativeF64::zero(),
+            rotatable: true,
+            kind,
+        }
+    }
 }
 
 /// How far the points of a pattern stray from their places, so that it looks

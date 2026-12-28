@@ -2,18 +2,19 @@
 
 use std::str::FromStr;
 
-use quick_xml::events::{BytesEnd, BytesStart, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::Writer;
+use quick_xml::events::BytesStart;
 
-use crate::NonNegativeF64;
-use crate::colors::{ColorSet, SymbolColor};
+use crate::Code;
+use crate::colors::ColorSet;
 use crate::symbols::{
-    AreaSymbol, ClippingOption, FillPattern, Irregularity, PointSymbol, SymbolCommon, SymbolKind,
+    AreaSymbol, ClippingOption, FillPattern, Irregularity, PatternKind, PointSymbol, SymbolCommon,
+    SymbolKind,
 };
-use crate::xml::attrs::try_get_attr_raw;
 use crate::xml::colors::FileColors;
-use crate::xml::read_text;
-use crate::xml::{Error, Result, Section};
+use crate::xml::reader::{XmlReader, attr, bad_attribute, color, length, required};
+use crate::xml::tag::Tag;
+use crate::xml::{Error, Result};
 
 impl FromStr for ClippingOption {
     type Err = Error;
@@ -24,7 +25,7 @@ impl FromStr for ClippingOption {
             "1" => Ok(Self::NoClippingIfCompletelyInside),
             "2" => Ok(Self::NoClippingIfCenterInside),
             "3" => Ok(Self::NoClippingIfPartiallyInside),
-            _ => Err(Error::UnknownClippingOption),
+            _ => Err(Error::Malformed(format!("unknown clipping option {s:?}"))),
         }
     }
 }
@@ -32,215 +33,93 @@ impl FromStr for ClippingOption {
 impl FillPattern {
     fn parse<R: std::io::BufRead>(
         element: &BytesStart<'_>,
-        reader: &mut Reader<R>,
-        color_set: &FileColors,
+        reader: &mut XmlReader<R>,
+        colors: &FileColors,
     ) -> Result<Self> {
-        let pattern_type = try_get_attr_raw(element, "type")?.unwrap_or(0);
-        let angle = try_get_attr_raw(element, "angle")?.unwrap_or(0.0);
-        let clip_options = try_get_attr_raw(element, "no_clipping")?.unwrap_or_default();
-        let rotatable = try_get_attr_raw(element, "rotatable")?.unwrap_or(false);
-        let line_spacing = NonNegativeF64::from_file_value(
-            try_get_attr_raw(element, "line_spacing")?.unwrap_or(0),
-        );
-        let line_offset =
-            NonNegativeF64::from_file_value(try_get_attr_raw(element, "line_offset")?.unwrap_or(0));
-        let offset_along_line = NonNegativeF64::from_file_value(
-            try_get_attr_raw(element, "offset_along_line")?.unwrap_or(0),
-        );
-
-        match pattern_type {
-            1 => {
-                // LinePattern
-                let ci = try_get_attr_raw(element, "color")?.unwrap_or(-1);
-                let line_color = SymbolColor::from_index(ci, color_set);
-                let line_width = NonNegativeF64::from_file_value(
-                    try_get_attr_raw(element, "line_width")?.unwrap_or(0),
-                );
-                let mut buf = Vec::new();
-                loop {
-                    match reader.read_event_into(&mut buf)? {
-                        Event::End(e) if e.local_name().as_ref() == "pattern" => {
-                            break;
-                        }
-                        Event::Eof => {
-                            return Err(Error::UnexpectedEof(Section::FillPattern));
-                        }
-                        _ => {}
-                    }
-                }
-                Ok(Self::LinePattern {
-                    angle,
-                    line_spacing,
-                    line_offset,
-                    line_color,
-                    line_width,
-                    rotatable,
-                })
-            }
-            2 => {
-                // PointPattern
-                let point_distance = NonNegativeF64::from_file_value(
-                    try_get_attr_raw(element, "point_distance")?.unwrap_or(0),
-                );
-                let mut point = None;
-                let mut buf = Vec::new();
-                loop {
-                    match reader.read_event_into(&mut buf)? {
-                        Event::Start(e) if e.local_name().as_ref() == "symbol" => {
-                            let sub_common = SymbolCommon::parse(&e);
-                            point = Some(PointSymbol::parse(reader, color_set, sub_common)?);
-                        }
-                        Event::End(e) if e.local_name().as_ref() == "pattern" => {
-                            break;
-                        }
-                        Event::Eof => {
-                            return Err(Error::UnexpectedEof(Section::FillPatternPoint));
-                        }
-                        _ => {}
-                    }
-                }
-                let point = point.ok_or(Error::MissingPointPatternSymbol)?;
-                Ok(Self::PointPattern {
-                    clip_options,
-                    angle,
-                    line_spacing,
-                    line_offset,
-                    offset_along_line,
-                    point_distance,
-                    point,
+        let point = PointSymbol::parse_in(reader, "pattern", colors)?;
+        Ok(Self {
+            angle: attr(element, "angle")?.unwrap_or(0.),
+            line_spacing: length(element, "line_spacing", 0)?,
+            line_offset: length(element, "line_offset", 0)?,
+            rotatable: attr(element, "rotatable")?.unwrap_or(false),
+            kind: match required::<u8>(element, "type")? {
+                1 => PatternKind::Lines {
+                    color: color(element, "color", colors)?,
+                    width: length(element, "line_width", 0)?,
+                },
+                2 => PatternKind::Points {
+                    point: *point.ok_or(Error::MissingElement("symbol"))?,
+                    distance: length(element, "point_distance", 0)?,
+                    offset_along_line: length(element, "offset_along_line", 0)?,
+                    clip_options: attr(element, "no_clipping")?.unwrap_or_default(),
                     irregularity: Irregularity::default(),
-                    rotatable,
-                })
-            }
-            _ => Err(Error::UnknownFillPatternType(pattern_type)),
-        }
+                },
+                unknown => return Err(bad_attribute(element, "type", unknown)),
+            },
+        })
     }
 
     fn write<W: std::io::Write>(&self, writer: &mut Writer<W>, color_set: &ColorSet) -> Result<()> {
-        match self {
-            Self::LinePattern {
-                angle,
-                line_spacing,
-                line_offset,
-                line_color,
-                line_width,
-                rotatable,
-            } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "1"), ("angle", angle.to_string().as_str())]);
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute(("offset_along_line", "0"));
-                bs.push_attribute(("color", line_color.to_index(color_set).to_string().as_str()));
-                bs.push_attribute((
-                    "line_width",
-                    line_width.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Empty(bs))?;
-            }
-            Self::PointPattern {
-                clip_options,
-                angle,
-                line_spacing,
-                line_offset,
-                offset_along_line,
-                point_distance,
+        let (pattern_type, clip_options) = match self.kind {
+            PatternKind::Lines { .. } => (1, ClippingOption::default()),
+            PatternKind::Points { clip_options, .. } => (2, clip_options),
+        };
+        let is_clipped = clip_options == ClippingOption::ClipElementsAtBoundary;
+        let tag = Tag::new("pattern")
+            .attr("type", pattern_type)
+            .attr("angle", self.angle)
+            .optional("no_clipping", (!is_clipped).then_some(clip_options as u8))
+            .flag("rotatable", self.rotatable)
+            .length("line_spacing", self.line_spacing)?
+            .length("line_offset", self.line_offset)?;
+        match &self.kind {
+            PatternKind::Lines { color, width } => tag
+                .attr("offset_along_line", 0)
+                .attr("color", color.to_index(color_set))
+                .length("line_width", *width)?
+                .empty(writer),
+            PatternKind::Points {
                 point,
-                irregularity: _,
-                rotatable,
-            } => {
-                let mut bs = BytesStart::new("pattern")
-                    .with_attributes([("type", "2"), ("angle", angle.to_string().as_str())]);
-                if *clip_options as u8 > 0 {
-                    bs.push_attribute(("no_clipping", (*clip_options as u8).to_string().as_str()));
-                }
-                if *rotatable {
-                    bs.push_attribute(("rotatable", "true"));
-                }
-                bs.push_attribute((
-                    "line_spacing",
-                    line_spacing.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "line_offset",
-                    line_offset.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "offset_along_line",
-                    offset_along_line.to_file_value()?.to_string().as_str(),
-                ));
-                bs.push_attribute((
-                    "point_distance",
-                    point_distance.to_file_value()?.to_string().as_str(),
-                ));
-                writer.write_event(Event::Start(bs))?;
-                point.write(writer, color_set)?;
-                writer.write_event(Event::End(BytesEnd::new("pattern")))?;
-            }
+                distance,
+                offset_along_line,
+                ..
+            } => tag
+                .length("offset_along_line", *offset_along_line)?
+                .length("point_distance", *distance)?
+                .content(writer, |writer| point.write(writer, color_set)),
         }
-        Ok(())
     }
 }
 
 impl AreaSymbol {
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
-        reader: &mut Reader<R>,
-        color_set: &FileColors,
-        attributes: SymbolCommon,
+        reader: &mut XmlReader<R>,
+        colors: &FileColors,
+        common: SymbolCommon,
     ) -> Result<Self> {
-        let mut common = attributes;
-        let mut color = SymbolColor::NoColor;
-        let mut minimum_area = NonNegativeF64::default();
-        let mut is_rotatable = false;
-        let mut patterns = Vec::new();
-
-        let mut buf = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buf)? {
-                Event::Start(e) => match e.local_name().as_ref() {
-                    "description" => common.description = read_text(reader)?,
-                    "area_symbol" => {
-                        let ci = try_get_attr_raw(&e, "inner_color")?.unwrap_or(-1);
-                        color = SymbolColor::from_index(ci, color_set);
-                        minimum_area = NonNegativeF64::from_file_value(
-                            try_get_attr_raw(&e, "min_area")?.unwrap_or(0),
-                        );
-                        is_rotatable = try_get_attr_raw(&e, "rotatable")?.unwrap_or(false);
-                    }
-                    "pattern" => {
-                        patterns.push(FillPattern::parse(&e, reader, color_set)?);
-                    }
-                    "icon" => {
-                        common.custom_icon = try_get_attr_raw(&e, "src")?;
-                    }
-                    _ => {}
-                },
-                Event::End(e) if e.local_name().as_ref() == "symbol" => {
-                    break;
-                }
-                Event::Eof => {
-                    return Err(Error::UnexpectedEof(Section::AreaSymbol));
-                }
-                _ => {}
-            }
-        }
-
-        Ok(Self {
+        let mut symbol = Self {
             common,
-            is_rotatable,
-            color,
-            patterns,
-            minimum_area,
-        })
+            is_rotatable: false,
+            ..Self::new(Code::default(), "")
+        };
+        reader.children("symbol", |reader, name, element| {
+            match name {
+                "description" => symbol.common.description = reader.text()?,
+                "area_symbol" => {
+                    symbol.color = color(element, "inner_color", colors)?;
+                    symbol.minimum_area = length(element, "min_area", 0)?;
+                    symbol.is_rotatable = attr(element, "rotatable")?.unwrap_or(false);
+                }
+                "pattern" => {
+                    let pattern = FillPattern::parse(element, reader, colors)?;
+                    symbol.patterns.push(pattern);
+                }
+                "icon" => symbol.common.custom_icon = attr(element, "src")?,
+                _ => (),
+            }
+            Ok(())
+        })?;
+        Ok(symbol)
     }
 
     /// Write this symbol on its own, for the sub-symbol positions that
@@ -251,40 +130,26 @@ impl AreaSymbol {
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        self.common
-            .write_open(writer, SymbolKind::Area.type_id(), None)?;
-        self.write_body(writer, color_set)?;
-        self.common.write_close(writer)
+        self.common.write(writer, SymbolKind::Area, None, |writer| {
+            self.write_body(writer, color_set)
+        })
     }
 
-    /// Write the type-specific body, between the halves of the shared
-    /// `<symbol>` frame written by [`Symbol::write`].
     pub(in crate::xml) fn write_body<W: std::io::Write>(
         &self,
         writer: &mut Writer<W>,
         color_set: &ColorSet,
     ) -> Result<()> {
-        let mut bs = BytesStart::new("area_symbol");
-        bs.push_attribute((
-            "inner_color",
-            self.color.to_index(color_set).to_string().as_str(),
-        ));
-        bs.push_attribute((
-            "min_area",
-            self.minimum_area.to_file_value()?.to_string().as_str(),
-        ));
-        if self.is_rotatable {
-            bs.push_attribute(("rotatable", "true"));
-        }
-        bs.push_attribute(("patterns", self.patterns.len().to_string().as_str()));
-        writer.write_event(Event::Start(bs))?;
-
-        for pattern in &self.patterns {
-            pattern.write(writer, color_set)?;
-        }
-
-        writer.write_event(Event::End(BytesEnd::new("area_symbol")))?;
-
-        Ok(())
+        Tag::new("area_symbol")
+            .attr("inner_color", self.color.to_index(color_set))
+            .length("min_area", self.minimum_area)?
+            .flag("rotatable", self.is_rotatable)
+            .attr("patterns", self.patterns.len())
+            .content(writer, |writer| {
+                for pattern in &self.patterns {
+                    pattern.write(writer, color_set)?;
+                }
+                Ok(())
+            })
     }
 }

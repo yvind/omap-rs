@@ -23,7 +23,7 @@ use std::{
     fmt::Write as _,
 };
 
-use omap::xml::{Error, Section};
+use omap::xml::Error;
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -175,6 +175,15 @@ impl Node {
                 } else if let [x, y] = last[..] {
                     self.text = format!("{before};{x} {y} 0;");
                 }
+            }
+            // The line has a width, and the shadow an offset.
+            "framing" => {
+                let is_line = self.attribute("mode") == "1";
+                self.attributes.retain(|name, _| match name.as_str() {
+                    "line_half_width" => is_line,
+                    "shadow_x_offset" | "shadow_y_offset" => !is_line,
+                    _ => true,
+                });
             }
             // How to place a mid or dash symbol, without one.
             "line_symbol" => {
@@ -372,6 +381,19 @@ fn writing_what_was_written_gives_the_same_bytes() {
     }
 }
 
+#[test]
+fn values_that_cannot_be_read_do_not_take_others_with_them() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let before = omap::xml::read(file.as_bytes()).expect("reads");
+    let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
+    let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
+    assert_ne!(damaged, file);
+    let read = omap::xml::read(damaged.as_bytes()).expect("reads");
+    let (x, y) = read.view.view_centre.x_y();
+    assert_eq!((x, y), (0., before.view.view_centre.y));
+    assert_eq!(read.color_set.len(), before.color_set.len());
+}
+
 /// Reading them as defaults would lose them when the map is written.
 #[test]
 fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
@@ -384,13 +406,13 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
         Err(Error::UnknownTemplateType(name)) if name == "NewTemplate"
     ));
     let short_matrix = file.replacen("<element ", "<x ", 1);
-    assert!(matches!(read(&short_matrix), Err(Error::TemplateError)));
+    assert!(matches!(read(&short_matrix), Err(Error::Malformed(_))));
     for (cut_at, section) in [
-        ("<templates count=\"5\"", Section::Map),
-        ("<defaults", Section::Templates),
-        ("<grid", Section::View),
-        ("<map opacity", Section::View),
-        ("<ref template", Section::View),
+        ("<templates count=\"5\"", "map"),
+        ("<defaults", "templates"),
+        ("<grid", "view"),
+        ("<map opacity", "map_view"),
+        ("<ref template", "templates"),
     ] {
         let (cut, _) = file.split_once(cut_at).expect("is in the file");
         assert!(
@@ -413,6 +435,76 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
 
     let without = file.replace("<notes>", "<x>").replace("</notes>", "</x>");
     assert!(read(&without).is_ok(), "notes can be left out");
+}
+
+#[test]
+fn an_indented_file_reads_as_one_that_is_not() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    // Not between a start tag and its end tag, where it would be text.
+    let indented = file.replace("><", ">\n\t<").replace(">\n\t</", "></");
+    let indented = indented.replace(";</coords>", ";\n\t</coords>");
+    let written = |file: &str| {
+        let mut written = Vec::new();
+        let map = omap::xml::read(file.as_bytes()).expect("reads");
+        omap::xml::write(&map, &mut written).expect("writes");
+        written
+    };
+    assert!(written(&indented) == written(file));
+}
+
+#[test]
+fn symbols_nested_without_end_are_an_error() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let (before, _) = file.split_once("<symbol ").expect("has symbols");
+    for level in [
+        r#"<symbol type="1"><element>"#,
+        r#"<symbol type="1"><element><symbol type="2"><mid_symbol>"#,
+        r#"<symbol type="1"><element><symbol type="4"><pattern type="2">"#,
+        r#"<symbol type="16"><part private="true">"#,
+    ] {
+        let first = level.replacen("<symbol", r#"<symbol id="0""#, 1);
+        let nested = format!("{before}{first}{}", level.repeat(50_000));
+        assert!(matches!(
+            omap::xml::read(nested.as_bytes()),
+            Err(Error::TooDeep)
+        ));
+    }
+}
+
+/// Every map that can be written can be read again.
+#[test]
+fn writing_and_reading_allow_the_same_nesting() {
+    use omap::Code;
+    use omap::objects::PointObject;
+    use omap::symbols::{Element, PointSymbol};
+    let write = |symbols: usize| {
+        let mut point = PointSymbol::new(Code::default(), "");
+        for _ in 1..symbols {
+            point = PointSymbol::new(Code::default(), "").with_element(Element::Point {
+                symbol: Box::new(point),
+                object: Box::new(PointObject::new(None, geo_types::Point::new(0., 0.))),
+            });
+        }
+        let mut map = omap::Omap::new(omap::Standard::Isom15000.scale_denominator());
+        map.symbol_set.add_point_symbol(point);
+        let mut written = Vec::new();
+        omap::xml::write(&map, &mut written).map(|_warnings| written)
+    };
+    let deepest = write(25).expect("is at the limit");
+    assert!(omap::xml::read(deepest.as_slice()).is_ok());
+    assert!(matches!(write(26), Err(Error::TooDeep)));
+}
+
+/// A count is a hint, so a wrong one neither fails nor takes any memory.
+#[test]
+fn counts_in_the_file_are_not_trusted() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    for (counted, count) in [("colors", 4), ("symbols", 7), ("coords", 7)] {
+        let count = format!("<{counted} count=\"{count}\"");
+        let huge = format!("<{counted} count=\"{}\"", usize::MAX);
+        assert!(file.contains(&count), "{count}");
+        assert!(omap::xml::read(file.replace(&count, &huge).as_bytes()).is_ok());
+    }
 }
 
 /// Real maps, which cannot be checked in.
@@ -438,10 +530,10 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     map.view.view_centre = geo_types::Coord { x: 1., y: 2. };
     let mut label = TextSymbol::new(Code::new(900, 0, 0), "Label");
     label.framing = Some(Framing {
-        mode: FramingMode::Shadow,
+        mode: FramingMode::Shadow {
+            offset: geo_types::Coord { x: 0.5, y: 0.25 },
+        },
         color: omap::colors::SymbolColor::RegistrationBlack,
-        shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
-        ..Framing::default()
     });
     let label = map.symbol_set.add_text_symbol(label);
 
