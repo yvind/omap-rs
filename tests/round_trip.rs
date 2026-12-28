@@ -402,8 +402,8 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
         ("<templates count=\"5\"", "map"),
         ("<defaults", "templates"),
         ("<grid", "view"),
-        ("<map opacity", "view"),
-        ("<ref template", "view"),
+        ("<map opacity", "map_view"),
+        ("<ref template", "templates"),
     ] {
         let (cut, _) = file.split_once(cut_at).expect("is in the file");
         assert!(
@@ -433,6 +433,7 @@ fn an_indented_file_reads_as_one_that_is_not() {
     let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
     // Not between a start tag and its end tag, where it would be text.
     let indented = file.replace("><", ">\n\t<").replace(">\n\t</", "></");
+    let indented = indented.replace(";</coords>", ";\n\t</coords>");
     let written = |file: &str| {
         let mut written = Vec::new();
         let map = omap::xml::read(file.as_bytes()).expect("reads");

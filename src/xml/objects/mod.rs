@@ -138,7 +138,8 @@ fn add_file_coords(path: &BezierPath, coords: &mut Vec<FileCoord>) -> Result<()>
 }
 
 fn parse_file_coords(text: &str, coords: &mut Vec<FileCoord>) -> Result<()> {
-    for vertex in text.split_terminator(';') {
+    // There can be a line break after the last one.
+    for vertex in text.trim().split_terminator(';') {
         let mut parts = vertex.split_whitespace();
         let x = parse_text(parts.next().unwrap_or_default(), "coords")?;
         let y = parse_text(parts.next().unwrap_or_default(), "coords")?;

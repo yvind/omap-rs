@@ -23,7 +23,8 @@ pub(in crate::xml) fn check_declaration(declaration: &BytesDecl<'_>) -> Result<(
 }
 
 pub(in crate::xml) fn check_root(element: &BytesStart<'_>) -> Result<()> {
-    if attr::<String>(element, "xmlns")?.as_deref() != Some(NAMESPACE) {
+    let namespace = attr::<String>(element, "xmlns")?;
+    if element.local_name().as_ref() != "map" || namespace.as_deref() != Some(NAMESPACE) {
         return Err(Error::Malformed(format!(
             "the root element is not a <map xmlns={NAMESPACE:?}>"
         )));

@@ -176,7 +176,7 @@ impl View {
             baseline_view_enabled: attr_or(element, "baseline_view_enabled", false),
             ..Self::default()
         };
-        reader.children("view", |_, name, element| {
+        reader.children("view", |reader, name, element| {
             match name {
                 "grid" => view.grid = Grid::parse_attrs(element),
                 "map_view" => {
@@ -186,23 +186,40 @@ impl View {
                     view.zoom = NonNegativeF64::clamped_from(attr_or(element, "zoom", 1.));
                     view.rotation = attr_or(element, "rotation", 0.);
                     view.view_centre = coord_or_zero(element, "position_x", "position_y");
-                }
-                "map" => view.map_visibility = TemplateVisibility::parse_attrs(element),
-                "templates" => view.all_templates_hidden = attr_or(element, "hidden", false),
-                "ref" => {
-                    if let Some(entry) =
-                        templates
-                            .iter_mut()
-                            .nth(attr_or(element, "template", usize::MAX))
-                    {
-                        entry.visibility = TemplateVisibility::parse_attrs(element);
-                    }
+                    view.parse_visibility(reader, templates)?;
                 }
                 _ => (),
             }
             Ok(())
         })?;
         Ok(view)
+    }
+
+    /// Reads what is visible of the map and of the `templates`, in a `<map_view>`.
+    fn parse_visibility<R: std::io::BufRead>(
+        &mut self,
+        reader: &mut XmlReader<R>,
+        templates: &mut Templates,
+    ) -> Result<()> {
+        reader.children("map_view", |reader, name, element| {
+            match name {
+                "map" => self.map_visibility = TemplateVisibility::parse_attrs(element),
+                "templates" => {
+                    self.all_templates_hidden = attr_or(element, "hidden", false);
+                    reader.children("templates", |_, name, element| {
+                        let index = attr_or(element, "template", usize::MAX);
+                        if name == "ref"
+                            && let Some(entry) = templates.iter_mut().nth(index)
+                        {
+                            entry.visibility = TemplateVisibility::parse_attrs(element);
+                        }
+                        Ok(())
+                    })?;
+                }
+                _ => (),
+            }
+            Ok(())
+        })
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
