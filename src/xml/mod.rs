@@ -11,6 +11,7 @@ mod error;
 mod format_info;
 mod georef;
 mod losses;
+mod nesting;
 mod objects;
 mod parts;
 mod reader;
@@ -128,8 +129,12 @@ pub fn read(reader: impl Read) -> Result<Omap> {
 ///
 /// # Errors
 ///
-/// Returns an error if any of the map data cannot be serialized.
+/// Returns an error if any of the map data cannot be serialized, or if more symbols
+/// are in each other than [`read`] accepts.
 pub fn write(map: &Omap, writer: impl Write) -> Result<Vec<Warning>> {
+    if !map.symbol_set.values().all(nesting::fits) {
+        return Err(Error::TooDeep);
+    }
     let mut writer = Writer::new(writer);
     writer.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
     new_line(&mut writer)?;

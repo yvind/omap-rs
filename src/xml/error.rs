@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
+use crate::xml::nesting::MAX_NESTED_SYMBOLS;
+
 /// A shorthand for results whose error is the XML format's [`Error`](enum@Error).
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -56,9 +58,9 @@ pub enum Error {
     /// The file ended before an element did.
     #[error("the file ends inside <{0}>")]
     UnexpectedEof(&'static str),
-    /// The elements in this one are too deep in each other.
-    #[error("the elements in <{0}> are nested too deep")]
-    TooDeep(&'static str),
+    /// Too many symbols are in each other, when reading or writing.
+    #[error("more than {MAX_NESTED_SYMBOLS} symbols are in each other")]
+    TooDeep,
     /// A required element was not found, or not before one that refers to it.
     #[error("<{0}> is missing, or comes too late")]
     MissingElement(&'static str),

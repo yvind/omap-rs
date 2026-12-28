@@ -14,17 +14,15 @@ use crate::NonNegativeF64;
 use crate::colors::SymbolColor;
 use crate::xml::colors::FileColors;
 use crate::xml::format_info::check_declaration;
+use crate::xml::nesting::MAX_NESTED_SYMBOLS;
 use crate::xml::units::from_file_coords;
 use crate::xml::{Error, Result};
-
-/// How deep elements can be in each other. Maps use up to 15 levels, but
-/// nothing stops a file from having a symbol in a symbol in a symbol.
-const MAX_DEPTH: usize = 50;
 
 /// Reads a file element by element.
 pub(in crate::xml) struct XmlReader<R> {
     inner: Reader<R>,
-    depth: usize,
+    /// How many symbols the reader is in. Nothing else can be in itself.
+    open_symbols: usize,
 }
 
 impl<R: BufRead> XmlReader<R> {
@@ -39,7 +37,13 @@ impl<R: BufRead> XmlReader<R> {
                 Event::Decl(declaration) => check_declaration(&declaration)?,
                 Event::Start(root) => {
                     let root = root.into_owned();
-                    return Ok((Self { inner, depth: 0 }, root));
+                    return Ok((
+                        Self {
+                            inner,
+                            open_symbols: 0,
+                        },
+                        root,
+                    ));
                 }
                 Event::Eof => return Err(Error::MissingElement("map")),
                 _ => (),
@@ -56,10 +60,13 @@ impl<R: BufRead> XmlReader<R> {
         parent: &'static str,
         mut child: impl FnMut(&mut Self, &str, &BytesStart<'_>) -> Result<()>,
     ) -> Result<()> {
-        if self.depth == MAX_DEPTH {
-            return Err(Error::TooDeep(parent));
+        let is_symbol = parent == "symbol";
+        if is_symbol {
+            if self.open_symbols == MAX_NESTED_SYMBOLS {
+                return Err(Error::TooDeep);
+            }
+            self.open_symbols += 1;
         }
-        self.depth += 1;
         let mut buf = Vec::new();
         loop {
             buf.clear();
@@ -70,7 +77,9 @@ impl<R: BufRead> XmlReader<R> {
                 _ => (),
             }
         }
-        self.depth -= 1;
+        if is_symbol {
+            self.open_symbols -= 1;
+        }
         Ok(())
     }
 

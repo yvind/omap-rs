@@ -456,9 +456,33 @@ fn symbols_nested_without_end_are_an_error() {
         let nested = format!("{before}{first}{}", level.repeat(50_000));
         assert!(matches!(
             omap::xml::read(nested.as_bytes()),
-            Err(Error::TooDeep(_))
+            Err(Error::TooDeep)
         ));
     }
+}
+
+/// Every map that can be written can be read again.
+#[test]
+fn writing_and_reading_allow_the_same_nesting() {
+    use omap::Code;
+    use omap::objects::PointObject;
+    use omap::symbols::{Element, PointSymbol};
+    let write = |symbols: usize| {
+        let mut point = PointSymbol::new(Code::default(), "");
+        for _ in 1..symbols {
+            point = PointSymbol::new(Code::default(), "").with_element(Element::Point {
+                symbol: Box::new(point),
+                object: Box::new(PointObject::new(None, geo_types::Point::new(0., 0.))),
+            });
+        }
+        let mut map = omap::Omap::new(omap::Standard::Isom15000.scale_denominator());
+        map.symbol_set.add_point_symbol(point);
+        let mut written = Vec::new();
+        omap::xml::write(&map, &mut written).map(|_warnings| written)
+    };
+    let deepest = write(25).expect("is at the limit");
+    assert!(omap::xml::read(deepest.as_slice()).is_ok());
+    assert!(matches!(write(26), Err(Error::TooDeep)));
 }
 
 /// A count is a hint, so a wrong one neither fails nor takes any memory.
