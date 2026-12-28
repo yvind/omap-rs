@@ -52,6 +52,7 @@ impl std::fmt::Display for Code {
 /// A f64, but only allowed to be in the unit interval 0.0..=1.0
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64"))]
 pub struct UnitF64(f64);
 
 impl UnitF64 {
@@ -96,6 +97,7 @@ impl TryFrom<f64> for UnitF64 {
 /// A f64, but not allowed to be 0 or less
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64"))]
 pub struct PositiveF64(f64);
 
 impl Default for PositiveF64 {
@@ -132,6 +134,7 @@ impl TryFrom<f64> for PositiveF64 {
 /// A f64, but not allowed to be negative
 #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64"))]
 pub struct NonNegativeF64(f64);
 
 impl NonNegativeF64 {

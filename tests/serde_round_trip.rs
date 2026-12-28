@@ -6,7 +6,7 @@
 mod common;
 
 use common::{TestResult, sample_map};
-use omap::Omap;
+use omap::{NonNegativeF64, Omap, PositiveF64, UnitF64, objects::BezierPath};
 
 /// The sample map, and the bundled files when their format is compiled in.
 fn corpus() -> TestResult<Vec<(&'static str, Omap)>> {
@@ -55,5 +55,19 @@ fn a_map_is_restored_with_its_handles_and_order() -> TestResult {
         assert_eq!(map.geo_referencing, restored.geo_referencing, "{name}");
         assert!(restored.validate().is_ok(), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn invalid_values_are_not_read() -> TestResult {
+    assert!(serde_json::from_str::<UnitF64>("1.5").is_err());
+    assert!(serde_json::from_str::<PositiveF64>("0.0").is_err());
+    assert!(serde_json::from_str::<NonNegativeF64>("-1.0").is_err());
+
+    let line = geo_types::LineString::from(vec![(0., 0.), (1., 0.)]);
+    let mut path = serde_json::to_value(BezierPath::from(line))?;
+    assert!(serde_json::from_value::<BezierPath>(path.clone()).is_ok());
+    path["vertex_marks"] = serde_json::json!([]);
+    assert!(serde_json::from_value::<BezierPath>(path).is_err());
     Ok(())
 }
