@@ -393,12 +393,12 @@ impl BezierPath {
         let (line_string, segment_ends) = self
             .geometry
             .to_line_string_with_segment_ends(allowed_error.get())?;
-        let mut marks = vec![VertexMarks::NONE; line_string.0.len()];
-        let vertices = std::iter::once(0).chain(segment_ends);
-        for (index, vertex) in vertices.zip(&self.vertex_marks) {
-            marks[index..].fill(VertexMarks::NONE.with_gap(vertex.gap));
-            marks[index] = *vertex;
+        let mut marks = Vec::with_capacity(line_string.0.len());
+        for (end, vertex) in segment_ends.into_iter().zip(&self.vertex_marks) {
+            marks.push(*vertex);
+            marks.resize(end, VertexMarks::NONE.with_gap(vertex.gap));
         }
+        marks.extend(self.vertex_marks.last());
         Self::from_parts(straight_segments(&line_string), marks, self.is_closed)
     }
 
