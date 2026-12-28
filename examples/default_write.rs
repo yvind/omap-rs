@@ -106,7 +106,7 @@ fn main() -> omap::Result<()> {
             }
         }
         if let Symbol::CombinedLine(s) = symbol {
-            for component in s.components() {
+            for component in &s.components {
                 if let Component::Private(ls) = component {
                     if let Some(_ss_) = &ls.start_symbol {
                         num += 1;

@@ -314,7 +314,7 @@ references_of_ids!(
 /// as in Mapper. A private one is walked like any embedded symbol.
 impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id, S> {
     fn references(&self, visit: &mut impl FnMut(Reference)) {
-        for component in self.components() {
+        for component in &self.components {
             match component {
                 Component::Public(Some(id)) => visit(Reference::Symbol((*id).into())),
                 Component::Public(None) => (),
@@ -324,7 +324,7 @@ impl<Id: Copy + Into<SymbolId>, S: References> References for CombinedSymbol<Id,
     }
 
     fn prune(&mut self, live: &Live) {
-        for component in self.components_mut() {
+        for component in &mut self.components {
             match component {
                 Component::Public(id) => {
                     let _gone = id.take_if(|id| !live.holds_symbol(*id));
@@ -377,11 +377,13 @@ mod tests {
         let combined = |public: [_; 2], colors: [_; 2]| {
             let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
             for id in public {
-                symbol.push_component(Component::Public(id));
+                symbol.components.push(Component::Public(id));
             }
             for color in colors {
                 let area = AreaSymbol::new(Code::default(), "private").with_color(color);
-                symbol.push_component(Component::Private(AreaOrLineSymbol::Area(area)));
+                symbol
+                    .components
+                    .push(Component::Private(AreaOrLineSymbol::Area(area)));
             }
             symbol
         };
@@ -424,15 +426,25 @@ mod tests {
         let mut private_line = LineSymbol::new(Code::default(), "private");
         private_line.color = SymbolColor::Color(inner);
         let mut inner_combined = CombinedAreaSymbol::new(Code::default(), "inner");
-        inner_combined.push_component(Component::Private(AreaOrLineSymbol::Line(private_line)));
-        inner_combined.push_component(Component::Public(Some(area.into())));
+        inner_combined
+            .components
+            .push(Component::Private(AreaOrLineSymbol::Line(private_line)));
+        inner_combined
+            .components
+            .push(Component::Public(Some(area.into())));
         let inner_combined = symbol_set.add_combined_area_symbol(inner_combined);
         let mut outer = CombinedAreaSymbol::new(Code::default(), "outer");
-        outer.push_component(Component::Private(AreaOrLineSymbol::Area(
-            AreaSymbol::new(Code::default(), "private").with_color(SymbolColor::Color(own)),
-        )));
-        outer.push_component(Component::Public(Some(inner_combined.into())));
-        outer.push_component(Component::Public(Some(last_area.into())));
+        outer
+            .components
+            .push(Component::Private(AreaOrLineSymbol::Area(
+                AreaSymbol::new(Code::default(), "private").with_color(SymbolColor::Color(own)),
+            )));
+        outer
+            .components
+            .push(Component::Public(Some(inner_combined.into())));
+        outer
+            .components
+            .push(Component::Public(Some(last_area.into())));
 
         assert_eq!(
             outer.colors(&symbol_set),

@@ -200,13 +200,11 @@ fn caps_that_ocad_lacks_are_reported() {
     };
     let caps = "line's caps and joins";
     assert_warns(&line_through_ocad(line(1.), &map).1, &[caps]);
-    let framed = CombinedLineSymbol::new(code(), "framed");
-    let framed = map.symbol_set.add_combined_line_symbol(framed);
-    for width in [1., 2.] {
-        let part = Component::Private(line(width));
-        let added = map.symbol_set.add_line_component(framed, part);
-        added.expect("is no cycle");
-    }
+    map.symbol_set.add_combined_line_symbol(
+        CombinedLineSymbol::new(code(), "framed")
+            .with_component(Component::Private(line(1.)))
+            .with_component(Component::Private(line(2.))),
+    );
     assert_warns(&through("ocd", &map).1, &[caps, "framing's caps and joins"]);
 }
 
@@ -826,13 +824,9 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
         .with_border(BorderStyle::SymmetricBorder { both });
     let mut combined = CombinedLineSymbol::new(code(), "road");
     combined.common.custom_icon = Some(picture());
+    combined.components = vec![Component::Private(line), Component::Private(double)];
     let mut set = map.clone();
-    let combined = set.symbol_set.add_combined_line_symbol(combined);
-    for part in [line, double] {
-        set.symbol_set
-            .add_line_component(combined, Component::Private(part))
-            .expect("is a line");
-    }
+    set.symbol_set.add_combined_line_symbol(combined);
 
     let (read, _) = through("ocd", &set);
     let Some(Symbol::CombinedLine(symbol)) = read.symbol_set.values().next() else {
@@ -1272,18 +1266,15 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     let symbols = &mut map.symbol_set;
     let area = |code| AreaSymbol::new(code, "area").with_color(black);
     let own = symbols.add_area_symbol(area(Code::new(1, 0, 0)));
-    let combined = CombinedAreaSymbol::new(code(), "combined");
-    let combined = symbols.add_combined_area_symbol(combined);
     let line = LineSymbol::new(Code::default(), "line").with_color(black);
-    for part in [
-        Component::Private(AreaOrLineSymbol::Area(area(Code::default()))),
-        Component::Public(Some(own.into())),
-        Component::Private(AreaOrLineSymbol::Line(line)),
-    ] {
-        symbols
-            .add_area_component(combined, part)
-            .expect("is no cycle");
-    }
+    let combined = symbols.add_combined_area_symbol(
+        CombinedAreaSymbol::new(code(), "combined")
+            .with_component(Component::Private(AreaOrLineSymbol::Area(area(
+                Code::default(),
+            ))))
+            .with_component(Component::Public(Some(own.into())))
+            .with_component(Component::Private(AreaOrLineSymbol::Line(line))),
+    );
     let ring = LineString::from(vec![(0., 0.), (9., 0.), (9., 9.), (0., 0.)]);
     let object = AreaObject::new(Some(combined.into()), Polygon::new(ring, Vec::new()));
     add(&mut map, object);
@@ -1307,12 +1298,9 @@ fn nested_combined_symbols_are_written_once_per_different_part() {
     let mut map = empty_map();
     let symbols = &mut map.symbol_set;
     let mut combine = |parts: Vec<Component<LinePathSymbolId, LineSymbol>>| {
-        let combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
-        let id = symbols.add_combined_line_symbol(combined);
-        for part in parts {
-            symbols.add_line_component(id, part).expect("is no cycle");
-        }
-        id
+        let mut combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
+        combined.components = parts;
+        symbols.add_combined_line_symbol(combined)
     };
     let line = || Component::Private(LineSymbol::new(Code::new(1, 0, 0), "part"));
     let mut top = combine(vec![line(), line(), line(), line()]);

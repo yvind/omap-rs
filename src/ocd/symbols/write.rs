@@ -225,7 +225,7 @@ pub(crate) fn write_symbols(
 }
 
 fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().filter_map(|part| match part {
+    let parts = combined.components.iter().filter_map(|part| match part {
         Component::Public(id) => id.map(|id| Part::Public(id.into())),
         Component::Private(AreaOrLineSymbol::Area(area)) => Some(Part::Area(area)),
         Component::Private(AreaOrLineSymbol::Line(line)) => Some(Part::Line(line)),
@@ -234,7 +234,7 @@ fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
 }
 
 fn parts_of_line(combined: &CombinedLineSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().filter_map(|part| match part {
+    let parts = combined.components.iter().filter_map(|part| match part {
         Component::Public(id) => id.map(|id| Part::Public(id.into())),
         Component::Private(line) => Some(Part::Line(line)),
     });

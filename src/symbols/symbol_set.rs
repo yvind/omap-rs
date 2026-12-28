@@ -4,10 +4,9 @@ use super::{Symbol, SymbolKey};
 use crate::arena::Arena;
 use crate::references::{Reference, References};
 use crate::{
-    Code, Error, Result,
+    Code,
     symbols::{
-        AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedAreaSymbolId, CombinedLineSymbol,
-        CombinedLineSymbolId, Component, LinePathSymbolId, LineSymbol, PathSymbolId, PointSymbol,
+        AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol,
         RectangleSymbol, SymbolId, SymbolRef, TextSymbol,
     },
 };
@@ -268,6 +267,35 @@ impl SymbolSet {
     }
 }
 
+/// An order of the symbols in which each comes after its own components, or
+/// `None` if a symbol contains itself. `components` has those of each symbol, and
+/// `index_of` gives the index of a component, which must be in range.
+fn components_first<T>(
+    components: &[Vec<T>],
+    index_of: impl Fn(&T) -> usize,
+) -> Option<Vec<usize>> {
+    let mut named_by = vec![Vec::new(); components.len()];
+    let mut missing = vec![0; components.len()];
+    for (index, component) in components.iter().enumerate() {
+        for component in component {
+            named_by[index_of(component)].push(index);
+            missing[index] += 1;
+        }
+    }
+    let mut order: Vec<usize> = (0..missing.len()).filter(|&i| missing[i] == 0).collect();
+    let mut next = 0;
+    while let Some(&index) = order.get(next) {
+        for &combined in &named_by[index] {
+            missing[combined] -= 1;
+            if missing[combined] == 0 {
+                order.push(combined);
+            }
+        }
+        next += 1;
+    }
+    (order.len() == components.len()).then_some(order)
+}
+
 /// The symbols a value reaches through public combined-symbol components, at
 /// any depth.
 ///
@@ -323,86 +351,27 @@ impl SymbolSet {
             visited: HashSet::new(),
         }
     }
-}
 
-impl SymbolSet {
-    /// Add a component to a combined area symbol.
-    ///
-    /// Cycle detection has to walk the whole set, which a `&mut` borrow of a
-    /// single symbol cannot do, so the checked mutation lives here rather than
-    /// on [`CombinedAreaSymbol`].
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::CyclicSymbolDefinition`] if the component would make
-    /// the definition cyclic, or [`Error::SymbolConversionError`] if `target`
-    /// does not name a combined area symbol in this set.
-    pub fn add_area_component(
-        &mut self,
-        target: CombinedAreaSymbolId,
-        component: Component<PathSymbolId, AreaOrLineSymbol>,
-    ) -> Result<()> {
-        if let Component::Public(Some(public)) = &component
-            && self.would_cycle(target.into(), *public)
-        {
-            return Err(Error::CyclicSymbolDefinition);
+    /// The position of the first combined symbol that contains itself.
+    pub(crate) fn first_cycle(&self) -> Option<usize> {
+        // Without a cycle this takes no longer for a long chain of symbols.
+        let components: Vec<Vec<usize>> = self
+            .values()
+            .map(|symbol| {
+                let mut components = Vec::new();
+                push_public_components(symbol, &mut components);
+                components
+                    .into_iter()
+                    .filter_map(|id| self.index_of(id))
+                    .collect()
+            })
+            .collect();
+        if components_first(&components, |&index| index).is_some() {
+            return None;
         }
-        self.combined_area_symbol_mut(target)
-            .ok_or(Error::SymbolConversionError)?
-            .push_component(component);
-        Ok(())
-    }
-
-    /// Add a component to a combined line symbol.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::CyclicSymbolDefinition`] if the component would make
-    /// the definition cyclic, or [`Error::SymbolConversionError`] if `target`
-    /// does not name a combined line symbol in this set.
-    pub fn add_line_component(
-        &mut self,
-        target: CombinedLineSymbolId,
-        component: Component<LinePathSymbolId, LineSymbol>,
-    ) -> Result<()> {
-        if let Component::Public(Some(public)) = &component
-            && self.would_cycle(target.into(), (*public).into())
-        {
-            return Err(Error::CyclicSymbolDefinition);
-        }
-        self.combined_line_symbol_mut(target)
-            .ok_or(Error::SymbolConversionError)?
-            .push_component(component);
-        Ok(())
-    }
-
-    /// Would adding `component` to `target` make the combined symbol
-    /// definitions cyclic?
-    ///
-    /// One visited set, no raw pointers, no borrows, and no way to fail.
-    pub fn would_cycle(&self, target: SymbolId, component: PathSymbolId) -> bool {
-        let mut visited = HashSet::new();
-        self.reaches(SymbolId::from(component), target, &mut visited)
-    }
-
-    fn reaches(&self, from: SymbolId, goal: SymbolId, visited: &mut HashSet<SymbolId>) -> bool {
-        if from == goal {
-            return true;
-        }
-        if !visited.insert(from) {
-            return false;
-        }
-        let components: Vec<SymbolId> = match self.get(from).map(|symbol| symbol.symbol()) {
-            Some(Symbol::CombinedArea(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            Some(Symbol::CombinedLine(symbol)) => {
-                symbol.public_components().map(Into::into).collect()
-            }
-            _ => return false,
-        };
-        components
-            .into_iter()
-            .any(|next| self.reaches(next, goal, visited))
+        self.iter().position(|symbol| {
+            self.symbols_reached_by(symbol.symbol())
+                .any(|(id, _)| id == symbol.id())
+        })
     }
 }

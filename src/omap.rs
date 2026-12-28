@@ -135,7 +135,8 @@ impl Omap {
     ///
     /// Handles you already hold stay valid across this call — only the map's own
     /// references to removed values change. [`Omap::validate`] reports the
-    /// references this removes.
+    /// references this removes, and a combined symbol that contains itself, which
+    /// this leaves.
     pub fn prune_dangling_references(&mut self) {
         let live = Live::of(&self.color_set, &self.symbol_set);
         for color in self.color_set.values_mut() {
@@ -149,12 +150,14 @@ impl Omap {
         }
     }
 
-    /// Validate references between objects, symbols, and colors.
+    /// Validate references between objects, symbols, and colors, and that no
+    /// combined symbol contains itself.
     ///
     /// # Errors
     ///
     /// Returns where the first reference is that
-    /// [`Self::prune_dangling_references`] would drop.
+    /// [`Self::prune_dangling_references`] would drop, or the first combined
+    /// symbol that contains itself.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let live = Live::of(&self.color_set, &self.symbol_set);
         for (color_index, color) in self.color_set.values().enumerate() {
@@ -172,6 +175,9 @@ impl Omap {
                 }
                 None => (),
             }
+        }
+        if let Some(symbol_index) = self.symbol_set.first_cycle() {
+            return Err(ValidationError::CombinedSymbolCycle { symbol_index });
         }
         for (object_index, object) in self.iter_all_objects().enumerate() {
             if object.dangling(&live).is_some() {

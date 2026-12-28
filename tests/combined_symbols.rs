@@ -28,17 +28,15 @@ fn a_combined_symbol_is_a_line_only_if_it_is_made_of_lines() {
     symbols.add_line_symbol(LineSymbol::new(Code::default(), "line"));
     symbols.add_area_symbol(AreaSymbol::new(Code::default(), "area"));
     for (components, _) in combined {
-        let id =
-            symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::default(), "combined"));
+        let mut symbol = CombinedAreaSymbol::new(Code::default(), "combined");
         for component in components {
             let component = component.map(|index| {
                 let component = symbols.find_at(index).expect("is there");
                 component.as_path().expect("is a path symbol")
             });
-            symbols
-                .add_area_component(id, Component::Public(component))
-                .expect("is no cycle");
+            symbol.components.push(Component::Public(component));
         }
+        symbols.add_combined_area_symbol(symbol);
     }
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
@@ -58,16 +56,11 @@ fn a_line_with_an_empty_component_reads_back_with_its_objects() {
     let line = symbols.add_line_symbol(LineSymbol::new(Code::new(101, 0, 0), "line"));
     let empty =
         symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(102, 0, 0), "empty"));
-    let combined =
-        symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(103, 0, 0), "combined"));
-    for component in [
-        Component::Public(Some(empty.into())),
-        Component::Public(Some(line.into())),
-    ] {
-        symbols
-            .add_line_component(combined, component)
-            .expect("is no cycle");
-    }
+    let combined = symbols.add_combined_line_symbol(
+        CombinedLineSymbol::new(Code::new(103, 0, 0), "combined")
+            .with_component(Component::Public(Some(empty.into())))
+            .with_component(Component::Public(Some(line.into()))),
+    );
     let path = LineString::from(vec![(0., 0.), (1., 0.)]);
     map.parts
         .get_mut(0)

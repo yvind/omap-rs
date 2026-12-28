@@ -175,7 +175,7 @@ impl SymbolSet {
         let mut symbol_set = Self { symbols, name };
         symbol_set.resolve_components(components)?;
         if symbol_set.has_cycle() {
-            return Err(crate::Error::CyclicSymbolDefinition.into());
+            return Err(crate::Error::Cycle.into());
         }
 
         Ok(symbol_set)

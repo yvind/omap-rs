@@ -56,20 +56,17 @@ pub fn sample_map() -> TestResult<Omap> {
     );
     symbols.add_text_symbol(TextSymbol::new(Code::new(102, 1, 0), "Contour value"));
 
-    let combined_line =
-        symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::new(501, 0, 0), "Road"));
-    symbols.add_line_component(combined_line, Component::Public(Some(line.into())))?;
-
-    let combined_area =
-        symbols.add_combined_area_symbol(CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake"));
-    symbols.add_area_component(combined_area, Component::Public(Some(area.into())))?;
-    symbols.add_area_component(
-        combined_area,
-        Component::Private(AreaOrLineSymbol::Line(
-            LineSymbol::new(Code::new(301, 1, 0), "Bank line")
-                .with_color(SymbolColor::Color(brown)),
-        )),
-    )?;
+    symbols.add_combined_line_symbol(
+        CombinedLineSymbol::new(Code::new(501, 0, 0), "Road")
+            .with_component(Component::Public(Some(line.into()))),
+    );
+    let bank_line =
+        LineSymbol::new(Code::new(301, 1, 0), "Bank line").with_color(SymbolColor::Color(brown));
+    symbols.add_combined_area_symbol(
+        CombinedAreaSymbol::new(Code::new(301, 0, 0), "Lake")
+            .with_component(Component::Public(Some(area.into())))
+            .with_component(Component::Private(AreaOrLineSymbol::Line(bank_line))),
+    );
 
     let mut frame = RectangleSymbol::new(Code::new(999, 0, 0), "Frame");
     frame.color = SymbolColor::Color(brown);

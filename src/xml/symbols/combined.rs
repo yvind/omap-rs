@@ -21,9 +21,9 @@ impl<Id: Copy + Into<SymbolId>, Private: References> CombinedSymbol<Id, Private>
         write_private: impl Fn(&Private, &mut Writer<W>) -> Result<()>,
     ) -> Result<()> {
         Tag::new("combined_symbol")
-            .attr("parts", self.num_components())
+            .attr("parts", self.components.len())
             .content(writer, |writer| {
-                for component in self.components() {
+                for component in &self.components {
                     match component {
                         Component::Public(id) => Tag::new("part")
                             .attr("symbol", symbol_set.file_index(*id))

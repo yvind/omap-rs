@@ -84,9 +84,9 @@ pub enum Error {
         /// The kind the handle actually names.
         found: colors::ColorKind,
     },
-    /// A symbol definition would create a cycle.
-    #[error("cyclic symbol definition")]
-    CyclicSymbolDefinition,
+    /// A combined symbol contains itself.
+    #[error("a combined symbol contains itself")]
+    Cycle,
     /// Could not convert signed integer to unsigned integer
     #[error(transparent)]
     TryFromIntError(#[from] std::num::TryFromIntError),
@@ -144,9 +144,6 @@ pub enum Error {
         /// The kind the handle actually names.
         found: symbols::SymbolKind,
     },
-    /// A handle does not resolve to a symbol of the required kind in this set.
-    #[error("the handle does not name a symbol of the required kind in this set")]
-    SymbolConversionError,
     /// Tried to do a transform to WGS84, but the transform could not be done as no there were no available transform between the map coordinates and WGS84
     #[cfg(feature = "geo_ref")]
     #[error("Tried a conversion to WGS84, but no transform to WGS84 is available")]
@@ -186,6 +183,12 @@ pub enum ValidationError {
     DanglingColorComponent {
         /// The index of the mixed color in its color set.
         color_index: usize,
+    },
+    /// A combined symbol contains itself, directly or through its components.
+    #[error("combined symbol at index {symbol_index} contains itself")]
+    CombinedSymbolCycle {
+        /// The index of the combined symbol in its symbol set.
+        symbol_index: usize,
     },
     /// An object references a symbol that is not owned by the symbol set.
     #[error("object at index {object_index} references a symbol not in the symbol set")]

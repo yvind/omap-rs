@@ -16,12 +16,10 @@ fn a_combined_symbol_contains_what_its_components_do() {
     let line = symbols.add_line_symbol(LineSymbol::new(Code::new(1, 0, 0), "line"));
     let other = symbols.add_line_symbol(LineSymbol::new(Code::new(2, 0, 0), "other"));
     let mut combined = |code, component: LinePathSymbolId| {
-        let symbol = CombinedLineSymbol::new(Code::new(code, 0, 0), "combined");
-        let id = symbols.add_combined_line_symbol(symbol);
-        symbols
-            .add_line_component(id, Component::Public(Some(component)))
-            .expect("is no cycle");
-        id
+        symbols.add_combined_line_symbol(
+            CombinedLineSymbol::new(Code::new(code, 0, 0), "combined")
+                .with_component(Component::Public(Some(component))),
+        )
     };
     let inner = combined(3, line.into());
     let outer = combined(4, inner.into());
@@ -64,9 +62,10 @@ fn the_smallest_minimum_of_any_component_counts() {
         (Component::Private(line(2.)), 2.),
         (Component::Private(line(4.)), 2.),
     ] {
-        symbols
-            .add_line_component(lines, component)
-            .expect("is no cycle");
+        let symbol = symbols
+            .combined_line_symbol_mut(lines)
+            .expect("is in the set");
+        symbol.components.push(component);
         assert_eq!(length(&symbols), expected);
     }
 
@@ -77,9 +76,10 @@ fn the_smallest_minimum_of_any_component_counts() {
         (Component::Public(Some(large.into())), 5.),
         (Component::Private(AreaOrLineSymbol::Area(area(1.))), 1.),
     ] {
-        symbols
-            .add_area_component(areas, component)
-            .expect("is no cycle");
+        let symbol = symbols
+            .combined_area_symbol_mut(areas)
+            .expect("is in the set");
+        symbol.components.push(component);
         let areas = symbols.combined_area_symbol(areas).expect("is in the set");
         assert_eq!(areas.minimum_area(&symbols), expected);
     }
@@ -92,19 +92,17 @@ fn a_pruned_component_keeps_its_place() {
     let symbols = &mut map.symbol_set;
     let [first, gone, last] = [1, 2, 3]
         .map(|code| symbols.add_line_symbol(LineSymbol::new(Code::new(code, 0, 0), "line")));
-    let combined =
-        symbols.add_combined_line_symbol(CombinedLineSymbol::new(Code::default(), "combined"));
-    for line in [first, gone, last] {
-        symbols
-            .add_line_component(combined, Component::Public(Some(line.into())))
-            .expect("is no cycle");
-    }
+    let mut combined = CombinedLineSymbol::new(Code::default(), "combined");
+    combined.components = [first, gone, last]
+        .map(|line| Component::Public(Some(line.into())))
+        .to_vec();
+    let combined = symbols.add_combined_line_symbol(combined);
     let _removed = symbols.remove(gone.into());
 
     map.prune_dangling_references();
 
     let combined = map.symbol_set.combined_line_symbol(combined);
-    let components: Vec<_> = combined.expect("is kept").components().cloned().collect();
+    let components = combined.expect("is kept").components.clone();
     assert_eq!(components.len(), 3);
     for (component, expected) in components.iter().zip([Some(first), None, Some(last)]) {
         let Component::Public(id) = component else {
@@ -119,11 +117,9 @@ fn a_pruned_component_keeps_its_place() {
 fn a_file_with_a_symbol_that_contains_itself_is_refused() {
     let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
     for name in ["a", "b"] {
-        let symbol = CombinedAreaSymbol::new(Code::default(), name);
-        let id = map.symbol_set.add_combined_area_symbol(symbol);
-        map.symbol_set
-            .add_area_component(id, Component::Public(None))
-            .expect("is no cycle");
+        map.symbol_set.add_combined_area_symbol(
+            CombinedAreaSymbol::new(Code::default(), name).with_component(Component::Public(None)),
+        );
     }
     let mut file = Vec::new();
     omap::xml::write(&map, &mut file).expect("writes");
@@ -136,8 +132,26 @@ fn a_file_with_a_symbol_that_contains_itself_is_refused() {
         .replacen(r#"symbol="-1""#, r#"symbol="0""#, 1);
     assert!(matches!(
         omap::xml::read(cyclic.as_bytes()),
-        Err(omap::xml::Error::Domain(
-            omap::Error::CyclicSymbolDefinition
-        ))
+        Err(omap::xml::Error::Domain(omap::Error::Cycle))
     ));
+}
+
+#[test]
+fn a_symbol_that_contains_itself_is_reported() {
+    let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
+    let symbols = &mut map.symbol_set;
+    let combined = |name, component: Option<LinePathSymbolId>| {
+        CombinedLineSymbol::new(Code::default(), name).with_component(Component::Public(component))
+    };
+    let inner = symbols.add_combined_line_symbol(combined("inner", None));
+    let outer = symbols.add_combined_line_symbol(combined("outer", Some(inner.into())));
+    let _user = symbols.add_combined_line_symbol(combined("user", Some(outer.into())));
+    assert_eq!(map.validate(), Ok(()));
+
+    let inner = map.symbol_set.combined_line_symbol_mut(inner);
+    let inner = inner.expect("is in the set");
+    inner.components.push(Component::Public(Some(outer.into())));
+
+    let cycle = omap::ValidationError::CombinedSymbolCycle { symbol_index: 0 };
+    assert_eq!(map.validate(), Err(cycle));
 }
