@@ -7,15 +7,26 @@ use crate::{
 };
 
 /// How a text symbol is framed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum FramingMode {
-    /// An outline around each character, [`Framing::line_half_width`] wide.
-    Line = 1,
-    /// A shadow behind the text, moved by [`Framing::shadow_offset`].
-    Shadow = 2,
-    /// A filled rectangle behind the text, larger by [`Framing::margins`].
-    Rectangle = 3,
+    /// An outline around each character.
+    Line {
+        /// Half the width of the line in mm.
+        half_width: NonNegativeF64,
+        /// How the corners of the line look.
+        join: JoinStyle,
+    },
+    /// A shadow behind the text.
+    Shadow {
+        /// How far the shadow is from the text in mm, with positive y upwards.
+        offset: Coord,
+    },
+    /// A filled rectangle behind the text.
+    Rectangle {
+        /// How far the rectangle reaches beyond the text.
+        margins: TextMargins,
+    },
 }
 
 /// How far the rectangle that frames a text reaches beyond it, in mm.
@@ -32,8 +43,7 @@ pub struct TextMargins {
     pub top: NonNegativeF64,
 }
 
-/// Framing around or behind text characters. The settings of the other modes
-/// have no effect.
+/// Framing around or behind text characters.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Framing {
@@ -41,26 +51,17 @@ pub struct Framing {
     pub mode: FramingMode,
     /// Color of the line, shadow or rectangle.
     pub color: SymbolColor,
-    /// Half-width of the framing line in mm.
-    pub line_half_width: NonNegativeF64,
-    /// How the corners of the framing line look.
-    pub line_join: JoinStyle,
-    /// Offset of the shadow from the text in mm, with positive y upwards.
-    pub shadow_offset: Coord,
-    /// The size of the rectangle.
-    pub margins: TextMargins,
 }
 
 /// A line in no color.
 impl Default for Framing {
     fn default() -> Self {
         Self {
-            mode: FramingMode::Line,
+            mode: FramingMode::Line {
+                half_width: NonNegativeF64::default(),
+                join: JoinStyle::default(),
+            },
             color: SymbolColor::NoColor,
-            line_half_width: NonNegativeF64::default(),
-            line_join: JoinStyle::default(),
-            shadow_offset: Coord::zero(),
-            margins: TextMargins::default(),
         }
     }
 }

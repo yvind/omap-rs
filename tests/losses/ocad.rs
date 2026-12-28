@@ -539,9 +539,11 @@ fn text_along_a_path_is_kept() {
     text.kerning = false;
     text.follows_path = true;
     text.framing = Some(Framing {
+        mode: FramingMode::Line {
+            half_width: mm(0.1),
+            join: JoinStyle::Miter,
+        },
         color: black,
-        line_half_width: mm(0.1),
-        ..Framing::default()
     });
     let symbol = map.symbol_set.add_text_symbol(text);
     let curve = BezierSegment::new(
@@ -680,10 +682,10 @@ fn the_shadow_of_text_is_kept() {
     // 10 points.
     text.font_size = mm(10. * 25.4 / 72.);
     text.framing = Some(Framing {
-        mode: FramingMode::Shadow,
+        mode: FramingMode::Shadow {
+            offset: coord! { x: 0.3, y: -0.2 },
+        },
         color: black,
-        shadow_offset: coord! { x: 0.3, y: -0.2 },
-        ..Framing::default()
     });
     assert_kept(text, &map);
 }
@@ -693,30 +695,23 @@ fn the_framing_of_text_is_kept() {
     let (mut map, black) = map();
     let frame = dot(black, 2.);
     let frame = map.symbol_set.add_point_symbol(frame);
-    let rectangle = Framing {
-        mode: FramingMode::Rectangle,
+    let rectangle = FramingMode::Rectangle {
         margins: TextMargins {
             left: mm(0.1),
             bottom: mm(0.2),
             right: mm(0.3),
             top: mm(0.4),
         },
-        ..Framing::default()
     };
-    let line = Framing {
-        mode: FramingMode::Line,
-        line_half_width: mm(0.1),
-        line_join: JoinStyle::Round,
-        ..Framing::default()
+    let line = FramingMode::Line {
+        half_width: mm(0.1),
+        join: JoinStyle::Round,
     };
-    for (minor, framing) in [rectangle, line].into_iter().enumerate() {
+    for (minor, mode) in [rectangle, line].into_iter().enumerate() {
         let code = Code::new(101, u16::try_from(minor).expect("is small"), 0);
         let mut text = TextSymbol::new(code, "text").with_color(black);
         text.kerning = false;
-        text.framing = Some(Framing {
-            color: black,
-            ..framing
-        });
+        text.framing = Some(Framing { mode, color: black });
         text.framing_symbol = Some(frame);
         map.symbol_set.add_text_symbol(text);
     }
@@ -734,9 +729,6 @@ fn the_framing_of_text_is_kept() {
                 let frame = text.framing_symbol.expect("has a frame");
                 (
                     framing.mode,
-                    framing.margins,
-                    framing.line_half_width,
-                    framing.line_join,
                     map.symbol_set
                         .point_symbol(frame)
                         .map(|frame| frame.common.code),

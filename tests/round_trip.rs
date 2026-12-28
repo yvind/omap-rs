@@ -176,6 +176,15 @@ impl Node {
                     self.text = format!("{before};{x} {y} 0;");
                 }
             }
+            // The line has a width, and the shadow an offset.
+            "framing" => {
+                let is_line = self.attribute("mode") == "1";
+                self.attributes.retain(|name, _| match name.as_str() {
+                    "line_half_width" => is_line,
+                    "shadow_x_offset" | "shadow_y_offset" => !is_line,
+                    _ => true,
+                });
+            }
             // How to place a mid or dash symbol, without one.
             "line_symbol" => {
                 let has = |name| self.children.iter().any(|child| child.name == name);
@@ -521,10 +530,10 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     map.view.view_centre = geo_types::Coord { x: 1., y: 2. };
     let mut label = TextSymbol::new(Code::new(900, 0, 0), "Label");
     label.framing = Some(Framing {
-        mode: FramingMode::Shadow,
+        mode: FramingMode::Shadow {
+            offset: geo_types::Coord { x: 0.5, y: 0.25 },
+        },
         color: omap::colors::SymbolColor::RegistrationBlack,
-        shadow_offset: geo_types::Coord { x: 0.5, y: 0.25 },
-        ..Framing::default()
     });
     let label = map.symbol_set.add_text_symbol(label);
 

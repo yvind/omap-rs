@@ -9,7 +9,7 @@ use omap::objects::{
 use omap::symbols::{
     AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
     Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PatternKind, PointSymbol,
-    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextSymbol,
+    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::{Code, Omap, UnitF64};
 
@@ -57,7 +57,9 @@ fn framing_that_mapper_lacks_is_left_out() {
         text
     };
     let rectangle = framed(Framing {
-        mode: FramingMode::Rectangle,
+        mode: FramingMode::Rectangle {
+            margins: TextMargins::default(),
+        },
         ..Framing::default()
     });
     let (read, warnings) = symbol_through("omap", rectangle, &empty_map());
@@ -65,7 +67,10 @@ fn framing_that_mapper_lacks_is_left_out() {
     assert_eq!(read, text.clone().into());
 
     let round = framed(Framing {
-        line_join: JoinStyle::Round,
+        mode: FramingMode::Line {
+            half_width: mm(0.),
+            join: JoinStyle::Round,
+        },
         ..Framing::default()
     });
     let (read, warnings) = symbol_through("omap", round, &empty_map());

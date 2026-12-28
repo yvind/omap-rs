@@ -131,38 +131,40 @@ impl Reader<'_> {
     fn framing(&mut self, code: Code, framing: &FileFraming) -> Option<Framing> {
         let mode = match framing.mode {
             FileFramingMode::Off => return None,
-            FileFramingMode::Shadow => FramingMode::Shadow,
-            FileFramingMode::Line => FramingMode::Line,
-            FileFramingMode::Rectangle => FramingMode::Rectangle,
+            FileFramingMode::Shadow => FramingMode::Shadow {
+                offset: Coord {
+                    x: mm(framing.offset_x),
+                    y: mm(framing.offset_y),
+                },
+            },
+            FileFramingMode::Line => FramingMode::Line {
+                half_width: length(framing.line_width),
+                join: match framing.line_style {
+                    FramingLineStyle::Default | FramingLineStyle::Miter => JoinStyle::Miter,
+                    FramingLineStyle::Round => JoinStyle::Round,
+                    FramingLineStyle::Bevel => JoinStyle::Bevel,
+                    FramingLineStyle::Unknown(_) => {
+                        self.warnings.symbol(code, Issue::UnknownFramingJoin);
+                        JoinStyle::Miter
+                    }
+                },
+            },
+            FileFramingMode::Rectangle => FramingMode::Rectangle {
+                margins: TextMargins {
+                    left: length(framing.border_left),
+                    bottom: length(framing.border_bottom),
+                    right: length(framing.border_right),
+                    top: length(framing.border_top),
+                },
+            },
             FileFramingMode::Unknown(_) => {
                 self.warnings.symbol(code, Issue::UnknownTextFraming);
                 return None;
             }
         };
-        let line_join = match framing.line_style {
-            FramingLineStyle::Default | FramingLineStyle::Miter => JoinStyle::Miter,
-            FramingLineStyle::Round => JoinStyle::Round,
-            FramingLineStyle::Bevel => JoinStyle::Bevel,
-            FramingLineStyle::Unknown(_) => {
-                self.warnings.symbol(code, Issue::UnknownFramingJoin);
-                JoinStyle::Miter
-            }
-        };
         Some(Framing {
             mode,
             color: self.color(framing.color),
-            line_half_width: length(framing.line_width),
-            line_join,
-            shadow_offset: Coord {
-                x: mm(framing.offset_x),
-                y: mm(framing.offset_y),
-            },
-            margins: TextMargins {
-                left: length(framing.border_left),
-                bottom: length(framing.border_bottom),
-                right: length(framing.border_right),
-                top: length(framing.border_top),
-            },
         })
     }
 }
@@ -382,7 +384,7 @@ impl Writer<'_> {
         let mut plain = text.clone();
         if plain
             .framing
-            .take_if(|framing| framing.mode == FramingMode::Rectangle)
+            .take_if(|framing| matches!(framing.mode, FramingMode::Rectangle { .. }))
             .is_some()
             || plain.framing_symbol.take().is_some()
         {
@@ -444,24 +446,23 @@ impl Writer<'_> {
         {
             written.color = color;
             match framing.mode {
-                FramingMode::Shadow => {
+                FramingMode::Shadow { offset } => {
                     written.mode = FileFramingMode::Shadow;
-                    written.offset_x = bytes.units_i16(framing.shadow_offset.x);
-                    written.offset_y = bytes.units_i16(framing.shadow_offset.y);
+                    written.offset_x = bytes.units_i16(offset.x);
+                    written.offset_y = bytes.units_i16(offset.y);
                 }
-                FramingMode::Line => {
+                FramingMode::Line { half_width, join } => {
                     written.mode = FileFramingMode::Line;
-                    written.line_style = match framing.line_join {
+                    written.line_style = match join {
                         JoinStyle::Round => FramingLineStyle::Round,
                         // As Mapper draws framing and writes it.
                         JoinStyle::Miter => FramingLineStyle::Miter,
                         JoinStyle::Bevel => FramingLineStyle::Bevel,
                     };
-                    written.line_width = bytes.units_u16(framing.line_half_width.get());
+                    written.line_width = bytes.units_u16(half_width.get());
                 }
-                FramingMode::Rectangle => {
+                FramingMode::Rectangle { margins } => {
                     written.mode = FileFramingMode::Rectangle;
-                    let margins = &framing.margins;
                     written.border_left = bytes.units_u16(margins.left.get());
                     written.border_bottom = bytes.units_u16(margins.bottom.get());
                     written.border_right = bytes.units_u16(margins.right.get());

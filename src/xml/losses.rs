@@ -141,13 +141,9 @@ fn text_issues(text: &TextSymbol) -> Vec<Issue> {
     if text.first_line_indent.get() != 0. || text.other_lines_indent.get() != 0. {
         issues.push(Issue::TextIndents);
     }
-    match &text.framing {
-        Some(framing) if framing.mode == FramingMode::Rectangle => {
-            issues.push(Issue::RectangleFraming);
-        }
-        Some(framing)
-            if framing.mode == FramingMode::Line && framing.line_join != JoinStyle::Miter =>
-        {
+    match text.framing.as_ref().map(|framing| framing.mode) {
+        Some(FramingMode::Rectangle { .. }) => issues.push(Issue::RectangleFraming),
+        Some(FramingMode::Line { join, .. }) if join != JoinStyle::Miter => {
             issues.push(Issue::FramingJoin);
         }
         _ => (),

@@ -3,7 +3,7 @@
 use quick_xml::Writer;
 
 use crate::colors::ColorSet;
-use crate::symbols::{Framing, FramingMode, LineBelow, SymbolCommon, TextSymbol};
+use crate::symbols::{Framing, FramingMode, JoinStyle, LineBelow, SymbolCommon, TextSymbol};
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, color, coord, length, parse_text};
 use crate::xml::tag::Tag;
@@ -51,17 +51,17 @@ impl TextSymbol {
                 }
                 "framing" => {
                     let mode = match attr(element, "mode")?.unwrap_or(0) {
-                        1 => Some(FramingMode::Line),
-                        2 => Some(FramingMode::Shadow),
-                        _ => None,
+                        1 => FramingMode::Line {
+                            half_width: length(element, "line_half_width", 0)?,
+                            join: JoinStyle::Miter,
+                        },
+                        2 => FramingMode::Shadow {
+                            offset: coord(element, "shadow_x_offset", "shadow_y_offset")?,
+                        },
+                        _ => return Ok(()),
                     };
-                    let framing = Framing {
-                        color: color(element, "color", colors)?,
-                        line_half_width: length(element, "line_half_width", 0)?,
-                        shadow_offset: coord(element, "shadow_x_offset", "shadow_y_offset")?,
-                        ..Framing::default()
-                    };
-                    symbol.framing = mode.map(|mode| Framing { mode, ..framing });
+                    let color = color(element, "color", colors)?;
+                    symbol.framing = Some(Framing { mode, color });
                 }
                 "line_below" => {
                     symbol.line_below = Some(LineBelow {
@@ -107,18 +107,23 @@ impl TextSymbol {
                     .attr("character_spacing", self.character_spacing)
                     .flag("kerning", self.kerning)
                     .empty(writer)?;
-                // Mapper has no rectangles.
-                if let Some(framing) = &self.framing
-                    && framing.mode != FramingMode::Rectangle
-                {
-                    let shadow = to_file_coords(framing.shadow_offset)?;
-                    Tag::new("framing")
-                        .attr("color", framing.color.to_index(color_set))
-                        .attr("mode", framing.mode as u8)
-                        .length("line_half_width", framing.line_half_width)?
-                        .attr("shadow_x_offset", shadow.x)
-                        .attr("shadow_y_offset", shadow.y)
-                        .empty(writer)?;
+                if let Some(framing) = &self.framing {
+                    let tag = Tag::new("framing").attr("color", framing.color.to_index(color_set));
+                    match framing.mode {
+                        FramingMode::Line { half_width, .. } => tag
+                            .attr("mode", 1)
+                            .length("line_half_width", half_width)?
+                            .empty(writer)?,
+                        FramingMode::Shadow { offset } => {
+                            let offset = to_file_coords(offset)?;
+                            tag.attr("mode", 2)
+                                .attr("shadow_x_offset", offset.x)
+                                .attr("shadow_y_offset", offset.y)
+                                .empty(writer)?;
+                        }
+                        // Mapper has no rectangles.
+                        FramingMode::Rectangle { .. } => (),
+                    }
                 }
                 if let Some(line) = &self.line_below {
                     Tag::new("line_below")
