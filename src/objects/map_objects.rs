@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -288,25 +289,22 @@ impl MapObjects {
         self.placed_mut(move |id, placed| matches(Entry::new(id, &placed.object)))
     }
 
-    /// Every object that `matches`, to change. Copies nothing if there is none.
+    /// Every object that `matches`, which is asked once for each, to change. Copies
+    /// nothing if there is none.
     fn placed_mut(
         &mut self,
         matches: impl Fn(ObjectId, &Placed) -> bool,
     ) -> impl Iterator<Item = &mut MapObject> {
-        let origin = self.origin;
-        let matches = move |number: &Number, placed: &Placed| {
-            let number = *number;
-            matches(ObjectId { origin, number }, placed)
-        };
-        let any = self
-            .objects
-            .iter()
-            .any(|(number, placed)| matches(number, placed));
-        let objects = any.then(|| self.objects.iter_mut());
+        let objects = self.objects.iter();
+        let matching: HashSet<Number> = objects
+            .filter(|(number, placed)| matches(self.id(**number), placed))
+            .map(|(number, _)| *number)
+            .collect();
+        let objects = (!matching.is_empty()).then(|| self.objects.iter_mut());
         objects
             .into_iter()
             .flatten()
-            .filter(move |(number, placed)| matches(number, placed))
+            .filter(move |(number, _)| matching.contains(*number))
             .map(|(_, placed)| Arc::make_mut(&mut placed.object))
     }
 

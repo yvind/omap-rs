@@ -14,6 +14,7 @@
 //! Cloning is cheap: clones share every item. The first change to a shared
 //! collection copies its index, and changing an item copies only that item.
 
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -507,18 +508,24 @@ impl<Id: Handle> Collection<Id> {
         Some(Arc::unwrap_or_clone(item))
     }
 
+    /// The numbers of the items that `matches`, which is asked once for each.
+    fn matching(&self, matches: impl Fn(Entry<'_, Id, Id::Item>) -> bool) -> HashSet<NonZeroU32> {
+        let matching = self.iter().filter(|item| matches(*item));
+        matching.map(|item| item.id().key().item).collect()
+    }
+
     /// Removes and returns every item that `matches`.
     pub fn remove_where(
         &mut self,
         matches: impl Fn(Entry<'_, Id, Id::Item>) -> bool,
     ) -> Vec<Id::Item> {
+        let matching = self.matching(matches);
         // Items that a clone shares are not copied for nothing.
-        let Some(first) = self.iter().position(&matches) else {
+        if matching.is_empty() {
             return Vec::new();
-        };
-        let origin = self.origin;
+        }
         self.items_mut()
-            .extract_if(first.., |item, value| matches(entry(origin, (item, value))))
+            .extract_if(.., |item, _| matching.contains(item))
             .map(|(_, item)| Arc::unwrap_or_clone(item))
             .collect()
     }
@@ -570,12 +577,12 @@ impl<Id: Handle> Collection<Id> {
         &mut self,
         matches: impl Fn(Entry<'_, Id, Id::Item>) -> bool,
     ) -> impl Iterator<Item = &mut Id::Item> {
-        let origin = self.origin;
-        let items = self.iter().any(&matches).then(|| self.items_mut());
+        let matching = self.matching(matches);
+        let items = (!matching.is_empty()).then(|| self.items_mut());
         items
             .into_iter()
             .flatten()
-            .filter(move |(item, value)| matches(entry(origin, (item, value))))
+            .filter(move |(item, _)| matching.contains(*item))
             .map(|(_, item)| Arc::make_mut(item))
     }
 }
@@ -648,7 +655,7 @@ impl<N: Copy + Eq + std::hash::Hash, T> Saved<N, T> {
     ///
     /// Returns an error if two items have the same number.
     pub(crate) fn into_items<E: serde::de::Error>(self) -> Result<Vec<(N, T)>, E> {
-        let numbers: std::collections::HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
+        let numbers: HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
         if numbers.len() != self.items.len() {
             return Err(E::custom("two items have the same number"));
         }
@@ -941,6 +948,19 @@ mod tests {
             );
             assert_eq!(shared, i == 1);
         }
+    }
+
+    #[test]
+    fn each_item_is_asked_for_once() {
+        let mut collection = collection_of(&["a", "b", "c"]);
+        let asked = std::cell::Cell::new(0);
+        let is_second = || {
+            asked.set(asked.get() + 1);
+            asked.get() == 2
+        };
+        assert_eq!(collection.filter_mut(|_| is_second()).count(), 1);
+        asked.set(0);
+        assert_eq!(collection.remove_where(|_| is_second()), ["b"]);
     }
 
     #[cfg(feature = "serde")]
