@@ -155,11 +155,14 @@ pub(crate) fn own_colors(value: &impl References) -> Vec<ColorId> {
     colors
 }
 
-/// Every symbol `value` refers to itself, in walk order.
-pub(crate) fn own_symbols(value: &impl References) -> Vec<SymbolId> {
+/// Every symbol in `symbol_set` that `value` refers to itself, in walk order. Not
+/// one that changed to a kind that the handle in `value` cannot name.
+pub(crate) fn own_symbols(value: &impl References, symbol_set: &SymbolSet) -> Vec<SymbolId> {
     let mut symbols = Vec::new();
     value.references(&mut |reference| {
-        if let Reference::Symbol(id, _) = reference {
+        if let Reference::Symbol(id, can_name) = reference
+            && symbol_set.get(id).is_some_and(can_name)
+        {
             symbols.push(id);
         }
     });

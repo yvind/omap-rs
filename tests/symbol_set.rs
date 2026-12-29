@@ -152,3 +152,22 @@ fn a_symbol_that_contains_itself_is_reported() {
     let cycle = omap::ValidationError::CombinedSymbolCycle { symbol_index: 2 };
     assert_eq!(map.validate(), Err(cycle));
 }
+
+/// A line cannot be made of an area, so what the area is made of is no concern of
+/// the line's.
+#[test]
+fn a_component_that_became_an_area_makes_no_cycle() {
+    let mut map = omap::Omap::new(std::num::NonZeroU32::new(10_000).expect("not zero"));
+    let symbols = &mut map.symbol_set;
+    let part = symbols.add(LineSymbol::new(Code::default(), "part"));
+    let line = symbols.add(
+        CombinedLineSymbol::new(Code::default(), "line")
+            .with_component(Component::Public(Some(part.into()))),
+    );
+    let area = CombinedAreaSymbol::new(Code::default(), "area")
+        .with_component(Component::Public(Some(line.into())));
+    let part = symbols.get_mut(SymbolId::from(part));
+    *part.expect("is in the set") = area.into();
+
+    assert_eq!(map.validate(), Ok(()));
+}

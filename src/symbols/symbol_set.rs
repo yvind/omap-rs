@@ -246,10 +246,10 @@ pub(crate) fn components_first<T>(
 ///
 /// Each symbol comes once, however many paths lead to it, so the walk ends
 /// even if the components form a cycle. Components come in order, each before
-/// its own components. A component no longer in the set is
-/// skipped.
+/// its own components. One that was removed, or changed to a kind that cannot be
+/// used there, is skipped.
 pub(crate) struct Reached<'a> {
-    symbols: &'a Collection<SymbolId>,
+    symbol_set: &'a SymbolSet,
     pending: Vec<SymbolId>,
     visited: HashSet<SymbolId>,
 }
@@ -262,10 +262,11 @@ impl<'a> Iterator for Reached<'a> {
             if !self.visited.insert(id) {
                 continue;
             }
-            let Some(symbol) = self.symbols.get(id) else {
+            let Some(symbol) = self.symbol_set.get(id) else {
                 continue;
             };
-            self.pending.extend(own_symbols(symbol).into_iter().rev());
+            let components = own_symbols(symbol, self.symbol_set);
+            self.pending.extend(components.into_iter().rev());
             return Some((id, symbol));
         }
         None
@@ -276,10 +277,10 @@ impl SymbolSet {
     /// The symbols `value` reaches through public combined-symbol components,
     /// at any depth. See [`Reached`].
     pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
-        let mut pending = own_symbols(value);
+        let mut pending = own_symbols(value, self);
         pending.reverse();
         Reached {
-            symbols: &self.symbols,
+            symbol_set: self,
             pending,
             visited: HashSet::new(),
         }
@@ -291,7 +292,7 @@ impl SymbolSet {
         let components: Vec<Vec<usize>> = self
             .values()
             .map(|symbol| {
-                let components = own_symbols(symbol).into_iter();
+                let components = own_symbols(symbol, self).into_iter();
                 components.filter_map(|id| self.position(id)).collect()
             })
             .collect();

@@ -168,7 +168,7 @@ impl Omap {
                 self.import_one(id, symbol, imported);
             } else if visited.insert(id) {
                 pending.push((id, true));
-                let components = own_symbols(symbol).into_iter().rev();
+                let components = own_symbols(symbol, &from.symbol_set).into_iter().rev();
                 pending.extend(components.map(|component| (component, false)));
             }
         }
