@@ -288,3 +288,19 @@ fn a_multiplied_color_covers_those_below_it() {
     let color = read.color_set.values().next().expect("is kept");
     assert_eq!(color.blend_mode(), BlendMode::Normal);
 }
+
+/// Mapper has one type for both.
+#[test]
+fn a_line_that_lost_its_symbol_is_reported() {
+    let mut map = empty_map();
+    let symbol = map.symbol_set.add(LineSymbol::new(code(), "line"));
+    let path = LineString::from(vec![(0., 0.), (5., 0.), (5., 5.)]);
+    add(&mut map, LineObject::new(Some(symbol.into()), path));
+    assert_warns(&through("omap", &map).1, &[]);
+
+    let _removed = map.symbol_set.remove(symbol);
+    let (read, warnings) = through("omap", &map);
+    assert_warns(&warnings, &["lines without one are read back as areas"]);
+    let object = read.objects.values().next();
+    assert!(matches!(object, Some(MapObject::Area(_))));
+}

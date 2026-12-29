@@ -113,6 +113,7 @@ issues! {
     CombinedSymbolBrokenDown: "the combined symbol and its objects were split into one symbol per part",
     TextObjectAlongPath: "Mapper does not support text along a path, so it was written as straight text",
     JustifiedText: "Mapper cannot justify text, so it was aligned to the left",
+    LineWithoutSymbol: "Mapper tells lines and areas apart by their symbol, so lines without one are read back as areas",
     VirtualGaps: "Mapper does not support virtual gaps, so the lines are drawn without them",
     SingleVertexMarks: "Mapper does not distinguish corner points and dash points, so both were written as dash points",
     RectangleSymbol: "Mapper does not support rectangle symbols, so it was written as a line symbol",
