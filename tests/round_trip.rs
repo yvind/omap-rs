@@ -8,8 +8,7 @@
 //! - values computed from others in the file, by a rounding error, see
 //!   [`Node::computed`];
 //! - what says nothing or is written in several ways, see [`Node::normalize`];
-//! - `<undo>`, `<redo>` and `<print>`, which the crate ignores;
-//! - which part is current, which it also ignores.
+//! - `<undo>`, `<redo>` and `<print>`, which the crate ignores.
 //!
 //! Set `OMAP_TEST_MAPS` to a folder to also check every `.omap` file in it.
 
@@ -213,9 +212,6 @@ impl Node {
                         *code = "0".to_owned();
                     }
                 }
-            }
-            "parts" => {
-                self.attributes.remove("current");
             }
             _ => (),
         }

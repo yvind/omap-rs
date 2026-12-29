@@ -39,7 +39,7 @@ That projection is compiled by `create_transform`, so hold on to the transform i
 
 ## Reading and writing
 
-Reading a map and writing it again keeps everything Mapper put in the file, except the undo history, the print settings and which part is current. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A line of several paths, which Mapper makes of an area with holes, becomes a line for each. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
+Reading a map and writing it again keeps everything Mapper put in the file, except the undo history and the print settings. Numbers and codes may be written differently, such as `0.35` for `0.350` and `101` for `101.0`. Settings without any effect are left out, such as the fill pattern of a line object. Paths of a single point are left out. A line of several paths, which Mapper makes of an area with holes, becomes a line for each. A section that cannot be read is an error, but most single values in the templates or the view get their default instead.
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` and `.ocd` files and run `cargo test --all-features --test round_trip --test ocd_records`.
 
