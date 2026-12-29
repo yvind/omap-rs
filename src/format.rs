@@ -48,6 +48,8 @@ static FORMATS: &[&dyn Format] = &[
     &crate::xml::Xml,
     #[cfg(feature = "ocd")]
     &crate::ocd::Ocd,
+    #[cfg(feature = "rsmap")]
+    &crate::rsmap::Rsmap,
 ];
 
 /// Every format compiled into this build.
@@ -80,6 +82,10 @@ pub enum Error {
     #[cfg(feature = "ocd")]
     #[error(transparent)]
     Ocd(crate::ocd::Error),
+    /// Lines of JSON.
+    #[cfg(feature = "rsmap")]
+    #[error(transparent)]
+    Rsmap(crate::rsmap::Error),
     /// Reading or writing the file itself.
     #[error(transparent)]
     Io(#[from] std::io::Error),

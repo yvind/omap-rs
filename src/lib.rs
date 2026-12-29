@@ -1,5 +1,7 @@
 //! A Rust library for orienteering maps. It reads and writes the files of
 //! `OpenOrienteering` Mapper (`.omap`) and, with the `ocd` feature, OCAD (`.ocd`).
+//! With the `rsmap` feature it also has a format of its own, which holds all of a
+//! map.
 //!
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.
@@ -23,6 +25,8 @@ pub mod parts;
 #[cfg(any(feature = "xml", feature = "ocd"))]
 mod path_builder;
 mod references;
+#[cfg(feature = "rsmap")]
+pub mod rsmap;
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;

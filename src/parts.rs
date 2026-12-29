@@ -56,6 +56,21 @@ impl MapParts {
         Self { parts, current }
     }
 
+    /// These parts as read from a file, or one empty part if there are none. The
+    /// first is current if `current` is not one of them.
+    #[cfg(feature = "rsmap")]
+    pub(crate) fn restored(parts: Collection<MapPartId>, current: MapPartId) -> Self {
+        let Some(first) = parts.at(0).map(Entry::id) else {
+            return Self::new();
+        };
+        let current = if parts.contains(current) {
+            current
+        } else {
+            first
+        };
+        Self { parts, current }
+    }
+
     /// The part new objects go to. Always one of the parts.
     pub fn current(&self) -> MapPartId {
         self.current

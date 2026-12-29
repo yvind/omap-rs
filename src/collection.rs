@@ -419,6 +419,38 @@ impl<Id: Handle> Collection<Id> {
         Arc::make_mut(&mut self.items)
     }
 
+    /// The number this collection has in its handles.
+    #[cfg(feature = "rsmap")]
+    pub fn origin(&self) -> NonZeroU32 {
+        self.origin
+    }
+
+    /// The number `id` has in its collection.
+    #[cfg(feature = "rsmap")]
+    pub fn number(id: Id) -> NonZeroU32 {
+        id.key().item
+    }
+
+    /// The handle to the item with this number, which need not be here.
+    #[cfg(feature = "rsmap")]
+    pub fn id(&self, number: NonZeroU32) -> Id {
+        Id::from_key(Key {
+            origin: self.origin,
+            item: number,
+        })
+    }
+
+    /// Adds `item` at the end with this number. Returns whether no other has it;
+    /// if one does, nothing is added.
+    #[cfg(feature = "rsmap")]
+    pub fn push_numbered(&mut self, number: NonZeroU32, item: Id::Item) -> bool {
+        let is_new = !self.items.contains_key(&number);
+        if is_new {
+            let _none = self.items_mut().insert(number, Arc::new(item));
+        }
+        is_new
+    }
+
     /// Adds `value` at the end and returns its typed handle.
     pub fn push<K: Kind>(&mut self, value: K) -> K::Id
     where

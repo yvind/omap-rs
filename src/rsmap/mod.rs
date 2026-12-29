@@ -1,0 +1,337 @@
+//! Reading and writing a map as text with a line of JSON for each color, symbol,
+//! part, template and object (`.rsmap`).
+//!
+//! The other formats belong to a program, and leave out what it lacks. This one
+//! holds everything an [`Omap`] does. A change to one object changes one line, so
+//! version control can show and merge changes to a map.
+//!
+//! # The file
+//!
+//! Each line is an object with one key, which says what the line is:
+//!
+//! ```json
+//! {"map":{"version":1,"symbol_set":"ISOM 2017-2","current_part":7}}
+//! {"geo_referencing":{"scale_denominator":15000,"...":"..."}}
+//! {"color":{"id":21,"is":{"...":"..."}}}
+//! {"symbol":{"id":35,"is":{"...":"..."}}}
+//! {"part":{"id":7,"name":"Map"}}
+//! {"line":{"id":[1,90210],"part":7,"symbol":35,"path":"M0 0l5 5"}}
+//! ```
+//!
+//! - `map` comes first and has the version of the format. `geo_referencing` is
+//!   required. `view` and `template_defaults` can be left out.
+//! - Colors, symbols, parts and objects refer to each other by `id`, which stays
+//!   the same when the map is read and written again. That of an object is two
+//!   numbers. Objects are in the order of them.
+//! - The objects are the lines `point`, `line`, `area`, `text` and `rectangle`.
+//!   Coordinates are in mm of paper, as `[x, y]`.
+//! - A `path` is SVG path data in mm, with `y` up: `M` starts it, `l` and `c` go to
+//!   the next vertex by offsets from the last, `L` and `C` by coordinates, and `z` is
+//!   for a path without ends. The rings of an area follow each other, and an empty
+//!   path is `M` alone. `marks` has the vertices that are corners and dash points, and
+//!   those a gap starts at, counted from 0 through the whole `path`.
+//! - Inside a color or symbol, `{"@color": 21}` and `{"@symbol": 35}` refer to
+//!   others, and `{"@path": ...}` has a path as above.
+//! - A field of an object or symbol that is the default of its type, such as false or
+//!   0, is left out.
+//!
+//! Colors, symbols, templates and the settings of the map have the same fields as
+//! their types in this crate. A change to those types must keep reading files of
+//! this version, or raise it.
+
+mod error;
+mod objects;
+mod path;
+mod refs;
+
+pub use error::{Error, Result};
+
+use std::io::{Read, Write};
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    Omap,
+    collection::Collection,
+    colors::{Color, ColorSet},
+    format,
+    objects::MapObjects,
+    parts::{MapPart, MapParts},
+    references::{Live, References as _},
+    symbols::{Symbol, SymbolSet},
+    templates::{TemplateEntry, Templates},
+    view::View,
+    warning::{Issue, Warnings},
+};
+use format::{Reading, Warning};
+use objects::{Area, Line, Point, Rectangle, Text};
+use refs::Refs;
+
+/// The version written, and the highest one read.
+const VERSION: u32 = 1;
+
+/// What starts a line that version control left in a file it could not merge.
+const CONFLICT_MARKS: [&[u8]; 4] = [b"<<<<<<<", b"|||||||", b"=======", b">>>>>>>"];
+
+/// A map as lines of JSON: `.rsmap` files. See the [module docs](self).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Rsmap;
+
+impl format::Format for Rsmap {
+    fn extensions(&self) -> &'static [&'static str] {
+        &["rsmap"]
+    }
+
+    fn read(&self, reader: &mut dyn Read) -> Result<Reading, format::Error> {
+        Ok(read(reader)?)
+    }
+
+    fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<Vec<Warning>, format::Error> {
+        write(map, writer)?;
+        Ok(Vec::new())
+    }
+}
+
+/// What a line has.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Record {
+    Map(Header),
+    GeoReferencing(Value),
+    View(Value),
+    TemplateDefaults(Value),
+    Color(Item),
+    Symbol(Item),
+    Part(Part),
+    Template(Template),
+    Point(Point),
+    Line(Line),
+    Area(Area),
+    Text(Text),
+    Rectangle(Rectangle),
+}
+
+#[derive(Serialize, Deserialize)]
+struct Header {
+    version: u32,
+    #[serde(default)]
+    symbol_set: String,
+    current_part: NonZeroU32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
+}
+
+/// A color or symbol.
+#[derive(Serialize, Deserialize)]
+struct Item {
+    id: NonZeroU32,
+    is: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Part {
+    id: NonZeroU32,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Template {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    in_front: bool,
+    is: Value,
+}
+
+/// Writes `map`, all of it but references to removed colors and symbols, which are
+/// left out as [`Omap::prune_dangling_references`] does.
+///
+/// # Errors
+///
+/// Returns an error if the output cannot be written, a number is infinite or NaN, or
+/// [`Omap::validate`] fails.
+pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
+    map.validate()?;
+    let mut map = map.clone();
+    map.prune_dangling_references();
+    let map = &map;
+
+    let refs = Refs::of(&map.color_set, &map.symbol_set);
+    let mut buffer = Vec::new();
+    let mut put = |record: Record| {
+        buffer.clear();
+        serde_json::to_writer(&mut buffer, &record).map_err(std::io::Error::from)?;
+        buffer.push(b'\n');
+        writer.write_all(&buffer).map_err(Error::Io)
+    };
+    put(Record::Map(Header {
+        version: VERSION,
+        symbol_set: map.symbol_set.name.clone(),
+        current_part: Collection::number(map.parts.current()),
+        notes: map.notes.clone(),
+    }))?;
+    put(Record::GeoReferencing(
+        refs.write(&map.geo_referencing).map_err(Error::Value)?,
+    ))?;
+    put(Record::View(refs.write(&map.view).map_err(Error::Value)?))?;
+    put(Record::TemplateDefaults(
+        refs.write(&map.templates.defaults).map_err(Error::Value)?,
+    ))?;
+
+    for color in &map.color_set {
+        put(Record::Color(Item {
+            id: Collection::number(color.id()),
+            is: refs.write(color.value()).map_err(Error::Value)?,
+        }))?;
+    }
+    for symbol in &map.symbol_set {
+        put(Record::Symbol(Item {
+            id: Collection::number(symbol.id()),
+            is: refs.write(symbol.value()).map_err(Error::Value)?,
+        }))?;
+    }
+    for part in &map.parts {
+        put(Record::Part(Part {
+            id: Collection::number(part.id()),
+            name: part.name.clone(),
+        }))?;
+    }
+    let behind = map.templates.behind.iter().map(|entry| (false, entry));
+    let in_front = map.templates.in_front.iter().map(|entry| (true, entry));
+    for (in_front, entry) in behind.chain(in_front) {
+        let is = refs.write(entry).map_err(Error::Value)?;
+        put(Record::Template(Template { in_front, is }))?;
+    }
+    for (id, placed) in map.objects.numbered() {
+        put(objects::to_record(id, placed)?)?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
+/// Reads a map, with a warning for what does not fit together in the file, as can
+/// happen when it was merged or edited by hand.
+///
+/// # Errors
+///
+/// Returns an error if the input cannot be read, is not such a file or is one of a
+/// newer version, or a line cannot be read.
+pub fn read(mut reader: impl Read) -> Result<Reading> {
+    let mut bytes = Vec::new();
+    reader.read_to_end(&mut bytes)?;
+    let mut lines = bytes
+        .split(|&byte| byte == b'\n')
+        .enumerate()
+        .map(|(index, line)| (index + 1, line.trim_ascii()))
+        .filter(|(_, line)| !line.is_empty());
+    let (_, first) = lines.next().ok_or(Error::NotAMap)?;
+    let header = read_header(first)?;
+
+    let mut geo_referencing = None;
+    let mut view = View::default();
+    let mut templates = Templates::default();
+    let mut color_set = ColorSet::new();
+    let mut symbol_set = SymbolSet::new(header.symbol_set);
+    let refs = Refs::of(&color_set, &symbol_set);
+    let mut parts = Collection::default();
+    let mut found = Vec::new();
+    for (number, line) in lines {
+        if CONFLICT_MARKS.iter().any(|mark| line.starts_with(mark)) {
+            return Err(Error::Conflict { line: number });
+        }
+        let unreadable = |source| Error::Line {
+            line: number,
+            source,
+        };
+        let same_id = Error::SameId { line: number };
+        match serde_json::from_slice(line).map_err(unreadable)? {
+            Record::Map(_) => return Err(Error::SecondMap { line: number }),
+            Record::GeoReferencing(value) => {
+                geo_referencing = Some(refs.read(value).map_err(unreadable)?);
+            }
+            Record::View(value) => view = refs.read(value).map_err(unreadable)?,
+            Record::TemplateDefaults(value) => {
+                templates.defaults = refs.read(value).map_err(unreadable)?;
+            }
+            Record::Color(Item { id, is }) => {
+                let color: Color = refs.read(is).map_err(unreadable)?;
+                if !color_set.colors.push_numbered(id, color) {
+                    return Err(same_id);
+                }
+            }
+            Record::Symbol(Item { id, is }) => {
+                let symbol: Symbol = refs.read(is).map_err(unreadable)?;
+                if !symbol_set.symbols.push_numbered(id, symbol) {
+                    return Err(same_id);
+                }
+            }
+            Record::Part(Part { id, name }) => {
+                if !parts.push_numbered(id, MapPart { name }) {
+                    return Err(same_id);
+                }
+            }
+            Record::Template(Template { in_front, is }) => {
+                let entry: TemplateEntry = refs.read(is).map_err(unreadable)?;
+                if in_front {
+                    templates.in_front.push(entry);
+                } else {
+                    templates.behind.push(entry);
+                }
+            }
+            Record::Point(line) => found.push(objects::point(line).map_err(unreadable)?),
+            Record::Line(line) => found.push(objects::line(line).map_err(unreadable)?),
+            Record::Area(line) => found.push(objects::area(line).map_err(unreadable)?),
+            Record::Text(line) => found.push(objects::text(line).map_err(unreadable)?),
+            Record::Rectangle(line) => found.push(objects::rectangle(line).map_err(unreadable)?),
+        }
+    }
+
+    let current = parts.id(header.current_part);
+    let mut map = Omap {
+        notes: header.notes,
+        geo_referencing: geo_referencing.ok_or(Error::NoGeoReferencing)?,
+        color_set,
+        symbol_set,
+        parts: MapParts::restored(parts, current),
+        objects: MapObjects::new(),
+        templates,
+        view,
+    };
+    let mut warnings = Warnings::default();
+    objects::add(&mut map, found, &mut warnings);
+
+    let live = Live::of(&map.color_set, &map.symbol_set);
+    if map.color_set.values().any(|color| color.dangles(&live))
+        || map.symbol_set.values().any(|symbol| symbol.dangles(&live))
+    {
+        warnings.map(Issue::MissingReferences);
+        map.prune_dangling_references();
+    }
+    Ok(Reading {
+        map,
+        warnings: warnings.into_vec(),
+    })
+}
+
+/// Reads the first line, whatever a newer version has in it.
+fn read_header(line: &[u8]) -> Result<Header> {
+    #[derive(Deserialize)]
+    struct AnyVersion {
+        map: Versioned,
+    }
+    #[derive(Deserialize)]
+    struct Versioned {
+        version: u32,
+    }
+    let Ok(any) = serde_json::from_slice::<AnyVersion>(line) else {
+        return Err(Error::NotAMap);
+    };
+    if any.map.version > VERSION {
+        return Err(Error::NewerVersion(any.map.version));
+    }
+    match serde_json::from_slice(line) {
+        Ok(Record::Map(header)) => Ok(header),
+        Ok(_) => Err(Error::NotAMap),
+        Err(source) => Err(Error::Line { line: 1, source }),
+    }
+}

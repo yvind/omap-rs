@@ -1,4 +1,6 @@
 use super::{PointSymbol, SymbolCommon};
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use crate::{
     Code, NonNegativeF64, UnitF64,
     colors::{ColorId, SymbolColor},
@@ -9,12 +11,16 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FillPattern {
     /// Rotation angle of the pattern.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub angle: f64,
     /// Spacing between adjacent lines or rows.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_spacing: NonNegativeF64,
     /// Perpendicular offset of the lines or rows.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_offset: NonNegativeF64,
     /// Whether the pattern may be rotated with an object.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub rotatable: bool,
     /// What the pattern is made of.
     pub kind: PatternKind,
@@ -27,8 +33,10 @@ pub enum PatternKind {
     /// Parallel lines.
     Lines {
         /// Color of the lines.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         color: SymbolColor,
         /// Width of the lines.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         width: NonNegativeF64,
     },
     /// Rows of points.
@@ -36,12 +44,16 @@ pub enum PatternKind {
         /// Point symbol repeated by the pattern.
         point: PointSymbol,
         /// Spacing between points in a row.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         distance: NonNegativeF64,
         /// Offset of the first point along each row.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         offset_along_line: NonNegativeF64,
         /// How the points are clipped at the area boundary.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         clip_options: ClippingOption,
         /// How far the points stray from their places.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         irregularity: Irregularity,
     },
 }
@@ -66,12 +78,15 @@ impl FillPattern {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Irregularity {
     /// The variation along a row, as a share of the distance between points.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub along_rows: UnitF64,
     /// The variation across the rows, as a share of the distance between
     /// neighbouring rows. If every other row is shifted, those are in a second
     /// pattern.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub across_rows: UnitF64,
     /// The least distance there is to be between two points in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minimum_distance: NonNegativeF64,
 }
 
@@ -105,13 +120,17 @@ pub struct AreaSymbol {
     pub common: SymbolCommon,
 
     /// Whether the fill pattern is rotatable.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_rotatable: bool,
 
     /// The area fill colour.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
     /// Fill patterns applied to the area.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub patterns: Vec<FillPattern>,
     /// Minimum allowed area in mm².
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minimum_area: NonNegativeF64,
 }
 

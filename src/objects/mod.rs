@@ -22,6 +22,8 @@ pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, 
 
 pub use ids::ObjectKind;
 pub use map_object::MapObject;
+#[cfg(feature = "rsmap")]
+pub(crate) use map_objects::Placed;
 pub use map_objects::{MapObjects, ObjectId};
 
 use super::{Error, Result};

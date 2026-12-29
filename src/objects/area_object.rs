@@ -1,3 +1,5 @@
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use geo_types::{Coord, Polygon};
 
 use super::{BezierPath, Tags};
@@ -16,6 +18,7 @@ pub struct BezierPolygon {
     /// The polygon's exterior ring.
     pub(crate) exterior: BezierPath,
     /// The polygon's interior rings.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub(crate) interiors: Vec<BezierPath>,
 }
 
@@ -206,6 +209,7 @@ pub struct AreaObject {
     /// The tags of the object.
     pub tags: Tags,
     /// The fill-pattern rotation and origin.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
     pub symbol: Option<AreaPathSymbolId>,

@@ -1,3 +1,5 @@
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use geo_types::Coord;
 
 use super::{JoinStyle, PointSymbolId, SymbolCommon};
@@ -13,8 +15,10 @@ pub enum FramingMode {
     /// An outline around each character.
     Line {
         /// Half the width of the line in mm.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         half_width: NonNegativeF64,
         /// How the corners of the line look.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         join: JoinStyle,
     },
     /// A shadow behind the text.
@@ -25,6 +29,7 @@ pub enum FramingMode {
     /// A filled rectangle behind the text.
     Rectangle {
         /// How far the rectangle reaches beyond the text.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         margins: TextMargins,
     },
 }
@@ -34,12 +39,16 @@ pub enum FramingMode {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextMargins {
     /// To the left.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub left: NonNegativeF64,
     /// Below.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub bottom: NonNegativeF64,
     /// To the right.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub right: NonNegativeF64,
     /// Above.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub top: NonNegativeF64,
 }
 
@@ -50,6 +59,7 @@ pub struct Framing {
     /// Whether the framing is a line, a shadow or a rectangle.
     pub mode: FramingMode,
     /// Color of the line, shadow or rectangle.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
 }
 
@@ -71,10 +81,13 @@ impl Default for Framing {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineBelow {
     /// Color of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
     /// Width of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub width: NonNegativeF64,
     /// Distance between the text and the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub distance: NonNegativeF64,
 }
 
@@ -85,50 +98,70 @@ pub struct TextSymbol {
     /// The common symbol fields
     pub common: SymbolCommon,
     /// f.ex Arial
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub font_family: String,
     /// Should not be more than 3 chars long
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub icon_text: String,
     /// Color of the text
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
 
     /// OCD custom tab positions in mm
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub custom_tabs: Vec<NonNegativeF64>,
     /// OCD underlining
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_below: Option<LineBelow>,
 
     /// as factor of original line spacing
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_spacing: NonNegativeF64,
     /// as a factor of the space character width
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub character_spacing: f64,
     /// The width of the space between words, as a factor of the font's.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub word_spacing: NonNegativeF64,
     /// How far the first line of a paragraph is indented, in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub first_line_indent: NonNegativeF64,
     /// How far the other lines of a paragraph are indented, in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub other_lines_indent: NonNegativeF64,
     /// this defines the font size in mm. How big the letters really are depends on the design of the font though
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub font_size: NonNegativeF64,
     /// Spacing between paragraphs in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub paragraph_spacing: f64,
     /// The framing, or `None` for no framing.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub framing: Option<Framing>,
     /// The point symbol drawn behind the text, such as a sign around the number
     /// of a road.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub framing_symbol: Option<PointSymbolId>,
 
     /// Whether the symbol is meant for text along a path, see
     /// [`crate::objects::TextGeometry::Path`]. OCAD has a kind of symbol for it.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub follows_path: bool,
     /// is the text allowed to be rotated
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_rotatable: bool,
     /// How heavy the font is: [`Self::NORMAL`], [`Self::BOLD`] or another
     /// weight from 1 to 1000.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub weight: u16,
     /// italix text
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub italic: bool,
     /// underlined text
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub underline: bool,
     /// kerning (adaptive character spacing for better readability)
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub kerning: bool,
 }
 

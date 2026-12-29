@@ -1,3 +1,5 @@
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use geo_types::{Coord, Point};
 
 use crate::{Result, Transformable, objects::Tags, symbols::PointSymbolId, utils::LocalTransform};
@@ -13,6 +15,7 @@ pub struct PointObject {
     /// The tags of the object.
     pub tags: Tags,
     /// Rotation of the symbol in radians.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub rotation: f64,
     /// The point symbol used to render this object.
     pub symbol: Option<PointSymbolId>,
