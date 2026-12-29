@@ -166,6 +166,10 @@ impl MapObjects {
 
     /// Removes and returns `id`'s object.
     pub fn remove(&mut self, id: ObjectId) -> Option<MapObject> {
+        // As in `find_mut`.
+        if !self.contains(id) {
+            return None;
+        }
         let placed = self.objects.remove(&id)?;
         Some(Arc::unwrap_or_clone(placed.object))
     }
@@ -253,9 +257,9 @@ impl MapObjects {
         self.placed_mut(move |_, placed| placed.part == part)
     }
 
-    /// Every object that `matches`, to change. Only those are copied, but all of
-    /// the index is: to change a few objects of a map with clones, use
-    /// [`Self::get_mut`] on each.
+    /// Every object that `matches`, to change. Only those are copied, but the index is
+    /// too, as far as the caller goes on: to change a few objects of a map with clones,
+    /// use [`Self::get_mut`] on each.
     pub fn filter_mut(
         &mut self,
         matches: impl Fn(Entry<'_, ObjectId, MapObject>) -> bool,
@@ -316,7 +320,7 @@ impl MapObjects {
     /// Removes every object whose part is not in `parts`.
     pub(crate) fn remove_outside(&mut self, parts: &MapParts) {
         for id in self.ids(|placed| !parts.contains(placed.part)) {
-            let _dropped = self.remove(id);
+            let _dropped = self.objects.remove(&id);
         }
     }
 
