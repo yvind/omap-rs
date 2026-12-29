@@ -213,17 +213,14 @@ impl SymbolSet {
 }
 
 /// An order of the symbols in which each comes after its own components, or
-/// `None` if a symbol contains itself. `components` has those of each symbol, and
-/// `index_of` gives the index of a component, which must be in range.
-pub(crate) fn components_first<T>(
-    components: &[Vec<T>],
-    index_of: impl Fn(&T) -> usize,
-) -> Option<Vec<usize>> {
+/// `None` if a symbol contains itself. `components` has the indices of those of each
+/// symbol.
+pub(crate) fn components_first(components: &[Vec<usize>]) -> Option<Vec<usize>> {
     let mut named_by = vec![Vec::new(); components.len()];
     let mut missing = vec![0; components.len()];
     for (index, component) in components.iter().enumerate() {
-        for component in component {
-            named_by[index_of(component)].push(index);
+        for &component in component {
+            named_by[component].push(index);
             missing[index] += 1;
         }
     }
@@ -286,17 +283,20 @@ impl SymbolSet {
         }
     }
 
-    /// The position of the first combined symbol that contains itself.
-    pub(crate) fn first_cycle(&self) -> Option<usize> {
-        // Without a cycle this takes no longer for a long chain of symbols.
-        let components: Vec<Vec<usize>> = self
-            .values()
+    /// The positions of the public components of each symbol.
+    pub(crate) fn component_positions(&self) -> Vec<Vec<usize>> {
+        self.values()
             .map(|symbol| {
                 let components = own_symbols(symbol, self).into_iter();
                 components.filter_map(|id| self.position(id)).collect()
             })
-            .collect();
-        if components_first(&components, |&index| index).is_some() {
+            .collect()
+    }
+
+    /// The position of the first combined symbol that contains itself.
+    pub(crate) fn first_cycle(&self) -> Option<usize> {
+        // Without a cycle this takes no longer for a long chain of symbols.
+        if components_first(&self.component_positions()).is_some() {
             return None;
         }
         self.iter().position(|symbol| {

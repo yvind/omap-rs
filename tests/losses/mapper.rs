@@ -7,9 +7,10 @@ use omap::objects::{
     VertexMarks,
 };
 use omap::symbols::{
-    AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
-    Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PatternKind, PointSymbol,
-    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
+    AreaSymbol, ClippingOption, CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle,
+    Element, FillPattern, Framing, FramingMode, Irregularity, JoinStyle, LineSymbol, MidSymbol,
+    OuterDashes, PatternKind, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
+    Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::{Code, Omap, UnitF64};
 
@@ -303,4 +304,29 @@ fn a_line_that_lost_its_symbol_is_reported() {
     assert_warns(&warnings, &["lines without one are read back as areas"]);
     let object = read.objects.values().next();
     assert!(matches!(object, Some(MapObject::Area(_))));
+}
+
+/// Mapper has one type for both, and only the parts tell them apart.
+#[test]
+fn a_combined_symbol_that_is_read_as_the_other_kind_is_reported() {
+    let mut map = empty_map();
+    let part = map.symbol_set.add(LineSymbol::new(code(), "part"));
+    let component = Component::Public(Some(part.into()));
+    let line = CombinedLineSymbol::new(code(), "line").with_component(component);
+    let line = map.symbol_set.add(line);
+    let path = LineString::from(vec![(0., 0.), (5., 0.), (5., 5.)]);
+    add(&mut map, LineObject::new(Some(line.into()), path));
+    assert_warns(&through("omap", &map).1, &[]);
+
+    let mut without_part = map.clone();
+    let _removed = without_part.symbol_set.remove(part);
+    let (read, warnings) = through("omap", &without_part);
+    assert_warns(&warnings, &["are read back as areas"]);
+    let object = read.objects.values().next();
+    assert!(matches!(object, Some(MapObject::Area(_))));
+
+    let component = Component::Public(Some(part.into()));
+    let area = CombinedAreaSymbol::new(code(), "area").with_component(component);
+    map.symbol_set.add(area);
+    assert_warns(&through("omap", &map).1, &["are read back as lines"]);
 }

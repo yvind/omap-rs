@@ -164,12 +164,17 @@ impl SymbolSet {
         }
         let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
 
-        let named = components.iter().flatten().map(|c| c.file_index);
-        if let Some(unknown) = named.max().filter(|&index| index >= symbols.len()) {
+        let named: Vec<Vec<usize>> = components
+            .iter()
+            .map(|components| components.iter().map(|c| c.file_index).collect())
+            .collect();
+        let highest = named.iter().flatten().max();
+        if let Some(&unknown) = highest.filter(|&&index| index >= symbols.len()) {
             return Err(Error::UnknownSymbol(unknown));
         }
 
-        let lines = combined_lines(&symbols, &components).ok_or(crate::Error::Cycle)?;
+        let all: Vec<&Symbol> = symbols.iter().collect();
+        let lines = combined_lines(&all, &named).ok_or(crate::Error::Cycle)?;
         let mut symbol_set = Self::new(name);
         for (symbol, is_line) in symbols.into_iter().zip(lines) {
             let _id = symbol_set.add(match symbol {
@@ -179,6 +184,13 @@ impl SymbolSet {
         }
         symbol_set.resolve_components(components)?;
         Ok(symbol_set)
+    }
+
+    /// Which symbols are combined line symbols once they are written and read back,
+    /// or `None` if one contains itself.
+    pub(in crate::xml) fn combined_lines_when_read(&self) -> Option<Vec<bool>> {
+        let symbols: Vec<_> = self.values().collect();
+        combined_lines(&symbols, &self.component_positions())
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -274,22 +286,19 @@ struct Reaches {
     other: bool,
 }
 
-/// Which of the combined symbols read from a file are combined line symbols, or
-/// `None` if one contains itself.
+/// Which of the combined symbols in a file are combined line symbols, or `None` if
+/// one contains itself.
 ///
-/// The format has one combined symbol type, so every combined symbol is read
-/// as an area symbol. One is a line symbol if it reaches a line and no area. If
-/// it reaches neither there is nothing to tell by: it stays an area, unless a
-/// line symbol names it, which can only name lines. `components` holds each
-/// symbol's public components that name a symbol, by file index.
-fn combined_lines(
-    symbols: &[Symbol],
-    components: &[Vec<UnresolvedComponent>],
-) -> Option<Vec<bool>> {
-    let order = components_first(components, |component| component.file_index)?;
+/// The format has one combined symbol type, so what `symbols` has them as does not
+/// count. One is a line symbol if it reaches a line and no area. If it reaches
+/// neither there is nothing to tell by: it is an area, unless a line symbol names
+/// it, which can only name lines. `components` has the indices of each symbol's
+/// public components.
+fn combined_lines(symbols: &[&Symbol], components: &[Vec<usize>]) -> Option<Vec<bool>> {
+    let order = components_first(components)?;
     let mut reaches = vec![Reaches::default(); symbols.len()];
     for &index in &order {
-        let mut reached = match &symbols[index] {
+        let mut reached = match symbols[index] {
             Symbol::Line(_) => Reaches {
                 line: true,
                 other: false,
@@ -300,26 +309,35 @@ fn combined_lines(
                     .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
                 other: combined.has_private_area(),
             },
+            Symbol::CombinedLine(combined) => Reaches {
+                line: combined.private_components().next().is_some(),
+                other: false,
+            },
             _ => Reaches {
                 line: false,
                 other: true,
             },
         };
-        for component in &components[index] {
-            let part = reaches[component.file_index];
+        for &component in &components[index] {
+            let part = reaches[component];
             reached.line |= part.line;
             reached.other |= part.other;
         }
         reaches[index] = reached;
     }
-    let is_combined = |index: usize| matches!(symbols[index], Symbol::CombinedArea(_));
+    let is_combined = |index: usize| {
+        matches!(
+            symbols[index],
+            Symbol::CombinedArea(_) | Symbol::CombinedLine(_)
+        )
+    };
     let mut lines: Vec<bool> = (0..symbols.len())
         .map(|index| is_combined(index) && reaches[index].line && !reaches[index].other)
         .collect();
     for &index in order.iter().rev().filter(|&&index| is_combined(index)) {
         if lines[index] {
-            for component in &components[index] {
-                lines[component.file_index] |= is_combined(component.file_index);
+            for &component in &components[index] {
+                lines[component] |= is_combined(component);
             }
         }
     }
