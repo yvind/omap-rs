@@ -647,17 +647,12 @@ impl<N: Copy + Eq + std::hash::Hash, T> Saved<N, T> {
     /// # Errors
     ///
     /// Returns an error if two items have the same number.
-    pub(crate) fn into_items<M, E>(self) -> Result<M, E>
-    where
-        M: FromIterator<(N, Arc<T>)>,
-        E: serde::de::Error,
-    {
+    pub(crate) fn into_items<E: serde::de::Error>(self) -> Result<Vec<(N, T)>, E> {
         let numbers: std::collections::HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
         if numbers.len() != self.items.len() {
             return Err(E::custom("two items have the same number"));
         }
-        let items = self.items.into_iter();
-        Ok(items.map(|(n, value)| (n, Arc::new(value))).collect())
+        Ok(self.items)
     }
 }
 
@@ -679,9 +674,12 @@ where
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let saved = Saved::deserialize(deserializer)?;
+        let origin = saved.origin;
+        let items = saved.into_items()?.into_iter();
+        let items = items.map(|(item, value)| (item, Arc::new(value)));
         Ok(Self {
-            origin: saved.origin,
-            items: Arc::new(saved.into_items()?),
+            origin,
+            items: Arc::new(items.collect()),
         })
     }
 }

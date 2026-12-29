@@ -14,12 +14,13 @@ use crate::references::{Live, References as _};
 use crate::symbols::SymbolId;
 use crate::{Changes, Error, Result};
 
-/// An object and its part.
+/// An object and its part. The object can be shared while its part is not, so
+/// moving it to another part does not copy it.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct Placed {
     pub(crate) part: MapPartId,
-    pub(crate) object: MapObject,
+    pub(crate) object: Arc<MapObject>,
 }
 
 /// The number of an object, in the order of `sequence`.
@@ -65,7 +66,7 @@ pub struct ObjectId {
 pub struct MapObjects {
     origin: NonZeroU32,
     /// By the number in their handles. A new object gets a higher one.
-    objects: OrdMap<Number, Arc<Placed>>,
+    objects: OrdMap<Number, Placed>,
 }
 
 impl std::fmt::Debug for MapObjects {
@@ -111,15 +112,13 @@ impl MapObjects {
     /// The object `id` names, with its part.
     fn find(&self, id: ObjectId) -> Option<&Placed> {
         let is_from_here = id.origin == self.origin;
-        let placed = is_from_here.then(|| self.objects.get(&id.number))?;
-        placed.map(Arc::as_ref)
+        is_from_here.then(|| self.objects.get(&id.number))?
     }
 
-    /// The object `id` names, with its part, to change. Copied first if a clone
-    /// shares it.
+    /// The object `id` names, with its part, to change.
     fn find_mut(&mut self, id: ObjectId) -> Option<&mut Placed> {
         self.find(id)?;
-        self.objects.get_mut(&id.number).map(Arc::make_mut)
+        self.objects.get_mut(&id.number)
     }
 
     /// The numbers of the objects that `matches`.
@@ -148,9 +147,9 @@ impl MapObjects {
         Some(&self.find(id)?.object)
     }
 
-    /// The object `id` names, to change.
+    /// The object `id` names, to change. Copied first if a clone shares it.
     pub fn get_mut(&mut self, id: ObjectId) -> Option<&mut MapObject> {
-        Some(&mut self.find_mut(id)?.object)
+        Some(Arc::make_mut(&mut self.find_mut(id)?.object))
     }
 
     /// The part of `id`'s object, or `None` if it was removed.
@@ -162,10 +161,8 @@ impl MapObjects {
     /// See [`crate::Omap::add_object`].
     pub(crate) fn add(&mut self, part: MapPartId, object: impl Into<MapObject>) -> ObjectId {
         let number = self.new_number();
-        let object = object.into();
-        let _none = self
-            .objects
-            .insert(number, Arc::new(Placed { part, object }));
+        let object = Arc::new(object.into());
+        let _none = self.objects.insert(number, Placed { part, object });
         self.id(number)
     }
 
@@ -193,7 +190,7 @@ impl MapObjects {
     pub fn remove(&mut self, id: ObjectId) -> Option<MapObject> {
         self.find(id)?;
         let placed = self.objects.remove(&id.number)?;
-        Some(Arc::unwrap_or_clone(placed).object)
+        Some(Arc::unwrap_or_clone(placed.object))
     }
 
     /// Removes every object. Their handles never resolve again.
@@ -234,7 +231,7 @@ impl MapObjects {
         &self,
     ) -> impl DoubleEndedIterator<Item = Entry<'_, ObjectId, MapObject>> + ExactSizeIterator {
         let objects = self.objects.iter();
-        objects.map(|(number, placed)| Entry::new(self.id(*number), &placed.object))
+        objects.map(|(number, placed)| Entry::new(self.id(*number), &*placed.object))
     }
 
     /// What changed here since `base`, an earlier clone of these objects. See
@@ -262,18 +259,18 @@ impl MapObjects {
         let objects = self.objects.iter();
         objects
             .filter(move |(_, placed)| placed.part == part)
-            .map(|(number, placed)| Entry::new(self.id(*number), &placed.object))
+            .map(|(number, placed)| Entry::new(self.id(*number), &*placed.object))
     }
 
     /// Every object.
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &MapObject> + ExactSizeIterator {
-        self.objects.values().map(|placed| &placed.object)
+        self.objects.values().map(|placed| &*placed.object)
     }
 
     /// Every object, to change.
     pub fn values_mut(&mut self) -> impl ExactSizeIterator<Item = &mut MapObject> {
         let objects = self.objects.iter_mut();
-        objects.map(|(_, placed)| &mut Arc::make_mut(placed).object)
+        objects.map(|(_, placed)| Arc::make_mut(&mut placed.object))
     }
 
     /// Every object in `part`, to change.
@@ -310,7 +307,7 @@ impl MapObjects {
             .into_iter()
             .flatten()
             .filter(move |(number, placed)| matches(number, placed))
-            .map(|(_, placed)| &mut Arc::make_mut(placed).object)
+            .map(|(_, placed)| Arc::make_mut(&mut placed.object))
     }
 
     /// The objects drawn with `symbol`.
@@ -328,7 +325,7 @@ impl MapObjects {
 impl MapObjects {
     /// Every object with its part.
     pub(crate) fn placed(&self) -> impl Iterator<Item = &Placed> {
-        self.objects.values().map(Arc::as_ref)
+        self.objects.values()
     }
 
     /// Moves every object of `from` to `into`.
@@ -369,7 +366,7 @@ impl serde::Serialize for MapObjects {
         let objects = self
             .objects
             .iter()
-            .map(|(number, placed)| (*number, &**placed));
+            .map(|(number, placed)| (*number, placed));
         Saved::new(self.origin, objects).serialize(serializer)
     }
 }
@@ -380,7 +377,7 @@ impl<'de> serde::Deserialize<'de> for MapObjects {
         let saved = Saved::deserialize(deserializer)?;
         Ok(Self {
             origin: saved.origin,
-            objects: saved.into_items()?,
+            objects: saved.into_items()?.into_iter().collect(),
         })
     }
 }

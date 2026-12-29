@@ -215,6 +215,8 @@ fn an_object_moved_to_another_part_is_changed_since_the_clone() -> TestResult {
 
     let part = map.parts.add(omap::parts::MapPart::new("Second"));
     map.move_object(ids[1], part)?;
+    let shared = [&map, &base].map(|map| map.objects.get(ids[1]).expect("is in the map"));
+    assert!(std::ptr::eq(shared[0], shared[1]), "only the part changed");
     let changes = map.objects.changes_since(&base.objects);
 
     assert_eq!(changes.changed, [ids[1]]);
