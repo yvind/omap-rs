@@ -33,7 +33,7 @@ pub(crate) fn random() -> u32 {
 /// A number that is not `taken`, from a counter shared by the process. The counter
 /// starts at a random point, so a number read back with serde, or one from another
 /// process, is given again only by chance.
-pub(crate) fn new_number(taken: impl Fn(&NonZeroU32) -> bool) -> NonZeroU32 {
+fn new_number(taken: impl Fn(&NonZeroU32) -> bool) -> NonZeroU32 {
     static NEXT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(random()));
     loop {
         let number = NonZeroU32::new(NEXT.fetch_add(1, Ordering::Relaxed));
@@ -635,35 +635,14 @@ impl<Id: Handle> ExactSizeIterator for Iter<'_, Id> {}
 
 impl<Id: Handle> std::iter::FusedIterator for Iter<'_, Id> {}
 
-/// The items of a set as they are serialized. This keeps the origin, so handles
-/// saved with the set still resolve. The items are a list, as a format may not
+/// A [`Collection`] as it is serialized. It keeps the origin, so handles saved
+/// with the collection still resolve. The items are a list, as a format may not
 /// keep the order of a map.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct Saved<N, T> {
-    pub(crate) origin: NonZeroU32,
-    items: Vec<(N, T)>,
-}
-
-#[cfg(feature = "serde")]
-impl<N: Copy + Eq + std::hash::Hash, T> Saved<N, T> {
-    pub(crate) fn new(origin: NonZeroU32, items: impl Iterator<Item = (N, T)>) -> Self {
-        let items = items.collect();
-        Self { origin, items }
-    }
-
-    /// The items by their numbers.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if two items have the same number.
-    pub(crate) fn into_items<E: serde::de::Error>(self) -> Result<Vec<(N, T)>, E> {
-        let numbers: std::collections::HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
-        if numbers.len() != self.items.len() {
-            return Err(E::custom("two items have the same number"));
-        }
-        Ok(self.items)
-    }
+struct Repr<Items> {
+    origin: NonZeroU32,
+    items: Items,
 }
 
 #[cfg(feature = "serde")]
@@ -672,24 +651,36 @@ where
     Id::Item: serde::Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let items = self.items.iter().map(|(item, value)| (*item, &**value));
-        Saved::new(self.origin, items).serialize(serializer)
+        let items: Vec<(NonZeroU32, &Id::Item)> = self
+            .items
+            .iter()
+            .map(|(item, value)| (*item, &**value))
+            .collect();
+        let origin = self.origin;
+        Repr { origin, items }.serialize(serializer)
     }
 }
 
+/// Refuses two items with the same number.
 #[cfg(feature = "serde")]
 impl<'de, Id: Handle> serde::Deserialize<'de> for Collection<Id>
 where
     Id::Item: serde::Deserialize<'de>,
 {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let saved = Saved::deserialize(deserializer)?;
-        let origin = saved.origin;
-        let items = saved.into_items()?.into_iter();
-        let items = items.map(|(item, value)| (item, Arc::new(value)));
+        let Repr { origin, items } =
+            Repr::<Vec<(NonZeroU32, Id::Item)>>::deserialize(deserializer)?;
+        let len = items.len();
+        let items: Items<Id::Item> = items
+            .into_iter()
+            .map(|(item, value)| (item, Arc::new(value)))
+            .collect();
+        if items.len() != len {
+            return Err(serde::de::Error::custom("two items have the same number"));
+        }
         Ok(Self {
             origin,
-            items: Arc::new(items.collect()),
+            items: Arc::new(items),
         })
     }
 }
