@@ -117,4 +117,11 @@ fn handles_resolve_after_a_serde_round_trip() {
         .add_object_to(a, point(5.))
         .expect("the part is in the map");
     assert!(added != in_a && added != in_b, "no handle is issued twice");
+
+    let mut later = serde_json::to_value(&map).expect("serializes");
+    later["objects"]["items"][1][0]["sequence"] = 1_000_000.into();
+    let mut read: Omap = serde_json::from_value(later).expect("deserializes");
+    let added = read.add_object(point(5.));
+    let last = read.objects.iter().next_back().expect("has objects");
+    assert_eq!(last.id(), added, "a new object goes last");
 }

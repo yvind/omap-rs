@@ -17,45 +17,39 @@
 use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock};
 
 use indexmap::IndexMap;
 
 use crate::{Error, Result};
 use sealed::RawHandle as _;
 
-/// The last number given to an item or a collection, shared by the process. It
-/// starts at a random point, so a number read back with serde is given again only
-/// by chance.
-fn last_number() -> &'static AtomicU32 {
-    static LAST: OnceLock<AtomicU32> = OnceLock::new();
-    LAST.get_or_init(|| {
-        use std::hash::BuildHasher as _;
-        // The lower half, so that the numbers of a map go up and do not start over.
-        AtomicU32::new(std::hash::RandomState::new().hash_one(0_u8) as u32 >> 1)
-    })
+/// 32 random bits.
+pub(crate) fn random() -> u32 {
+    use std::hash::BuildHasher as _;
+    std::hash::RandomState::new().hash_one(0_u8) as u32
 }
 
-/// A number that is not `taken`, higher than those given before.
+/// A number that is not `taken`, from a counter shared by the process. The counter
+/// starts at a random point, so a number read back with serde, or one from another
+/// process, is given again only by chance.
 pub(crate) fn new_number(taken: impl Fn(&NonZeroU32) -> bool) -> NonZeroU32 {
+    static NEXT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new(random()));
     loop {
-        let number = last_number()
-            .fetch_add(1, Ordering::Relaxed)
-            .wrapping_add(1);
-        // One read back with serde can be taken.
-        if let Some(number) = NonZeroU32::new(number).filter(|number| !taken(number)) {
+        let number = NonZeroU32::new(NEXT.fetch_add(1, Ordering::Relaxed));
+        if let Some(number) = number.filter(|number| !taken(number)) {
             return number;
         }
     }
 }
 
-/// What a handle holds. Every set uses this key type.
+/// What a handle to an item of a [`Collection`] holds.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Key {
     /// The collection that issued it. Clones of a collection share it.
-    pub(crate) origin: NonZeroU32,
-    pub(crate) item: NonZeroU32,
+    origin: NonZeroU32,
+    item: NonZeroU32,
 }
 
 /// The traits behind [`Handle`] and [`Kind`]. They are public so they can
@@ -636,34 +630,31 @@ impl<Id: Handle> std::iter::FusedIterator for Iter<'_, Id> {}
 /// keep the order of a map.
 #[cfg(feature = "serde")]
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct Saved<T> {
+pub(crate) struct Saved<N, T> {
     pub(crate) origin: NonZeroU32,
-    items: Vec<(NonZeroU32, T)>,
+    items: Vec<(N, T)>,
 }
 
 #[cfg(feature = "serde")]
-impl<T> Saved<T> {
-    pub(crate) fn new(origin: NonZeroU32, items: impl Iterator<Item = (NonZeroU32, T)>) -> Self {
+impl<N: Copy + Eq + std::hash::Hash, T> Saved<N, T> {
+    pub(crate) fn new(origin: NonZeroU32, items: impl Iterator<Item = (N, T)>) -> Self {
         let items = items.collect();
         Self { origin, items }
     }
 
-    /// The items by their numbers. Items added later get higher ones.
+    /// The items by their numbers.
     ///
     /// # Errors
     ///
     /// Returns an error if two items have the same number.
     pub(crate) fn into_items<M, E>(self) -> Result<M, E>
     where
-        M: FromIterator<(NonZeroU32, Arc<T>)>,
+        M: FromIterator<(N, Arc<T>)>,
         E: serde::de::Error,
     {
         let numbers: std::collections::HashSet<_> = self.items.iter().map(|(n, _)| *n).collect();
         if numbers.len() != self.items.len() {
             return Err(E::custom("two items have the same number"));
-        }
-        if let Some(highest) = numbers.into_iter().max() {
-            last_number().fetch_max(highest.get(), Ordering::Relaxed);
         }
         let items = self.items.into_iter();
         Ok(items.map(|(n, value)| (n, Arc::new(value))).collect())

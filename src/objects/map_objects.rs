@@ -1,5 +1,6 @@
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock};
 
 use imbl::OrdMap;
 use imbl::ordmap::DiffItem;
@@ -7,7 +8,7 @@ use imbl::ordmap::DiffItem;
 use super::MapObject;
 #[cfg(feature = "serde")]
 use crate::collection::Saved;
-use crate::collection::{Entry, Key, handles, new_number};
+use crate::collection::{Entry, new_number, random};
 use crate::parts::{MapPartId, MapParts};
 use crate::references::{Live, References as _};
 use crate::symbols::SymbolId;
@@ -21,10 +22,29 @@ pub(crate) struct Placed {
     pub(crate) object: MapObject,
 }
 
-handles! {
-    /// A handle to an object in [`MapObjects`]. It stays valid when the object
-    /// moves to another part.
-    ObjectId => [];
+/// The number of an object, in the order of `sequence`.
+///
+/// `sequence` goes on from the last object of the map, so two processes that go on
+/// from the same map give the same ones. `writer` is a random number of the process,
+/// which tells their objects apart.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+struct Number {
+    sequence: u32,
+    writer: u32,
+}
+
+/// A handle to an object in [`MapObjects`]. It stays valid when the object
+/// moves to another part.
+///
+/// Stops resolving once what it names is removed, and resolves in no
+/// other map.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ObjectId {
+    /// The set that issued it. Clones of a set share it.
+    origin: NonZeroU32,
+    number: Number,
 }
 
 /// The map's objects, in the order they were added in. Each object is in one of
@@ -45,7 +65,7 @@ handles! {
 pub struct MapObjects {
     origin: NonZeroU32,
     /// By the number in their handles. A new object gets a higher one.
-    objects: OrdMap<NonZeroU32, Arc<Placed>>,
+    objects: OrdMap<Number, Arc<Placed>>,
 }
 
 impl std::fmt::Debug for MapObjects {
@@ -64,15 +84,34 @@ impl MapObjects {
     }
 
     /// The handle of the object with this number.
-    fn id(&self, item: NonZeroU32) -> ObjectId {
+    fn id(&self, number: Number) -> ObjectId {
         let origin = self.origin;
-        ObjectId(Key { origin, item })
+        ObjectId { origin, number }
+    }
+
+    /// The number of the next object. No other object gets it, not even in a clone.
+    fn new_number(&self) -> Number {
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        static WRITER: LazyLock<u32> = LazyLock::new(random);
+        if let Some((last, _)) = self.objects.get_max() {
+            LAST.fetch_max(last.sequence, Ordering::Relaxed);
+        }
+        loop {
+            let number = Number {
+                sequence: LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+                writer: *WRITER,
+            };
+            // Only if a map read with serde had the highest number there is.
+            if !self.objects.contains_key(&number) {
+                return number;
+            }
+        }
     }
 
     /// The object `id` names, with its part.
     fn find(&self, id: ObjectId) -> Option<&Placed> {
-        let is_from_here = id.0.origin == self.origin;
-        let placed = is_from_here.then(|| self.objects.get(&id.0.item))?;
+        let is_from_here = id.origin == self.origin;
+        let placed = is_from_here.then(|| self.objects.get(&id.number))?;
         placed.map(Arc::as_ref)
     }
 
@@ -80,13 +119,13 @@ impl MapObjects {
     /// shares it.
     fn find_mut(&mut self, id: ObjectId) -> Option<&mut Placed> {
         self.find(id)?;
-        self.objects.get_mut(&id.0.item).map(Arc::make_mut)
+        self.objects.get_mut(&id.number).map(Arc::make_mut)
     }
 
     /// The numbers of the objects that `matches`.
-    fn numbers(&self, matches: impl Fn(&Placed) -> bool) -> Vec<NonZeroU32> {
+    fn numbers(&self, matches: impl Fn(&Placed) -> bool) -> Vec<Number> {
         let matching = self.objects.iter().filter(|(_, placed)| matches(placed));
-        matching.map(|(item, _)| *item).collect()
+        matching.map(|(number, _)| *number).collect()
     }
 
     /// The number of objects.
@@ -122,10 +161,12 @@ impl MapObjects {
     /// Adds an object to `part`, which the caller has checked is in the map.
     /// See [`crate::Omap::add_object`].
     pub(crate) fn add(&mut self, part: MapPartId, object: impl Into<MapObject>) -> ObjectId {
-        let item = new_number(|item| self.objects.contains_key(item));
+        let number = self.new_number();
         let object = object.into();
-        let _none = self.objects.insert(item, Arc::new(Placed { part, object }));
-        self.id(item)
+        let _none = self
+            .objects
+            .insert(number, Arc::new(Placed { part, object }));
+        self.id(number)
     }
 
     /// Replaces `id`'s object and returns the old one. The kind may change.
@@ -151,7 +192,7 @@ impl MapObjects {
     /// Removes and returns `id`'s object.
     pub fn remove(&mut self, id: ObjectId) -> Option<MapObject> {
         self.find(id)?;
-        let placed = self.objects.remove(&id.0.item)?;
+        let placed = self.objects.remove(&id.number)?;
         Some(Arc::unwrap_or_clone(placed).object)
     }
 
@@ -193,7 +234,7 @@ impl MapObjects {
         &self,
     ) -> impl DoubleEndedIterator<Item = Entry<'_, ObjectId, MapObject>> + ExactSizeIterator {
         let objects = self.objects.iter();
-        objects.map(|(item, placed)| Entry::new(self.id(*item), &placed.object))
+        objects.map(|(number, placed)| Entry::new(self.id(*number), &placed.object))
     }
 
     /// What changed here since `base`, an earlier clone of these objects. See
@@ -203,9 +244,11 @@ impl MapObjects {
         let mut changes = Changes::default();
         for item in base.objects.diff(&self.objects) {
             match item {
-                DiffItem::Add(item, _) => changes.added.push(self.id(*item)),
-                DiffItem::Update { new: (item, _), .. } => changes.changed.push(self.id(*item)),
-                DiffItem::Remove(item, _) => changes.removed.push(base.id(*item)),
+                DiffItem::Add(number, _) => changes.added.push(self.id(*number)),
+                DiffItem::Update {
+                    new: (number, _), ..
+                } => changes.changed.push(self.id(*number)),
+                DiffItem::Remove(number, _) => changes.removed.push(base.id(*number)),
             }
         }
         changes
@@ -219,7 +262,7 @@ impl MapObjects {
         let objects = self.objects.iter();
         objects
             .filter(move |(_, placed)| placed.part == part)
-            .map(|(item, placed)| Entry::new(self.id(*item), &placed.object))
+            .map(|(number, placed)| Entry::new(self.id(*number), &placed.object))
     }
 
     /// Every object.
@@ -254,19 +297,19 @@ impl MapObjects {
         matches: impl Fn(ObjectId, &Placed) -> bool,
     ) -> impl Iterator<Item = &mut MapObject> {
         let origin = self.origin;
-        let matches = move |item: &NonZeroU32, placed: &Placed| {
-            let item = *item;
-            matches(ObjectId(Key { origin, item }), placed)
+        let matches = move |number: &Number, placed: &Placed| {
+            let number = *number;
+            matches(ObjectId { origin, number }, placed)
         };
         let any = self
             .objects
             .iter()
-            .any(|(item, placed)| matches(item, placed));
+            .any(|(number, placed)| matches(number, placed));
         let objects = any.then(|| self.objects.iter_mut());
         objects
             .into_iter()
             .flatten()
-            .filter(move |(item, placed)| matches(item, placed))
+            .filter(move |(number, placed)| matches(number, placed))
             .map(|(_, placed)| &mut Arc::make_mut(placed).object)
     }
 
@@ -290,30 +333,30 @@ impl MapObjects {
 
     /// Moves every object of `from` to `into`.
     pub(crate) fn move_all(&mut self, from: MapPartId, into: MapPartId) {
-        for item in self.numbers(|placed| placed.part == from) {
-            self.move_to(self.id(item), into);
+        for number in self.numbers(|placed| placed.part == from) {
+            self.move_to(self.id(number), into);
         }
     }
 
     /// Removes and returns every object of `part`.
     pub(crate) fn remove_in(&mut self, part: MapPartId) -> Vec<MapObject> {
         let numbers = self.numbers(|placed| placed.part == part);
-        let ids = numbers.into_iter().map(|item| self.id(item));
+        let ids = numbers.into_iter().map(|number| self.id(number));
         let ids: Vec<_> = ids.collect();
         ids.into_iter().filter_map(|id| self.remove(id)).collect()
     }
 
     /// Removes every object whose part is not in `parts`.
     pub(crate) fn remove_outside(&mut self, parts: &MapParts) {
-        for item in self.numbers(|placed| !parts.contains(placed.part)) {
-            let _dropped = self.objects.remove(&item);
+        for number in self.numbers(|placed| !parts.contains(placed.part)) {
+            let _dropped = self.objects.remove(&number);
         }
     }
 
     /// Removes references to missing symbols.
     pub(crate) fn prune(&mut self, live: &Live) {
-        for item in self.numbers(|placed| placed.object.dangles(live)) {
-            if let Some(object) = self.get_mut(self.id(item)) {
+        for number in self.numbers(|placed| placed.object.dangles(live)) {
+            if let Some(object) = self.get_mut(self.id(number)) {
                 object.prune(live);
             }
         }
@@ -323,7 +366,10 @@ impl MapObjects {
 #[cfg(feature = "serde")]
 impl serde::Serialize for MapObjects {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let objects = self.objects.iter().map(|(item, placed)| (*item, &**placed));
+        let objects = self
+            .objects
+            .iter()
+            .map(|(number, placed)| (*number, &**placed));
         Saved::new(self.origin, objects).serialize(serializer)
     }
 }
