@@ -21,7 +21,7 @@ impl RectangleObject {
     ) -> Result<()> {
         let radius = self
             .symbol
-            .and_then(|id| symbol_set.rectangle_symbol(id))
+            .and_then(|id| symbol_set.get(id))
             .map_or(0., |symbol| symbol.corner_radius.get());
         let line = LineObject {
             tags: self.tags.clone(),

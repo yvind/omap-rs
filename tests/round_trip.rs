@@ -486,7 +486,7 @@ fn writing_and_reading_allow_the_same_nesting() {
             });
         }
         let mut map = omap::Omap::new(omap::Standard::Isom15000.scale_denominator());
-        map.symbol_set.add_point_symbol(point);
+        map.symbol_set.add(point);
         let mut written = Vec::new();
         omap::xml::write(&map, &mut written).map(|_warnings| written)
     };
@@ -535,7 +535,7 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
         },
         color: omap::colors::SymbolColor::RegistrationBlack,
     });
-    let label = map.symbol_set.add_text_symbol(label);
+    let label = map.symbol_set.add(label);
 
     let mut out = Vec::new();
     omap::xml::write(&map, &mut out).expect("writes");
@@ -548,6 +548,6 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");
     };
-    let label = map.symbol_set.text_symbol(label).expect("was added");
+    let label = map.symbol_set.get(label).expect("was added");
     assert_eq!(text.framing, label.framing);
 }

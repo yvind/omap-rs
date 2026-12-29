@@ -181,7 +181,7 @@ pub(crate) fn warn_about_alignment(
     warnings: &mut Warnings,
 ) {
     let used: HashSet<SymbolId> = objects.iter().filter_map(MapObject::symbol).collect();
-    for symbol in symbols.iter() {
+    for symbol in symbols {
         let alignment = numbers.text_alignment.get(&symbol.id());
         if alignment.is_some_and(|alignment| *alignment != UNUSED_ALIGNMENT)
             && !used.contains(&symbol.id())
@@ -225,7 +225,7 @@ impl TextVariant {
 /// The variants the text objects of each text symbol need, most needed first.
 pub(super) fn text_variants(map: &Omap) -> HashMap<SymbolId, Vec<TextVariant>> {
     let mut counts: HashMap<SymbolId, Vec<(TextVariant, usize)>> = HashMap::new();
-    for object in map.iter_all_objects() {
+    for object in map.objects.values() {
         let MapObject::Text(text) = object else {
             continue;
         };

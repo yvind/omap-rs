@@ -1,7 +1,8 @@
-slotmap::new_key_type! {
-    /// The arena slot a symbol handle names.
-    pub(crate) struct SymbolKey;
-}
+use super::{
+    AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, RectangleSymbol,
+    Symbol, TextSymbol,
+};
+use crate::collection::{handles, kinds, resolves_to};
 
 /// The kind of a symbol.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -23,86 +24,70 @@ pub enum SymbolKind {
     CombinedLine,
 }
 
-/// Widening a typed handle is infallible. Narrowing a [`crate::symbols::SymbolRef`]
-/// checks the kind of the referenced symbol.
-macro_rules! symbol_ids {
-    ($(
-        $(#[$meta:meta])*
-        $name:ident($($kind:ident),+ $(,)?) => [$($wider:ident),* $(,)?];
-    )+) => {
-        $(
-            $(#[$meta])*
-            ///
-            /// Stops resolving once the symbol is removed, and is meaningless
-            /// against any other [`crate::Omap`].
-            #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-            #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-            pub struct $name(pub(crate) SymbolKey);
-
-            $(
-                impl From<$name> for $wider {
-                    fn from(value: $name) -> Self {
-                        Self(value.0)
-                    }
-                }
-            )*
-
-            impl TryFrom<crate::symbols::SymbolRef<'_>> for $name {
-                type Error = crate::Error;
-
-                fn try_from(value: crate::symbols::SymbolRef<'_>) -> crate::Result<Self> {
-                    const EXPECTED: &[SymbolKind] = &[$(SymbolKind::$kind),+];
-                    let found = value.kind();
-                    if EXPECTED.contains(&found) {
-                        Ok(Self(value.id().0))
-                    } else {
-                        Err(crate::Error::SymbolKindMismatch {
-                            expected: EXPECTED,
-                            found,
-                        })
-                    }
-                }
-            }
-        )+
-    };
-}
-
-symbol_ids! {
-    /// A handle to a symbol of any kind in a [`crate::symbols::SymbolSet`].
-    SymbolId(Line, Area, Point, Text, Rectangle, CombinedArea, CombinedLine) => [];
+handles! {
+    /// A handle to a symbol of any kind.
+    SymbolId => [];
 
     /// A handle to the symbol used to render a path object: a line, an area, or
     /// either combined form.
-    PathSymbolId(Line, Area, CombinedLine, CombinedArea) => [SymbolId];
+    PathSymbolId => [SymbolId];
 
     /// A handle to the symbol used to render a line object: a
     /// [`crate::symbols::LineSymbol`] or a
     /// [`crate::symbols::CombinedLineSymbol`].
-    LinePathSymbolId(Line, CombinedLine) => [PathSymbolId, SymbolId];
+    LinePathSymbolId => [PathSymbolId, SymbolId];
 
     /// A handle to the symbol used to render an area object: an
     /// [`crate::symbols::AreaSymbol`] or a
     /// [`crate::symbols::CombinedAreaSymbol`].
-    AreaPathSymbolId(Area, CombinedArea) => [PathSymbolId, SymbolId];
+    AreaPathSymbolId => [PathSymbolId, SymbolId];
 
     /// A handle to a [`crate::symbols::PointSymbol`].
-    PointSymbolId(Point) => [SymbolId];
+    PointSymbolId => [SymbolId];
 
     /// A handle to a [`crate::symbols::TextSymbol`].
-    TextSymbolId(Text) => [SymbolId];
+    TextSymbolId => [SymbolId];
 
     /// A handle to a [`crate::symbols::RectangleSymbol`].
-    RectangleSymbolId(Rectangle) => [SymbolId];
+    RectangleSymbolId => [SymbolId];
 
     /// A handle to a [`crate::symbols::LineSymbol`].
-    LineSymbolId(Line) => [LinePathSymbolId, PathSymbolId, SymbolId];
+    LineSymbolId => [LinePathSymbolId, PathSymbolId, SymbolId];
 
     /// A handle to a [`crate::symbols::CombinedLineSymbol`].
-    CombinedLineSymbolId(CombinedLine) => [LinePathSymbolId, PathSymbolId, SymbolId];
+    CombinedLineSymbolId => [LinePathSymbolId, PathSymbolId, SymbolId];
 
     /// A handle to an [`crate::symbols::AreaSymbol`].
-    AreaSymbolId(Area) => [AreaPathSymbolId, PathSymbolId, SymbolId];
+    AreaSymbolId => [AreaPathSymbolId, PathSymbolId, SymbolId];
 
     /// A handle to a [`crate::symbols::CombinedAreaSymbol`].
-    CombinedAreaSymbolId(CombinedArea) => [AreaPathSymbolId, PathSymbolId, SymbolId];
+    CombinedAreaSymbolId => [AreaPathSymbolId, PathSymbolId, SymbolId];
+}
+
+resolves_to! {
+    SymbolId: Symbol => Symbol, symbol => symbol;
+    PathSymbolId: Symbol => Symbol,
+        symbol @ (Symbol::Line(_) | Symbol::Area(_) | Symbol::CombinedLine(_) | Symbol::CombinedArea(_)) => symbol;
+    LinePathSymbolId: Symbol => Symbol,
+        symbol @ (Symbol::Line(_) | Symbol::CombinedLine(_)) => symbol;
+    AreaPathSymbolId: Symbol => Symbol,
+        symbol @ (Symbol::Area(_) | Symbol::CombinedArea(_)) => symbol;
+    PointSymbolId: Symbol => PointSymbol, Symbol::Point(symbol) => symbol;
+    TextSymbolId: Symbol => TextSymbol, Symbol::Text(symbol) => symbol;
+    RectangleSymbolId: Symbol => RectangleSymbol, Symbol::Rectangle(symbol) => symbol;
+    LineSymbolId: Symbol => LineSymbol, Symbol::Line(symbol) => symbol;
+    AreaSymbolId: Symbol => AreaSymbol, Symbol::Area(symbol) => symbol;
+    CombinedLineSymbolId: Symbol => CombinedLineSymbol, Symbol::CombinedLine(symbol) => symbol;
+    CombinedAreaSymbolId: Symbol => CombinedAreaSymbol, Symbol::CombinedArea(symbol) => symbol;
+}
+
+kinds! {
+    Symbol => SymbolId;
+    PointSymbol => PointSymbolId;
+    TextSymbol => TextSymbolId;
+    RectangleSymbol => RectangleSymbolId;
+    LineSymbol => LineSymbolId;
+    AreaSymbol => AreaSymbolId;
+    CombinedLineSymbol => CombinedLineSymbolId;
+    CombinedAreaSymbol => CombinedAreaSymbolId;
 }

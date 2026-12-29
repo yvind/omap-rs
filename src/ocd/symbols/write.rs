@@ -136,7 +136,7 @@ fn number_symbols(
     let mut numbers = Numbers::default();
     let mut own_number = HashMap::new();
     let mut renumbered = Vec::new();
-    for entry in symbols.iter() {
+    for entry in symbols {
         let code = entry.common().code;
         let preferred = number_of(code);
         if numbers.given.insert(preferred) {
@@ -179,7 +179,7 @@ pub(crate) fn write_symbols(
         numbers,
         own_number,
     };
-    for entry in symbols.iter() {
+    for entry in symbols {
         let id = entry.id();
         let number = writer.own_number[&id];
         let common = entry.common();
@@ -189,7 +189,7 @@ pub(crate) fn write_symbols(
         if common.is_helper_symbol {
             writer.warnings.map(Issue::HelperSymbols);
         }
-        let item = match entry.symbol() {
+        let item = match entry.value() {
             Symbol::Point(point) => writer.point_symbol(number, common, point)?,
             Symbol::Line(line) => writer.line_symbol(number, common, LineParts::single(line))?,
             Symbol::Area(area) => writer.area_symbol(number, common, area, None)?,
@@ -225,7 +225,7 @@ pub(crate) fn write_symbols(
 }
 
 fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().filter_map(|part| match part {
+    let parts = combined.components.iter().filter_map(|part| match part {
         Component::Public(id) => id.map(|id| Part::Public(id.into())),
         Component::Private(AreaOrLineSymbol::Area(area)) => Some(Part::Area(area)),
         Component::Private(AreaOrLineSymbol::Line(line)) => Some(Part::Line(line)),
@@ -234,7 +234,7 @@ fn parts_of_area(combined: &CombinedAreaSymbol) -> Vec<Part<'_>> {
 }
 
 fn parts_of_line(combined: &CombinedLineSymbol) -> Vec<Part<'_>> {
-    let parts = combined.components().filter_map(|part| match part {
+    let parts = combined.components.iter().filter_map(|part| match part {
         Component::Public(id) => id.map(|id| Part::Public(id.into())),
         Component::Private(line) => Some(Part::Line(line)),
     });
@@ -245,7 +245,7 @@ fn parts_of_line(combined: &CombinedLineSymbol) -> Vec<Part<'_>> {
 fn one_line<'a>(parts: &[Part<'a>], symbols: &'a SymbolSet) -> Option<LineParts<'a>> {
     let lines = parts.iter().map(|part| match part {
         Part::Line(line) => Some(*line),
-        Part::Public(id) => match symbols.get(*id)?.symbol() {
+        Part::Public(id) => match symbols.get(*id)? {
             Symbol::Line(line) => Some(&**line),
             _ => None,
         },
@@ -262,7 +262,7 @@ fn area_with_border<'a, 'p>(
 ) -> Option<(&'a AreaSymbol, Option<&'p Part<'a>>)> {
     let area_of = |part: &Part<'a>| match part {
         Part::Area(area) => Some(*area),
-        Part::Public(id) => match symbols.get(*id)?.symbol() {
+        Part::Public(id) => match symbols.get(*id)? {
             Symbol::Area(area) => Some(&**area),
             _ => None,
         },
@@ -270,7 +270,7 @@ fn area_with_border<'a, 'p>(
     };
     let is_border = |part: &Part<'a>| match part {
         Part::Line(_) => true,
-        Part::Public(id) => match symbols.get(*id).map(|symbol| symbol.symbol()) {
+        Part::Public(id) => match symbols.get(*id) {
             Some(Symbol::Line(_)) => true,
             // Only if it is written as one line symbol, under its own number.
             Some(Symbol::CombinedLine(combined)) => {

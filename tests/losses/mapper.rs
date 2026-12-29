@@ -7,9 +7,10 @@ use omap::objects::{
     VertexMarks,
 };
 use omap::symbols::{
-    AreaSymbol, ClippingOption, DashStyle, Element, FillPattern, Framing, FramingMode,
-    Irregularity, JoinStyle, LineSymbol, MidSymbol, OuterDashes, PatternKind, PointSymbol,
-    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
+    AreaSymbol, ClippingOption, CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle,
+    Element, FillPattern, Framing, FramingMode, Irregularity, JoinStyle, LineSymbol, MidSymbol,
+    OuterDashes, PatternKind, PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards,
+    Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::{Code, Omap, UnitF64};
 
@@ -42,7 +43,7 @@ fn the_layout_of_text_that_mapper_lacks_is_left_out() {
     object.h_align = HorizontalAlign::Justified;
     let (map, warnings) = through("omap", &map_with(object));
     assert_warns(&warnings, &["cannot justify text"]);
-    let Some(MapObject::Text(object)) = map.iter_all_objects().next() else {
+    let Some(MapObject::Text(object)) = map.objects.values().next() else {
         panic!("no text");
     };
     assert_eq!(object.h_align, HorizontalAlign::Left);
@@ -79,8 +80,8 @@ fn framing_that_mapper_lacks_is_left_out() {
 
     let mut map = empty_map();
     let mut text = text;
-    text.framing_symbol = Some(map.symbol_set.add_point_symbol(point()));
-    map.symbol_set.add_text_symbol(text);
+    text.framing_symbol = Some(map.symbol_set.add(point()));
+    map.symbol_set.add(text);
     assert_warns(&through("omap", &map).1, &["text with a point symbol"]);
 }
 
@@ -122,7 +123,7 @@ fn a_rectangle_becomes_a_closed_line() {
             numbering: None,
         });
         let mut map = empty_map();
-        let symbol = map.symbol_set.add_rectangle_symbol(symbol);
+        let symbol = map.symbol_set.add(symbol);
         let mut rectangle = RectangleObject::new(Some(symbol), Coord::zero(), mm(20.), mm(10.), 0.);
         let _old = rectangle.tags.insert("key".to_owned(), String::new());
         add(&mut map, rectangle);
@@ -132,7 +133,7 @@ fn a_rectangle_becomes_a_closed_line() {
             &warnings,
             &["written as a line symbol", "grids in rectangles"],
         );
-        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Line(line)) = map.objects.values().next() else {
             panic!("no line");
         };
         assert!(line.symbol.is_some());
@@ -168,7 +169,7 @@ fn text_along_a_path_becomes_straight() {
         object.h_align = h_align;
         let (map, warnings) = through("omap", &map_with(object));
         assert_warns(&warnings, &["text along a path"]);
-        let Some(MapObject::Text(text)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Text(text)) = map.objects.values().next() else {
             panic!("no text");
         };
         assert_eq!(text.geometry, TextGeometry::SingleAnchor(anchor.into()));
@@ -240,17 +241,15 @@ fn a_corner_or_dash_point_alone_becomes_a_dash_point() {
         let mut path = BezierPath::from(LineString::from(vec![(0., 0.), (1., 0.)]));
         assert!(path.set_vertex_marks(0, marks));
         let mut map = map_with(LineObject::new(None, path));
-        let symbol = map
-            .symbol_set
-            .add_line_symbol(LineSymbol::new(code(), "line"));
-        for object in map.iter_all_objects_mut() {
+        let symbol = map.symbol_set.add(LineSymbol::new(code(), "line"));
+        for object in map.objects.values_mut() {
             if let MapObject::Line(line) = object {
                 line.symbol = Some(symbol.into());
             }
         }
         let (map, warnings) = through("omap", &map);
         assert_warns(&warnings, expected);
-        let Some(MapObject::Line(line)) = map.iter_all_objects().next() else {
+        let Some(MapObject::Line(line)) = map.objects.values().next() else {
             panic!("no line");
         };
         let read = line.geometry.vertex_marks();
@@ -284,9 +283,50 @@ fn a_multiplied_color_covers_those_below_it() {
     let mut map = empty_map();
     let mut color = MixedColor::new("Blue", Vec::new());
     color.blend_mode = BlendMode::Multiply;
-    let _id = map.color_set.push(color);
+    let _id = map.color_set.add(color);
     let (read, warnings) = through("omap", &map);
     assert_warns(&warnings, &["cannot multiply colors"]);
     let color = read.color_set.values().next().expect("is kept");
     assert_eq!(color.blend_mode(), BlendMode::Normal);
+}
+
+/// Mapper has one type for both.
+#[test]
+fn a_line_that_lost_its_symbol_is_reported() {
+    let mut map = empty_map();
+    let symbol = map.symbol_set.add(LineSymbol::new(code(), "line"));
+    let path = LineString::from(vec![(0., 0.), (5., 0.), (5., 5.)]);
+    add(&mut map, LineObject::new(Some(symbol.into()), path));
+    assert_warns(&through("omap", &map).1, &[]);
+
+    let _removed = map.symbol_set.remove(symbol);
+    let (read, warnings) = through("omap", &map);
+    assert_warns(&warnings, &["lines without one are read back as areas"]);
+    let object = read.objects.values().next();
+    assert!(matches!(object, Some(MapObject::Area(_))));
+}
+
+/// Mapper has one type for both, and only the parts tell them apart.
+#[test]
+fn a_combined_symbol_that_is_read_as_the_other_kind_is_reported() {
+    let mut map = empty_map();
+    let part = map.symbol_set.add(LineSymbol::new(code(), "part"));
+    let component = Component::Public(Some(part.into()));
+    let line = CombinedLineSymbol::new(code(), "line").with_component(component);
+    let line = map.symbol_set.add(line);
+    let path = LineString::from(vec![(0., 0.), (5., 0.), (5., 5.)]);
+    add(&mut map, LineObject::new(Some(line.into()), path));
+    assert_warns(&through("omap", &map).1, &[]);
+
+    let mut without_part = map.clone();
+    let _removed = without_part.symbol_set.remove(part);
+    let (read, warnings) = through("omap", &without_part);
+    assert_warns(&warnings, &["are read back as areas"]);
+    let object = read.objects.values().next();
+    assert!(matches!(object, Some(MapObject::Area(_))));
+
+    let component = Component::Public(Some(part.into()));
+    let area = CombinedAreaSymbol::new(code(), "area").with_component(component);
+    map.symbol_set.add(area);
+    assert_warns(&through("omap", &map).1, &["are read back as lines"]);
 }

@@ -49,7 +49,7 @@ impl ColorSet {
         let mut by_priority = HashMap::new();
         let mut unresolved = Vec::new();
         for (index, (priority, color, components)) in read {
-            let id = color_set.push(color);
+            let id = color_set.add(color);
             file_colors.0[index] = Some(id);
             by_priority.entry(priority).or_insert(id);
             unresolved.push((id, components));
@@ -61,7 +61,7 @@ impl ColorSet {
                     let color = by_priority.get(&usize::try_from(priority).ok()?)?;
                     Some(ColorComponent {
                         factor: UnitF64::clamped_from(factor),
-                        color: color_set.get(*color)?.as_spot()?,
+                        color: color_set.narrow(*color)?,
                     })
                 })
                 .collect();
@@ -285,7 +285,7 @@ impl MixedColor {
             .components
             .iter()
             .filter_map(|component| {
-                let priority = color_set.priority_of(component.color.into())?;
+                let priority = color_set.position(component.color)?;
                 Some((component.factor, priority))
             })
             .collect();
@@ -319,7 +319,7 @@ impl SymbolColor {
     /// The number that the file has for this color.
     pub(in crate::xml) fn to_index(self, colors: &ColorSet) -> i32 {
         match self {
-            Self::Color(id) => colors.priority_of(id).map_or(-1, |place| place as i32),
+            Self::Color(id) => colors.position(id).map_or(-1, |place| place as i32),
             Self::RegistrationBlack => -900,
             Self::NoColor => -1,
         }
@@ -582,11 +582,11 @@ mod tests {
         ] {
             let mut color = SpotColor::new("Spot", "S", cmyk);
             color.values = values;
-            let _id = colors.push(color);
+            let _id = colors.add(color);
         }
         let spot = colors
-            .find_by_priority(0)
-            .and_then(|entry| entry.as_spot())
+            .at(0)
+            .and_then(|entry| entry.narrow())
             .expect("the first color is a spot color");
         for values in [
             MixedColorValues::Both {
@@ -615,7 +615,7 @@ mod tests {
                 }],
             );
             color.values = values;
-            let _id = colors.push(color);
+            let _id = colors.add(color);
         }
 
         let mut writer = Writer::new(Vec::new());
@@ -634,9 +634,7 @@ mod tests {
                         mixed
                             .components
                             .iter()
-                            .map(|component| {
-                                (component.factor, set.priority_of(component.color.into()))
-                            })
+                            .map(|component| (component.factor, set.position(component.color)))
                             .collect::<Vec<_>>()
                     };
                     assert_eq!(components(&colors, written), components(&parsed, read));

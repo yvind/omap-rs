@@ -3,6 +3,9 @@
 
 #![cfg(any(feature = "xml", feature = "ocd"))]
 
+#[cfg(feature = "ocd")]
+#[path = "../common/handles.rs"]
+mod handles;
 #[cfg(feature = "xml")]
 mod mapper;
 #[cfg(feature = "ocd")]
@@ -25,8 +28,7 @@ fn empty_map() -> Omap {
 }
 
 fn add(map: &mut Omap, object: impl Into<MapObject>) {
-    let part = map.parts.get_mut(0).expect("a map has a part");
-    part.add_object(object);
+    map.add_object(object);
 }
 
 /// `map` written to a file with `extension` and read again, and the warnings of
@@ -44,7 +46,7 @@ fn through(extension: &str, map: &Omap) -> (Omap, Vec<String>) {
 /// `symbol`, as the only one of `map`, through a file with `extension`.
 fn symbol_through(extension: &str, symbol: impl Into<Symbol>, map: &Omap) -> (Symbol, Vec<String>) {
     let mut map = map.clone();
-    let _id = map.symbol_set.add_symbol(symbol);
+    let _id = map.symbol_set.add(symbol.into());
     let (map, warnings) = through(extension, &map);
     assert_eq!(map.symbol_set.len(), 1);
     let symbol = map.symbol_set.values().next().expect("has a symbol");

@@ -1,10 +1,12 @@
 mod area_object;
+mod ids;
 mod line_object;
 mod point_object;
 mod rectangle_object;
 mod text_object;
 
 mod map_object;
+mod map_objects;
 
 use crate::Transformable;
 use geo_types::{Coord, LineString};
@@ -18,7 +20,9 @@ pub use point_object::PointObject;
 pub use rectangle_object::RectangleObject;
 pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, WrapBox};
 
+pub use ids::ObjectKind;
 pub use map_object::MapObject;
+pub use map_objects::{MapObjects, ObjectId};
 
 use super::{Error, Result};
 

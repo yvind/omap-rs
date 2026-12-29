@@ -43,6 +43,17 @@ Reading a map and writing it again keeps everything Mapper put in the file, exce
 
 To also test this with your own maps, set `OMAP_TEST_MAPS` to a folder of `.omap` and `.ocd` files and run `cargo test --all-features --test round_trip --test ocd_records`.
 
+## Undo and copying between maps
+
+Cloning an `Omap` is cheap, as clones share their contents until changed. To
+undo, keep a clone and go back to it. A handle to something added after the
+clone was taken then resolves to nothing, even once something else is added.
+
+A handle only works in the map it came from and in clones of it.
+`Omap::import_symbols` and `Omap::import_objects` copy symbols and objects from
+another map together with the colors and symbols they use, and reuse the ones
+the map already has.
+
 ## Dash-points and beziers
 
 Line and area objects store their exact mixed straight/cubic geometry as a `BezierPath` or a `BezierPolygon`. A line can end where it started without being closed: `BezierPath::is_closed` tells. Every vertex has `VertexMarks`, which tell corner points and dash points apart, including both endpoints of an open path, and this geometry
@@ -71,7 +82,7 @@ Passing a `LineString` or `Polygon` directly to `LineObject::new` or
 keeps the marks of its vertices. `BezierPath::to_line_string` and
 `BezierPolygon::to_polygon` give the `geo_types` geometry instead.
 
-Empty line and area geometries can remain in a map part while they are being
+Empty line and area geometries can remain in a map while they are being
 edited, but they are omitted when an `.omap` file is written. Consequently,
 writing and reading a map removes empty line and area objects.
 
@@ -128,7 +139,7 @@ fn main() -> omap::Result<()> {
 
     // O-mapper makes no difference between line objects and area objects, but we do.
     let mut ls = LineObject::new(
-        Some(LinePathSymbolId::try_from(erosion_gully)?),
+        erosion_gully.narrow::<LinePathSymbolId>(),
         // LineStrings become straight Bézier segments. Geometry
         // coordinates are always in mm of paper.
         LineString::new(vec![Coord { x: 0., y: 0. }, Coord { x: 200., y: 100. }]),
@@ -136,11 +147,9 @@ fn main() -> omap::Result<()> {
     // Add some tags to the object
     ls.tags.insert("Some Key".to_string(), "My value".to_string());
 
-    // A map can have multiple parts let's add the object to the first one
-    map.parts
-        .get_mut(0)
-        .expect("a default map contains one map part")
-        .add_object(ls);
+    // A map can have multiple parts.
+    // This adds to the current one, and `add_object_to` to any.
+    map.add_object(ls);
 
     // O-mapper makes no difference between combined line symbols and combined area symbols, but we do
     // This will debug-print a `CombinedLineSymbol`

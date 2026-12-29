@@ -40,6 +40,15 @@ pub enum Error {
     /// A combined symbol has a component of a kind it cannot have.
     #[error("a combined symbol cannot have a {0:?} symbol as this component")]
     ComponentKind(crate::symbols::SymbolKind),
+    /// An object uses a symbol of a kind it cannot be drawn with, such as a
+    /// point object with a line symbol.
+    #[error("a {object:?} object cannot be drawn with a {found:?} symbol")]
+    SymbolKindMismatch {
+        /// The kind of the object.
+        object: crate::objects::ObjectKind,
+        /// The kind of the symbol.
+        found: crate::symbols::SymbolKind,
+    },
     /// An error from the XML parser.
     #[error(transparent)]
     XmlError(#[from] quick_xml::Error),
@@ -73,6 +82,9 @@ pub enum Error {
     /// A map coordinate exceeds the file-format range.
     #[error("A provided map coordinate is outside the range for writing")]
     MapCoordOutOfBounds,
+    /// The map cannot be written; see [`crate::Omap::validate`].
+    #[error(transparent)]
+    Invalid(#[from] crate::ValidationError),
     /// The file describes a map that breaks one of the map's own rules, such
     /// as a combined symbol that contains itself.
     #[error(transparent)]

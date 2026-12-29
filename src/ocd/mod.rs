@@ -92,10 +92,8 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     map.color_set = colors;
     map.symbol_set = symbols;
     map.symbol_set.name = SYMBOL_SET_NAME.to_owned();
-    if let Some(part) = map.parts.get_mut(0) {
-        for object in objects {
-            part.add_object(object);
-        }
+    for object in objects {
+        map.add_object(object);
     }
     map.templates = templates::read_templates(&strings, &mut warnings);
     map.view = view::read_view(&strings, grid_spacing);
@@ -117,9 +115,11 @@ const WRITTEN_VERSION: u16 = 12;
 ///
 /// # Errors
 ///
-/// Returns an error if the output cannot be written, or the map is too large
-/// for the format.
+/// Returns an error if the output cannot be written, the map is too large for
+/// the format, or [`Omap::validate`] fails, as writing would lose what it
+/// reports.
 pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
+    map.validate()?;
     let mut map = map.clone();
     map.prune_dangling_references();
     let map = &map;

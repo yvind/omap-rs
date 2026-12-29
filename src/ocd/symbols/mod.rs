@@ -25,7 +25,9 @@ use crate::objects::{HorizontalAlign, VerticalAlign};
 use crate::ocd::Result;
 use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
-use crate::symbols::{CapStyle, Component, JoinStyle, Symbol, SymbolCommon, SymbolId, SymbolSet};
+use crate::symbols::{
+    CapStyle, Component, JoinStyle, LinePathSymbolId, Symbol, SymbolCommon, SymbolId, SymbolSet,
+};
 use crate::warning::{Issue, Warning, Warnings};
 pub(super) use point::is_empty;
 use raw::{BaseSymbol, LineStyle, SymbolType};
@@ -136,7 +138,7 @@ pub(super) fn read_symbols(
         let Some(read) = read else {
             continue;
         };
-        let id = symbols.add_symbol(read.symbol);
+        let id = symbols.add(read.symbol);
         numbers.by_number.insert(base.number, id);
         if let Some(number) = read.refers_to {
             references.push((id, number));
@@ -242,9 +244,8 @@ impl LineStyle {
 /// Point the area or text symbol `id` at its border or frame, the symbol
 /// `named`. Returns whether that is there and of the right kind.
 fn resolve(symbols: &mut SymbolSet, id: SymbolId, named: Option<SymbolId>) -> bool {
-    let named = named.and_then(|id| symbols.get(id));
-    let line = named.and_then(|symbol| symbol.as_line_path());
-    let point = named.and_then(|symbol| symbol.as_point());
+    let line = named.and_then(|id| symbols.narrow::<LinePathSymbolId>(id));
+    let point = named.and_then(|id| symbols.narrow(id));
     match symbols.get_mut(id) {
         Some(Symbol::CombinedArea(combined)) => {
             if let Some(border) = combined.components.get_mut(1) {

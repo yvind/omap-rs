@@ -7,7 +7,7 @@ use crate::colors::BlendMode;
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry, VirtualGap};
 use crate::symbols::{
     AreaOrLineSymbol, AreaSymbol, Element, FramingMode, JoinStyle, LineSymbol, OuterDashes,
-    PatternKind, PointSymbol, Symbol, TextSymbol,
+    PatternKind, PointSymbol, Symbol, SymbolSet, TextSymbol,
 };
 use crate::warning::{Issue, Warning, Warnings};
 use crate::xml::objects::geometry_is_empty;
@@ -25,9 +25,20 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
             warnings.symbol(symbol.code(), issue);
         }
     }
-    for object in map.iter_all_objects() {
+    let lines = map.symbol_set.combined_lines_when_read();
+    for (symbol, is_line) in map.symbol_set.values().zip(lines.into_iter().flatten()) {
+        let issue = match symbol {
+            Symbol::CombinedLine(_) if !is_line => Issue::CombinedLineReadAsArea,
+            Symbol::CombinedArea(_) if is_line => Issue::CombinedAreaReadAsLine,
+            _ => continue,
+        };
+        warnings.symbol(symbol.code(), issue);
+    }
+    for object in map.objects.values() {
         if geometry_is_empty(object) {
             warnings.map(Issue::NoGeometry);
+        } else if is_line_without_symbol(object, &map.symbol_set) {
+            warnings.map(Issue::LineWithoutSymbol);
         }
         if let MapObject::Text(text) = object
             && matches!(text.geometry, TextGeometry::Path(_))
@@ -43,6 +54,16 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         }
     }
     warnings.into_vec()
+}
+
+/// Whether `object` is a line, or a rectangle, which is written as one, and has no
+/// symbol that can draw it.
+fn is_line_without_symbol(object: &MapObject, symbols: &SymbolSet) -> bool {
+    match object {
+        MapObject::Line(line) => !line.symbol.is_some_and(|id| symbols.contains(id)),
+        MapObject::Rectangle(rect) => !rect.symbol.is_some_and(|id| symbols.contains(id)),
+        MapObject::Point(_) | MapObject::Area(_) | MapObject::Text(_) => false,
+    }
 }
 
 /// What Mapper lacks of an object with `paths`, on the map or in a

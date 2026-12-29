@@ -64,7 +64,7 @@ fn main() -> omap::Result<()> {
     let erosion_gully = map
         .symbol_set
         .find_by_code(Code::new(107, 0, 0))
-        .and_then(|symbol| symbol.as_line_path())
+        .and_then(|symbol| symbol.narrow())
         .expect("the default map contains erosion gully as a line symbol (107)");
 
     let mut ls = LineObject::new(
@@ -74,10 +74,7 @@ fn main() -> omap::Result<()> {
     );
     ls.tags.insert("Some Key".to_owned(), "My value".to_owned());
 
-    map.parts
-        .get_mut(0)
-        .expect("the default map has a first part")
-        .add_object(ls);
+    map.add_object(ls);
 
     println!("\nCombined Line symbols:");
     for symbol in map.symbol_set.values() {
@@ -86,7 +83,7 @@ fn main() -> omap::Result<()> {
         }
     }
     if let Some(s) = map.symbol_set.find_by_name("Railway, Olive background") {
-        println!("{:?}", s.symbol());
+        println!("{:?}", s.value());
     }
 
     let mut num = 0;
@@ -106,7 +103,7 @@ fn main() -> omap::Result<()> {
             }
         }
         if let Symbol::CombinedLine(s) = symbol {
-            for component in s.components() {
+            for component in &s.components {
                 if let Component::Private(ls) = component {
                     if let Some(_ss_) = &ls.start_symbol {
                         num += 1;

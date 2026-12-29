@@ -77,7 +77,7 @@ impl Reader<'_> {
             part.common.is_hidden = false;
             part.common.is_protected = false;
             part.common.custom_icon = None;
-            combined.push_component(Component::Private(part));
+            combined.components.push(Component::Private(part));
         }
         Ok(combined.into())
     }

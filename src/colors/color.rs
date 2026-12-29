@@ -145,12 +145,9 @@ impl MixedColor {
         &'a self,
         color_set: &'a ColorSet,
     ) -> impl Iterator<Item = (f64, &'a SpotColor)> {
-        self.components.iter().filter_map(|component| {
-            Some((
-                component.factor.get(),
-                color_set.spot_color(component.color)?,
-            ))
-        })
+        self.components
+            .iter()
+            .filter_map(|component| Some((component.factor.get(), color_set.get(component.color)?)))
     }
 
     /// The CMYK value blended from the components.
@@ -335,17 +332,14 @@ mod tests {
     #[test]
     fn a_removed_component_is_left_out_of_the_blend() -> Result<()> {
         let mut colors = ColorSet::new();
-        let cyan = colors.push(SpotColor::new("Cyan", "C", Cmyk::new(1., 0., 0., 0.)?));
-        let black = colors.push(SpotColor::new("Black", "K", Cmyk::new(0., 0., 0., 1.)?));
+        let cyan = colors.add(SpotColor::new("Cyan", "C", Cmyk::new(1., 0., 0., 0.)?));
+        let black = colors.add(SpotColor::new("Black", "K", Cmyk::new(0., 0., 0., 1.)?));
         let half = |color| ColorComponent {
             factor: UnitF64::clamped_from(0.5),
-            color: colors
-                .get(color)
-                .and_then(|color| color.as_spot())
-                .expect("a spot color was pushed"),
+            color,
         };
         let components = vec![half(cyan), half(black)];
-        let mixed = colors.push(MixedColor::new("Mix", components));
+        let mixed = colors.add(MixedColor::new("Mix", components));
         assert_eq!(colors.cmyk(mixed), Some(Cmyk::new(0.5, 0., 0., 0.5)?));
 
         let _removed = colors.remove(black);
