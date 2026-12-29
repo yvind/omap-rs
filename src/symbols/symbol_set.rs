@@ -274,7 +274,13 @@ impl SymbolSet {
     /// The symbols `value` reaches through public combined-symbol components,
     /// at any depth. See [`Reached`].
     pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
-        let mut pending = own_symbols(value, self);
+        self.with_components(own_symbols(value, self))
+    }
+
+    /// The symbols `ids` name and those they are made of, at any depth, each once.
+    /// See [`Reached`].
+    pub(crate) fn with_components(&self, ids: Vec<SymbolId>) -> Reached<'_> {
+        let mut pending = ids;
         pending.reverse();
         Reached {
             symbol_set: self,

@@ -116,25 +116,15 @@ impl Omap {
             .collect()
     }
 
-    /// Makes sure this map has `symbols` of `from`, and what they refer to.
-    fn import_with_what_they_use(
-        &mut self,
-        from: &Self,
-        mut symbols: HashSet<SymbolId>,
-    ) -> Imported {
-        let components: Vec<_> = symbols
-            .iter()
-            .filter_map(|&id| from.symbol_set.get(id))
-            .flat_map(|symbol| from.symbol_set.symbols_reached_by(symbol))
-            .map(|(id, _)| id)
-            .collect();
-        symbols.extend(components);
-
-        let colors = symbols
-            .iter()
-            .filter_map(|&id| from.symbol_set.get(id))
-            .flat_map(own_colors)
-            .collect();
+    /// Makes sure this map has the symbols `ids` name in `from`, and what they refer
+    /// to.
+    fn import_with_what_they_use(&mut self, from: &Self, ids: Vec<SymbolId>) -> Imported {
+        let mut symbols = HashSet::new();
+        let mut colors = HashSet::new();
+        for (id, symbol) in from.symbol_set.with_components(ids) {
+            symbols.insert(id);
+            colors.extend(own_colors(symbol));
+        }
         let mut imported = Imported::default();
         self.import_colors(from, colors, &mut imported);
 
