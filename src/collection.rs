@@ -52,6 +52,19 @@ pub struct Key {
     item: NonZeroU32,
 }
 
+#[cfg(feature = "rsmap")]
+impl Key {
+    /// A handle to an item whose collection and item numbers are known.
+    pub(crate) fn from_numbers(origin: NonZeroU32, item: NonZeroU32) -> Self {
+        Self { origin, item }
+    }
+
+    /// The item number if this key is from the given collection.
+    pub(crate) fn number_in(self, origin: NonZeroU32) -> Option<NonZeroU32> {
+        (self.origin == origin).then_some(self.item)
+    }
+}
+
 /// The traits behind [`Handle`] and [`Kind`]. They are public so they can
 /// appear in public signatures, but other crates cannot name them, so cannot
 /// implement them or call their methods.
@@ -434,10 +447,7 @@ impl<Id: Handle> Collection<Id> {
     /// The handle to the item with this number, which need not be here.
     #[cfg(feature = "rsmap")]
     pub fn id(&self, number: NonZeroU32) -> Id {
-        Id::from_key(Key {
-            origin: self.origin,
-            item: number,
-        })
+        Id::from_key(Key::from_numbers(self.origin, number))
     }
 
     /// Adds `item` at the end with this number. Returns whether no other has it;

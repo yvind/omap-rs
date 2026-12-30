@@ -54,7 +54,7 @@ pub enum Error {
     /// with a number that is infinite or NaN.
     #[error("a color, symbol, template or setting cannot be written: {0}")]
     Value(serde_json::Error),
-    /// The map cannot be written; see [`crate::Omap::validate`].
+    /// The map fails validation; see [`crate::Omap::validate`].
     #[error(transparent)]
     Invalid(#[from] crate::ValidationError),
 }

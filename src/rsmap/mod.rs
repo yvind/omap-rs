@@ -31,7 +31,8 @@
 //!   path is `M` alone. `marks` has the vertices that are corners and dash points, and
 //!   those a gap starts at, counted from 0 through the whole `path`.
 //! - Inside a color or symbol, `{"@color": 21}` and `{"@symbol": 35}` refer to
-//!   others, and `{"@path": ...}` has a path as above.
+//!   others, and `{"@path": ...}` has a path as above. These encodings apply
+//!   only to reference and path fields of the color and symbol records.
 //! - A field of an object or symbol that is the default of its type, such as false or
 //!   0, is left out.
 //!
@@ -55,19 +56,19 @@ use serde_json::Value;
 use crate::{
     Omap,
     collection::Collection,
-    colors::{Color, ColorSet},
+    colors::ColorSet,
     format,
     objects::MapObjects,
     parts::{MapPart, MapParts},
     references::{Live, References as _},
-    symbols::{Symbol, SymbolSet},
+    symbols::SymbolSet,
     templates::{TemplateEntry, Templates},
     view::View,
     warning::{Issue, Warnings},
 };
 use format::{Reading, Warning};
 use objects::{Area, Line, Point, Rectangle, Text};
-use refs::Refs;
+use refs::{Refs, checked_value};
 
 /// The version written, and the highest one read.
 const VERSION: u32 = 1;
@@ -171,23 +172,25 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
         notes: map.notes.clone(),
     }))?;
     put(Record::GeoReferencing(
-        refs.write(&map.geo_referencing).map_err(Error::Value)?,
+        checked_value(&map.geo_referencing).map_err(Error::Value)?,
     ))?;
-    put(Record::View(refs.write(&map.view).map_err(Error::Value)?))?;
+    put(Record::View(
+        checked_value(&map.view).map_err(Error::Value)?,
+    ))?;
     put(Record::TemplateDefaults(
-        refs.write(&map.templates.defaults).map_err(Error::Value)?,
+        checked_value(&map.templates.defaults).map_err(Error::Value)?,
     ))?;
 
     for color in &map.color_set {
         put(Record::Color(Item {
             id: Collection::number(color.id()),
-            is: refs.write(color.value()).map_err(Error::Value)?,
+            is: refs.write_color(color.value()).map_err(Error::Value)?,
         }))?;
     }
     for symbol in &map.symbol_set {
         put(Record::Symbol(Item {
             id: Collection::number(symbol.id()),
-            is: refs.write(symbol.value()).map_err(Error::Value)?,
+            is: refs.write_symbol(symbol.value()).map_err(Error::Value)?,
         }))?;
     }
     for part in &map.parts {
@@ -199,7 +202,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
     let behind = map.templates.behind.iter().map(|entry| (false, entry));
     let in_front = map.templates.in_front.iter().map(|entry| (true, entry));
     for (in_front, entry) in behind.chain(in_front) {
-        let is = refs.write(entry).map_err(Error::Value)?;
+        let is = checked_value(entry).map_err(Error::Value)?;
         put(Record::Template(Template { in_front, is }))?;
     }
     for (id, placed) in map.objects.numbered() {
@@ -215,7 +218,8 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
 /// # Errors
 ///
 /// Returns an error if the input cannot be read, is not such a file or is one of a
-/// newer version, or a line cannot be read.
+/// newer version, a line cannot be read, or a combined symbol contains itself
+/// through its components.
 pub fn read(mut reader: impl Read) -> Result<Reading> {
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes)?;
@@ -247,20 +251,20 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
         match serde_json::from_slice(line).map_err(unreadable)? {
             Record::Map(_) => return Err(Error::SecondMap { line: number }),
             Record::GeoReferencing(value) => {
-                geo_referencing = Some(refs.read(value).map_err(unreadable)?);
+                geo_referencing = Some(serde_json::from_value(value).map_err(unreadable)?);
             }
-            Record::View(value) => view = refs.read(value).map_err(unreadable)?,
+            Record::View(value) => view = serde_json::from_value(value).map_err(unreadable)?,
             Record::TemplateDefaults(value) => {
-                templates.defaults = refs.read(value).map_err(unreadable)?;
+                templates.defaults = serde_json::from_value(value).map_err(unreadable)?;
             }
             Record::Color(Item { id, is }) => {
-                let color: Color = refs.read(is).map_err(unreadable)?;
+                let color = refs.read_color(is).map_err(unreadable)?;
                 if !color_set.colors.push_numbered(id, color) {
                     return Err(same_id);
                 }
             }
             Record::Symbol(Item { id, is }) => {
-                let symbol: Symbol = refs.read(is).map_err(unreadable)?;
+                let symbol = refs.read_symbol(is).map_err(unreadable)?;
                 if !symbol_set.symbols.push_numbered(id, symbol) {
                     return Err(same_id);
                 }
@@ -271,7 +275,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
                 }
             }
             Record::Template(Template { in_front, is }) => {
-                let entry: TemplateEntry = refs.read(is).map_err(unreadable)?;
+                let entry: TemplateEntry = serde_json::from_value(is).map_err(unreadable)?;
                 if in_front {
                     templates.in_front.push(entry);
                 } else {
@@ -306,6 +310,9 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     {
         warnings.map(Issue::MissingReferences);
         map.prune_dangling_references();
+    }
+    if let Some(symbol_index) = map.symbol_set.first_cycle() {
+        return Err(crate::ValidationError::CombinedSymbolCycle { symbol_index }.into());
     }
     Ok(Reading {
         map,

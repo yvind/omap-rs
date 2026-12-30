@@ -15,7 +15,7 @@ use omap::{
     },
     parts::MapPart,
     rsmap::{self, Error},
-    symbols::{Element, LineSymbol, PointSymbol},
+    symbols::{CapStyle, Element, LineSymbol, PointSymbol},
 };
 
 fn c(x: f64, y: f64) -> Coord {
@@ -175,9 +175,18 @@ fn a_change_to_one_object_changes_one_line() -> TestResult {
 /// keep reading this one.
 #[test]
 fn a_file_of_version_1_reads() -> TestResult {
-    let reading = rsmap::read(include_bytes!("version_1.rsmap").as_slice())?;
+    let bytes = include_str!("version_1.rsmap");
+    let reading = rsmap::read(bytes.as_bytes())?;
     let map = full_map()?;
     assert_eq!(reading.warnings, []);
+    assert_eq!(written(&reading.map)?, bytes);
+    let line = reading
+        .map
+        .symbol_set
+        .iter_of::<LineSymbol>()
+        .find(|line| line.name() == "Erosion gully")
+        .ok_or("no gully symbol")?;
+    assert_eq!(line.cap_style, CapStyle::Flat);
     assert_eq!(reading.map.color_set.len(), map.color_set.len());
     assert_eq!(reading.map.symbol_set.len(), map.symbol_set.len());
     assert_eq!(reading.map.parts.len(), map.parts.len());
@@ -228,6 +237,54 @@ fn what_a_merge_leaves_behind_is_read_with_a_warning() -> TestResult {
     let expected = vec![Issue::MissingSymbol, Issue::MissingReferences];
     assert_eq!(issues(&without_symbol)?, (all, expected));
     Ok(())
+}
+
+#[test]
+fn reference_fields_require_their_file_kind() {
+    let fixture = include_str!("version_1.rsmap");
+    let cases = [
+        (
+            r#"{"color":{"id":4271657446,"#,
+            r#"{"@color":4271657445}"#,
+            r#"{"@symbol":4271657445}"#,
+            6,
+        ),
+        (
+            r#"{"symbol":{"id":4271657451,"#,
+            r#"{"@symbol":4271657447}"#,
+            r#"{"@color":4271657447}"#,
+            11,
+        ),
+        (
+            r#"{"symbol":{"id":4271657447,"#,
+            r#"{"@color":4271657445}"#,
+            r#"{"origin":1,"item":4271657445}"#,
+            7,
+        ),
+    ];
+    for (prefix, reference, replacement, line) in cases {
+        let input = with_line(fixture, prefix, |record| {
+            record.replace(reference, replacement)
+        });
+        assert!(matches!(
+            rsmap::read(input.as_bytes()),
+            Err(Error::Line { line: actual, .. }) if actual == line
+        ));
+    }
+}
+
+#[test]
+fn a_symbol_cycle_created_by_a_merge_is_refused() {
+    let fixture = include_str!("version_1.rsmap");
+    let input = with_line(fixture, r#"{"symbol":{"id":4271657451,"#, |line| {
+        line.replace(r#"{"@symbol":4271657447}"#, r#"{"@symbol":4271657451}"#)
+    });
+    assert!(matches!(
+        rsmap::read(input.as_bytes()),
+        Err(Error::Invalid(
+            omap::ValidationError::CombinedSymbolCycle { .. }
+        ))
+    ));
 }
 
 #[test]
