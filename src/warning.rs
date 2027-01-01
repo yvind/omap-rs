@@ -206,7 +206,6 @@ fn objects(first_index: usize, count: usize) -> String {
 pub(crate) struct Warnings {
     warnings: indexmap::IndexSet<Warning>,
     /// How many objects have each issue. Their warnings do not count them yet.
-    #[cfg(any(feature = "ocd", feature = "rsmap"))]
     object_counts: std::collections::HashMap<Issue, usize>,
 }
 
@@ -225,14 +224,6 @@ impl Warnings {
         self.add(Warning::Symbol { code, issue });
     }
 
-    #[cfg(not(any(feature = "ocd", feature = "rsmap")))]
-    pub(crate) fn into_vec(self) -> Vec<Warning> {
-        self.warnings.into_iter().collect()
-    }
-}
-
-#[cfg(any(feature = "ocd", feature = "rsmap"))]
-impl Warnings {
     /// Report `issue` of the object at `index`, together with that of any other
     /// object.
     pub(crate) fn object(&mut self, index: usize, issue: Issue) {

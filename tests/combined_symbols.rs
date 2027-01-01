@@ -44,7 +44,7 @@ fn a_combined_symbol_is_a_line_only_if_it_is_made_of_lines() {
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
 
-    let read = xml::read(bytes.as_slice()).expect("reads");
+    let read = xml::read(bytes.as_slice()).expect("reads").map;
 
     let kinds: Vec<_> = read.symbol_set.values().map(Symbol::kind).collect();
     let expected = combined.map(|(_, kind)| kind);
@@ -68,7 +68,7 @@ fn a_line_with_an_empty_component_reads_back_with_its_objects() {
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
 
-    let read = xml::read(bytes.as_slice()).expect("reads");
+    let read = xml::read(bytes.as_slice()).expect("reads").map;
 
     let kinds: Vec<_> = read.symbol_set.values().map(Symbol::kind).collect();
     assert_eq!(
@@ -110,7 +110,7 @@ fn a_long_chain_of_combined_symbols_is_read() {
         )
     };
 
-    let read = chain(0).expect("reads");
+    let read = chain(0).expect("reads").map;
     let kinds = read.symbol_set.values().skip(1).map(Symbol::kind);
     assert_eq!(
         kinds
@@ -146,7 +146,7 @@ fn changing_a_symbol_to_another_kind_leaves_its_objects_without_one() {
     assert!(map.symbol_set.get(line).is_none());
     let mut bytes = Vec::new();
     xml::write(&map, &mut bytes).expect("writes");
-    let read = xml::read(bytes.as_slice()).expect("reads back");
+    let read = xml::read(bytes.as_slice()).expect("reads back").map;
     assert_eq!(
         read.objects
             .values()

@@ -13,7 +13,9 @@ const FROM_PATH: &[u8] = include_bytes!("../example_data/from_path.omap");
 const ISOM_15000: &[u8] = include_bytes!("../src/default_maps/isom_15000.omap");
 
 fn from_path() -> Omap {
-    omap::xml::read(FROM_PATH).expect("from_path.omap parses")
+    omap::xml::read(FROM_PATH)
+        .expect("from_path.omap parses")
+        .map
 }
 
 fn object_ids(map: &Omap) -> Vec<ObjectId> {
@@ -83,7 +85,7 @@ fn editing_a_clone_leaves_the_original_unchanged() {
 fn written_objects_with(map: &Omap, code: omap::Code) -> TestResult<usize> {
     let mut bytes = Vec::new();
     omap::xml::write(map, &mut bytes)?;
-    let read = omap::xml::read(bytes.as_slice())?;
+    let read = omap::xml::read(bytes.as_slice())?.map;
     Ok(read
         .objects
         .values()
@@ -155,7 +157,7 @@ fn combined_of_public_components(map: &Omap) -> Option<(SymbolId, SymbolId)> {
 fn pruning_empties_a_removed_public_part_in_place() {
     use omap::symbols::{Component, Symbol};
 
-    let mut map = omap::xml::read(ISOM_15000).expect("bundled map parses");
+    let mut map = omap::xml::read(ISOM_15000).expect("bundled map parses").map;
     let (combined, component) =
         combined_of_public_components(&map).expect("a combined symbol of public components");
     // Whether each component names a symbol, in order.
@@ -193,7 +195,7 @@ fn pruning_empties_a_removed_public_part_in_place() {
 
     let mut bytes = Vec::new();
     omap::xml::write(&map, &mut bytes).expect("writes");
-    let reread = omap::xml::read(bytes.as_slice()).expect("reads back");
+    let reread = omap::xml::read(bytes.as_slice()).expect("reads back").map;
     let reread_combined = reread
         .symbol_set
         .iter()

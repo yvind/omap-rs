@@ -57,7 +57,9 @@ impl Omap {
         reason = "every bundled map is parsed by a test, so a failure is a crate bug"
     )]
     pub fn from_standard(standard: Standard) -> Self {
-        super::read(standard.bytes()).expect("a bundled standard map parses")
+        super::read(standard.bytes())
+            .expect("a bundled standard map parses")
+            .map
     }
 
     /// A map with the colors and symbols of `standard`, georeferenced at
@@ -101,7 +103,7 @@ mod tests {
     #[test]
     fn every_standard_parses_at_its_scale() -> TestResult {
         for standard in Standard::ALL {
-            let map = super::super::read(standard.bytes())?;
+            let map = super::super::read(standard.bytes())?.map;
             assert_eq!(
                 map.geo_referencing.scale_denominator,
                 standard.scale_denominator(),

@@ -22,7 +22,10 @@ use std::{
     fmt::Write as _,
 };
 
-use omap::xml::Error;
+use omap::{
+    format::{Issue, Warning},
+    xml::Error,
+};
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
@@ -324,7 +327,7 @@ fn compare(path: &str, before: &Node, after: &Node, found: &mut Differences) {
 
 /// What reading and writing `file` changes, or an empty string.
 fn changes(file: &[u8]) -> String {
-    let map = omap::xml::read(file).expect("reads");
+    let map = omap::xml::read(file).expect("reads").map;
     let mut written = Vec::new();
     let warnings = omap::xml::write(&map, &mut written).expect("writes");
     assert_eq!(warnings, [], "of writing what was read");
@@ -379,7 +382,7 @@ fn unusual_values() {
 fn writing_what_was_written_gives_the_same_bytes() {
     let write = |file: &[u8]| {
         let mut written = Vec::new();
-        let map = omap::xml::read(file).expect("reads");
+        let map = omap::xml::read(file).expect("reads").map;
         omap::xml::write(&map, &mut written).expect("writes");
         written
     };
@@ -398,14 +401,39 @@ fn writing_what_was_written_gives_the_same_bytes() {
 #[test]
 fn values_that_cannot_be_read_do_not_take_others_with_them() {
     let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
-    let before = omap::xml::read(file.as_bytes()).expect("reads");
+    let before = omap::xml::read(file.as_bytes()).expect("reads").map;
     let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
     let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
     assert_ne!(damaged, file);
-    let read = omap::xml::read(damaged.as_bytes()).expect("reads");
+    let read = omap::xml::read(damaged.as_bytes()).expect("reads").map;
     let (x, y) = read.view.view_centre.x_y();
     assert_eq!((x, y), (0., before.view.view_centre.y));
     assert_eq!(read.color_set.len(), before.color_set.len());
+}
+
+#[test]
+fn what_is_left_out_of_a_file_is_warned_about() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let warnings = |file: &str| {
+        let read = omap::xml::read(file.as_bytes()).expect("reads");
+        read.warnings
+    };
+    assert_eq!(warnings(file), []);
+
+    let unknown = file.replacen("<line_symbol color=\"", "<line_symbol color=\"99", 1);
+    let (before, objects) = unknown.split_once("<objects ").expect("has objects");
+    let point = r#"><object type="1"><coords count="1">0 0;</coords></object>"#;
+    let damaged = format!("{before}<objects {}", objects.replacen('>', point, 1));
+    let [
+        Warning::Object {
+            issue, count: 1, ..
+        },
+        Warning::UnknownColor(99..),
+    ] = warnings(&damaged)[..]
+    else {
+        panic!("{:?}", warnings(&damaged));
+    };
+    assert_eq!(issue, Issue::ObjectWithoutGeometry);
 }
 
 /// Reading them as defaults would lose them when the map is written.
@@ -438,7 +466,7 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
     let with_notes = |notes: &str| {
         let (before, rest) = file.split_once("<notes>").expect("has notes");
         let (_, after) = rest.split_once("</notes>").expect("has notes");
-        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|map| map.notes)
+        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|read| read.map.notes)
     };
     assert_eq!(
         with_notes("a<!-- not this -->b<![CDATA[<c>]]>&amp;").expect("reads"),
@@ -459,7 +487,7 @@ fn an_indented_file_reads_as_one_that_is_not() {
     let indented = indented.replace(";</coords>", ";\n\t</coords>");
     let written = |file: &str| {
         let mut written = Vec::new();
-        let map = omap::xml::read(file.as_bytes()).expect("reads");
+        let map = omap::xml::read(file.as_bytes()).expect("reads").map;
         omap::xml::write(&map, &mut written).expect("writes");
         written
     };
@@ -557,7 +585,7 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     assert!(xml.contains(r#"position_y="-2000""#), "{xml}");
     assert!(xml.contains(r#"shadow_y_offset="-250""#), "{xml}");
 
-    let again = omap::xml::read(out.as_slice()).expect("reads");
+    let again = omap::xml::read(out.as_slice()).expect("reads").map;
     assert_eq!(again.view.view_centre, map.view.view_centre);
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");

@@ -846,7 +846,7 @@ fn an_icon_is_kept_on_the_way_to_mapper_and_back() {
     let read = {
         let mut mapper = Vec::new();
         omap::xml::write(&read, &mut mapper).expect("writes");
-        omap::xml::read(mapper.as_slice()).expect("reads")
+        omap::xml::read(mapper.as_slice()).expect("reads").map
     };
     let (back, _) = through("ocd", &read);
     for map in [&read, &back] {

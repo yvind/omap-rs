@@ -44,7 +44,9 @@ fn every_format_listed_is_one_for_path_finds() {
 #[cfg(not(all(target_family = "wasm", target_os = "unknown")))]
 #[test]
 fn an_unsupported_extension_is_reported_before_touching_the_disk() {
-    let map = omap::xml::read(ISOM_15000).expect("the bundled map reads");
+    let map = omap::xml::read(ISOM_15000)
+        .expect("the bundled map reads")
+        .map;
     let path = std::env::temp_dir().join("omap-rs-unsupported-format-test.dwg");
 
     assert!(matches!(
@@ -60,7 +62,9 @@ fn an_unsupported_extension_is_reported_before_touching_the_disk() {
 
 #[test]
 fn every_format_reads_what_it_wrote() {
-    let map = omap::xml::read(ISOM_15000).expect("the bundled map reads");
+    let map = omap::xml::read(ISOM_15000)
+        .expect("the bundled map reads")
+        .map;
     for format in format::all() {
         let mut written = Vec::new();
         format.write(&map, &mut written).expect("the map writes");
@@ -116,7 +120,9 @@ impl std::io::Write for BrokenDisk {
 
 #[test]
 fn a_failing_reader_or_writer_is_an_io_error() {
-    let map = omap::xml::read(ISOM_15000).expect("the bundled map reads");
+    let map = omap::xml::read(ISOM_15000)
+        .expect("the bundled map reads")
+        .map;
 
     for format in format::all() {
         let read = format.read(&mut BrokenDisk);

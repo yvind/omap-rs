@@ -33,7 +33,7 @@ use quick_xml::{
 
 use crate::{
     Omap, colors::ColorSet, format, geo_referencing::GeoRef, parts::MapParts, symbols::SymbolSet,
-    templates::Templates, view::View,
+    templates::Templates, view::View, warning::Warnings,
 };
 use format::{Reading, Warning};
 use reader::XmlReader;
@@ -49,10 +49,7 @@ impl format::Format for Xml {
     }
 
     fn read(&self, reader: &mut dyn Read) -> Result<Reading, format::Error> {
-        Ok(Reading {
-            map: read(reader)?,
-            warnings: Vec::new(),
-        })
+        Ok(read(reader)?)
     }
 
     fn write(&self, map: &Omap, writer: &mut dyn Write) -> Result<Vec<Warning>, format::Error> {
@@ -60,13 +57,14 @@ impl format::Format for Xml {
     }
 }
 
-/// Reads a map in the `OpenOrienteering` Mapper XML format.
+/// Reads a map in the `OpenOrienteering` Mapper XML format, with a warning for what
+/// the map could not hold of it, such as an object without geometry.
 ///
-/// The `undo`, `redo` and `print` sections of the file are ignored. So is a
-/// path of a single point, and a line or area object without any other, and the
-/// mark for gaps in a path, which Mapper only uses while it draws. Most
-/// values of colors, templates and the view that cannot be read get their
-/// default, and an object without a readable symbol has none.
+/// Some things are left out without a warning: the `undo`, `redo` and `print`
+/// sections of the file, a path of a single point next to others, and the mark for
+/// gaps in a path, which Mapper only uses while it draws. Most values of colors,
+/// templates and the view that cannot be read get their default, and an object without
+/// a readable symbol has none.
 /// Everything else is kept when written.
 ///
 /// The sections `georeferencing`, `colors`, `symbols` and `parts` are required.
@@ -76,7 +74,7 @@ impl format::Format for Xml {
 ///
 /// Returns an error if a required section is missing, any section cannot be
 /// parsed, or the file ends too early.
-pub fn read(reader: impl Read) -> Result<Omap> {
+pub fn read(reader: impl Read) -> Result<Reading> {
     let (mut reader, root) = XmlReader::open(BufReader::new(reader))?;
     format_info::check_root(&root)?;
 
@@ -88,6 +86,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     let mut notes = String::new();
     let mut templates = Templates::default();
     let mut view = View::default();
+    let mut warnings = Warnings::default();
 
     reader.children("map", |reader, name, element| {
         match name {
@@ -100,7 +99,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
             }
             "parts" => {
                 let symbols = symbols.as_ref().ok_or(Error::MissingElement("symbols"))?;
-                parts = Some(MapParts::parse(reader, element, symbols)?);
+                parts = Some(MapParts::parse(reader, element, symbols, &mut warnings)?);
             }
             "templates" => templates = Templates::parse(reader, element)?,
             "view" => view = View::parse(reader, element, &mut templates)?,
@@ -110,16 +109,24 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     })?;
 
     let (parts, objects) = parts.ok_or(Error::MissingElement("parts"))?;
-    Ok(Omap {
+    let (color_set, file_colors) = colors.ok_or(Error::MissingElement("colors"))?;
+    for index in file_colors.unknown() {
+        warnings.add(Warning::UnknownColor(index));
+    }
+    let map = Omap {
         notes,
         geo_referencing: georef.ok_or(Error::MissingElement("georeferencing"))?,
         contour_interval: None,
-        color_set: colors.ok_or(Error::MissingElement("colors"))?.0,
+        color_set,
         symbol_set: symbols.ok_or(Error::MissingElement("symbols"))?,
         parts,
         objects,
         templates,
         view,
+    };
+    Ok(Reading {
+        map,
+        warnings: warnings.into_vec(),
     })
 }
 
