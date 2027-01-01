@@ -2,15 +2,19 @@
 //! part, template and object (`.rsmap`).
 //!
 //! The other formats belong to a program, and leave out what it lacks. This one
-//! holds everything an [`Omap`] does. A change to one object changes one line, so
-//! version control can show and merge changes to a map.
+//! holds everything an [`Omap`] does but how it is looked at: [`Omap::view`] and the
+//! current part, which would change the file without a change to the map. A map that
+//! is read has the default view, and its first part is current.
+//!
+//! A change to one object changes one line, so version control can show and merge
+//! changes to a map.
 //!
 //! # The file
 //!
 //! Each line is an object with one key, which says what the line is:
 //!
 //! ```json
-//! {"map":{"version":1,"symbol_set":"ISOM 2017-2","current_part":7}}
+//! {"map":{"version":1,"symbol_set":"ISOM 2017-2"}}
 //! {"geo_referencing":{"scale_denominator":15000,"...":"..."}}
 //! {"color":{"id":21,"is":{"...":"..."}}}
 //! {"symbol":{"id":35,"is":{"...":"..."}}}
@@ -19,7 +23,7 @@
 //! ```
 //!
 //! - `map` comes first and has the version of the format. `geo_referencing` is
-//!   required. `view` and `template_defaults` can be left out.
+//!   required. `template_defaults` can be left out.
 //! - Colors, symbols, parts and objects refer to each other by `id`, which stays
 //!   the same when the map is read and written again. That of an object is two
 //!   numbers. Objects are in the order of them.
@@ -101,7 +105,6 @@ impl format::Format for Rsmap {
 enum Record {
     Map(Header),
     GeoReferencing(Value),
-    View(Value),
     TemplateDefaults(Value),
     Color(Item),
     Symbol(Item),
@@ -119,7 +122,6 @@ struct Header {
     version: u32,
     #[serde(default)]
     symbol_set: String,
-    current_part: NonZeroU32,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     notes: String,
 }
@@ -144,8 +146,9 @@ struct Template {
     is: Value,
 }
 
-/// Writes `map`, all of it but references to removed colors and symbols, which are
-/// left out as [`Omap::prune_dangling_references`] does.
+/// Writes `map`, all of it but its view, which part is current, and references to
+/// removed colors and symbols, which are left out as
+/// [`Omap::prune_dangling_references`] does.
 ///
 /// # Errors
 ///
@@ -168,14 +171,10 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
     put(Record::Map(Header {
         version: VERSION,
         symbol_set: map.symbol_set.name.clone(),
-        current_part: Collection::number(map.parts.current()),
         notes: map.notes.clone(),
     }))?;
     put(Record::GeoReferencing(
         checked_value(&map.geo_referencing).map_err(Error::Value)?,
-    ))?;
-    put(Record::View(
-        checked_value(&map.view).map_err(Error::Value)?,
     ))?;
     put(Record::TemplateDefaults(
         checked_value(&map.templates.defaults).map_err(Error::Value)?,
@@ -232,7 +231,6 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let header = read_header(first)?;
 
     let mut geo_referencing = None;
-    let mut view = View::default();
     let mut templates = Templates::default();
     let mut color_set = ColorSet::new();
     let mut symbol_set = SymbolSet::new(header.symbol_set);
@@ -253,7 +251,6 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
             Record::GeoReferencing(value) => {
                 geo_referencing = Some(serde_json::from_value(value).map_err(unreadable)?);
             }
-            Record::View(value) => view = serde_json::from_value(value).map_err(unreadable)?,
             Record::TemplateDefaults(value) => {
                 templates.defaults = serde_json::from_value(value).map_err(unreadable)?;
             }
@@ -290,16 +287,15 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
         }
     }
 
-    let current = parts.id(header.current_part);
     let mut map = Omap {
         notes: header.notes,
         geo_referencing: geo_referencing.ok_or(Error::NoGeoReferencing)?,
         color_set,
         symbol_set,
-        parts: MapParts::restored(parts, current),
+        parts: MapParts::restored(parts),
         objects: MapObjects::new(),
         templates,
-        view,
+        view: View::default(),
     };
     let mut warnings = Warnings::default();
     objects::add(&mut map, found, &mut warnings);

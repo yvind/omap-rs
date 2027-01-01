@@ -149,7 +149,9 @@ fn a_bundled_map_is_the_same_to_another_format_afterwards() -> TestResult {
         maps.push(Omap::from_standard(standard));
     }
     for map in maps {
-        let read = rsmap::read(written(&map)?.as_bytes())?.map;
+        let mut read = rsmap::read(written(&map)?.as_bytes())?.map;
+        // The lines leave it out.
+        read.view = map.view.clone();
         assert!(xml(&map)? == xml(&read)?, "{}", map.symbol_set.name);
     }
     Ok(())
@@ -247,19 +249,19 @@ fn reference_fields_require_their_file_kind() {
             r#"{"color":{"id":4271657446,"#,
             r#"{"@color":4271657445}"#,
             r#"{"@symbol":4271657445}"#,
-            6,
+            5,
         ),
         (
             r#"{"symbol":{"id":4271657451,"#,
             r#"{"@symbol":4271657447}"#,
             r#"{"@color":4271657447}"#,
-            11,
+            10,
         ),
         (
             r#"{"symbol":{"id":4271657447,"#,
             r#"{"@color":4271657445}"#,
             r#"{"origin":1,"item":4271657445}"#,
-            7,
+            6,
         ),
     ];
     for (prefix, reference, replacement, line) in cases {
@@ -308,9 +310,13 @@ fn a_file_that_cannot_be_read_says_where() -> TestResult {
     let newer = "{\"map\":{\"version\":2,\"something\":\"new\"}}";
     assert!(matches!(error(newer), Error::NewerVersion(2)));
 
-    let conflict = with_line(&lines, "{\"view\"", |line| format!("<<<<<<< HEAD\n{line}"));
+    let conflict = with_line(&lines, "{\"template_defaults\"", |line| {
+        format!("<<<<<<< HEAD\n{line}")
+    });
     assert!(matches!(error(&conflict), Error::Conflict { line: 3 }));
-    let cut_short = with_line(&lines, "{\"view\"", |line| line[..20].to_owned());
+    let cut_short = with_line(&lines, "{\"template_defaults\"", |line| {
+        line[..20].to_owned()
+    });
     assert!(matches!(error(&cut_short), Error::Line { line: 3, .. }));
     let same = with_line(&lines, "{\"part\"", |line| format!("{line}\n{line}"));
     assert!(matches!(error(&same), Error::SameId { .. }));
@@ -327,7 +333,7 @@ fn a_number_json_does_not_have_is_refused() -> TestResult {
     assert!(matches!(refused, Err(Error::NotFinite)));
 
     let mut map = full_map()?;
-    map.view.rotation = f64::INFINITY;
+    map.geo_referencing.declination_deg = f64::INFINITY;
     let refused = rsmap::write(&map, std::io::sink());
     assert!(matches!(refused, Err(Error::Value(_))));
     Ok(())

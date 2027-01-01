@@ -41,7 +41,7 @@ xml = ["dep:quick-xml"]
 # The OCAD format (`.ocd`), versions 12 and 2018.
 ocd = ["dep:binrw", "dep:base64", "dep:png"]
 
-# A map as lines of JSON (`.rsmap`), which holds everything and suits version control.
+# A map as lines of JSON (`.rsmap`), which holds all but the view and suits version control.
 rsmap = ["serde", "dep:serde_json"]
 
 geo_ref = [
