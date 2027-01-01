@@ -28,19 +28,19 @@ handles! {
     /// A handle to a symbol of any kind.
     SymbolId => [];
 
-    /// A handle to the symbol used to render a path object: a line, an area, or
-    /// either combined form.
+    /// A handle to a part of a combined area symbol: a
+    /// [`crate::symbols::LineSymbol`] or an [`crate::symbols::AreaSymbol`].
     PathSymbolId => [SymbolId];
 
     /// A handle to the symbol used to render a line object: a
     /// [`crate::symbols::LineSymbol`] or a
     /// [`crate::symbols::CombinedLineSymbol`].
-    LinePathSymbolId => [PathSymbolId, SymbolId];
+    LinePathSymbolId => [SymbolId];
 
     /// A handle to the symbol used to render an area object: an
     /// [`crate::symbols::AreaSymbol`] or a
     /// [`crate::symbols::CombinedAreaSymbol`].
-    AreaPathSymbolId => [PathSymbolId, SymbolId];
+    AreaPathSymbolId => [SymbolId];
 
     /// A handle to a [`crate::symbols::PointSymbol`].
     PointSymbolId => [SymbolId];
@@ -55,19 +55,19 @@ handles! {
     LineSymbolId => [LinePathSymbolId, PathSymbolId, SymbolId];
 
     /// A handle to a [`crate::symbols::CombinedLineSymbol`].
-    CombinedLineSymbolId => [LinePathSymbolId, PathSymbolId, SymbolId];
+    CombinedLineSymbolId => [LinePathSymbolId, SymbolId];
 
     /// A handle to an [`crate::symbols::AreaSymbol`].
     AreaSymbolId => [AreaPathSymbolId, PathSymbolId, SymbolId];
 
     /// A handle to a [`crate::symbols::CombinedAreaSymbol`].
-    CombinedAreaSymbolId => [AreaPathSymbolId, PathSymbolId, SymbolId];
+    CombinedAreaSymbolId => [AreaPathSymbolId, SymbolId];
 }
 
 resolves_to! {
     SymbolId: Symbol => Symbol, symbol => symbol;
     PathSymbolId: Symbol => Symbol,
-        symbol @ (Symbol::Line(_) | Symbol::Area(_) | Symbol::CombinedLine(_) | Symbol::CombinedArea(_)) => symbol;
+        symbol @ (Symbol::Line(_) | Symbol::Area(_)) => symbol;
     LinePathSymbolId: Symbol => Symbol,
         symbol @ (Symbol::Line(_) | Symbol::CombinedLine(_)) => symbol;
     AreaPathSymbolId: Symbol => Symbol,

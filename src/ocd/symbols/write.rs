@@ -121,6 +121,7 @@ pub(super) struct LineParts<'a> {
 }
 
 /// A part of a combined symbol.
+#[derive(PartialEq)]
 enum Part<'a> {
     Public(SymbolId),
     Line(&'a LineSymbol),
@@ -201,7 +202,7 @@ pub(crate) fn write_symbols(
                 continue;
             }
             Symbol::CombinedArea(combined) => {
-                let parts = parts_of_area(combined);
+                let parts = with_shared_lines(parts_of_area(combined), symbols);
                 let Some((area, border)) = area_with_border(&parts, symbols) else {
                     writer.breakdown(id, number, common, &parts)?;
                     continue;
@@ -210,7 +211,7 @@ pub(crate) fn write_symbols(
                 writer.area_symbol(number, common, area, border)?
             }
             Symbol::CombinedLine(combined) => {
-                let parts = parts_of_line(combined);
+                let parts = with_shared_lines(parts_of_line(combined), symbols);
                 let Some(lines) = one_line(&parts, symbols) else {
                     writer.breakdown(id, number, common, &parts)?;
                     continue;
@@ -254,12 +255,56 @@ fn one_line<'a>(parts: &[Part<'a>], symbols: &'a SymbolSet) -> Option<LineParts<
     LineParts::assign(&lines.collect::<Option<Vec<_>>>()?)
 }
 
-/// The area and the line of one area symbol with a border, or without, if the
+/// The border of an area.
+enum Border<'a> {
+    /// A symbol of its own.
+    Symbol(SymbolId),
+    /// Lines that only the area has.
+    Lines(LineParts<'a>),
+}
+
+/// The border that `parts` make, if one line symbol can draw them.
+fn border<'a>(parts: &[Part<'a>], symbols: &'a SymbolSet) -> Option<Border<'a>> {
+    let [Part::Public(id)] = parts else {
+        return one_line(parts, symbols).map(Border::Lines);
+    };
+    let is_line = match symbols.get(*id)? {
+        Symbol::Line(_) => true,
+        // Only if it is written as one line symbol, under its own number.
+        Symbol::CombinedLine(combined) => one_line(&parts_of_line(combined), symbols).is_some(),
+        _ => false,
+    };
+    is_line.then_some(Border::Symbol(*id))
+}
+
+/// `parts` with another combined line symbol in the place of those that are the same as
+/// all of its parts. Reading copies them from it, as only OCAD and Mapper can have a
+/// combined symbol in another.
+fn with_shared_lines<'a>(mut parts: Vec<Part<'a>>, symbols: &'a SymbolSet) -> Vec<Part<'a>> {
+    for symbol in symbols {
+        let Symbol::CombinedLine(combined) = symbol.value() else {
+            continue;
+        };
+        let shared = parts_of_line(combined);
+        // Not all of the parts: two symbols that are the same would name each other.
+        if shared.len() < 2 || shared.len() >= parts.len() {
+            continue;
+        }
+        let place = parts.windows(shared.len()).position(|some| some == shared);
+        if let Some(start) = place {
+            let shared = start..start + shared.len();
+            let _same = parts.splice(shared, [Part::Public(symbol.id())]);
+        }
+    }
+    parts
+}
+
+/// The area and the lines of one area symbol with a border, or without, if the
 /// parts are that.
-fn area_with_border<'a, 'p>(
-    parts: &'p [Part<'a>],
+fn area_with_border<'a>(
+    parts: &[Part<'a>],
     symbols: &'a SymbolSet,
-) -> Option<(&'a AreaSymbol, Option<&'p Part<'a>>)> {
+) -> Option<(&'a AreaSymbol, Option<Border<'a>>)> {
     let area_of = |part: &Part<'a>| match part {
         Part::Area(area) => Some(*area),
         Part::Public(id) => match symbols.get(*id)? {
@@ -268,27 +313,16 @@ fn area_with_border<'a, 'p>(
         },
         Part::Line(_) => None,
     };
-    let is_border = |part: &Part<'a>| match part {
-        Part::Line(_) => true,
-        Part::Public(id) => match symbols.get(*id) {
-            Some(Symbol::Line(_)) => true,
-            // Only if it is written as one line symbol, under its own number.
-            Some(Symbol::CombinedLine(combined)) => {
-                one_line(&parts_of_line(combined), symbols).is_some()
-            }
-            _ => false,
-        },
-        Part::Area(_) => false,
+    // The area is first or last. The others are lines, or make no border.
+    let (area, lines) = match parts {
+        [first, lines @ ..] if area_of(first).is_some() => (area_of(first)?, lines),
+        [lines @ .., last] => (area_of(last)?, lines),
+        [] => return None,
     };
-    let (area, border) = match parts {
-        [single] => return Some((area_of(single)?, None)),
-        [first, second] => match area_of(first) {
-            Some(area) => (area, second),
-            None => (area_of(second)?, first),
-        },
-        _ => return None,
-    };
-    is_border(border).then_some((area, Some(border)))
+    if lines.is_empty() {
+        return Some((area, None));
+    }
+    Some((area, Some(border(lines, symbols)?)))
 }
 
 impl<'a> LineParts<'a> {
@@ -567,17 +601,17 @@ impl Writer<'_> {
         &mut self,
         number: i32,
         common: &SymbolCommon,
-        border: Option<&Part<'_>>,
+        border: Option<Border<'_>>,
     ) -> Result<Option<i32>> {
         Ok(match border {
-            Some(Part::Public(id)) => self.own_number.get(id).copied(),
-            Some(Part::Line(line)) => {
+            Some(Border::Symbol(id)) => self.own_number.get(&id).copied(),
+            Some(Border::Lines(lines)) => {
                 let name = format!("Border of {}", common.name);
                 let (number, common) = self.private_part(number, common, name);
-                self.line_symbol(number, &common, LineParts::single(line))?;
+                self.line_symbol(number, &common, lines)?;
                 Some(number)
             }
-            Some(Part::Area(_)) | None => None,
+            None => None,
         })
     }
 

@@ -95,7 +95,7 @@ pub fn read(reader: impl Read) -> Result<Reading> {
             "colors" => colors = Some(ColorSet::parse(reader)?),
             "symbols" => {
                 let (_, colors) = colors.as_ref().ok_or(Error::MissingElement("colors"))?;
-                symbols = Some(SymbolSet::parse(reader, element, colors)?);
+                symbols = Some(SymbolSet::parse(reader, element, colors, &mut warnings)?);
             }
             "parts" => {
                 let symbols = symbols.as_ref().ok_or(Error::MissingElement("symbols"))?;

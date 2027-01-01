@@ -138,6 +138,7 @@ issues! {
     OpenPathClosed: "OCAD always closes paths that start and end at the same point",
     ContourInterval: "the format has no place for the contour interval, so it was left out",
     OpenArea: "the outline of the area is open, so it was closed with a gap",
+    CombinedInCombined: "a part was a combined symbol itself, so the parts of that were copied in its place",
     MissingSymbol: "the symbol is not in the file or is of another kind, so the object has none",
     MissingPart: "the map part is not in the file, so the object was put in the first part",
     MissingReferences: "a color or symbol uses one that is not in the file, so it was left out",

@@ -176,7 +176,7 @@ impl SymbolTraits {
     fn of(symbol: &Symbol, symbols: &SymbolSet) -> Self {
         let mut lines = Vec::new();
         let mut areas = Vec::new();
-        let reached = symbols.symbols_reached_by(symbol).map(|(_, part)| part);
+        let reached = symbols.symbols_of(symbol).map(|(_, part)| part);
         for symbol in std::iter::once(symbol).chain(reached) {
             match symbol {
                 Symbol::Line(line) => lines.push(&**line),

@@ -222,8 +222,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
 /// # Errors
 ///
 /// Returns an error if the input cannot be read, is not such a file or is one of a
-/// newer version, a line cannot be read, or a combined symbol contains itself
-/// through its components.
+/// newer version, or a line cannot be read.
 pub fn read(mut reader: impl Read) -> Result<Reading> {
     let mut bytes = Vec::new();
     reader.read_to_end(&mut bytes)?;
@@ -312,9 +311,6 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     {
         warnings.map(Issue::MissingReferences);
         map.prune_dangling_references();
-    }
-    if let Some(symbol_index) = map.symbol_set.first_cycle() {
-        return Err(crate::ValidationError::CombinedSymbolCycle { symbol_index }.into());
     }
     Ok(Reading {
         map,

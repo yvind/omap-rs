@@ -242,6 +242,13 @@ fn what_a_merge_leaves_behind_is_read_with_a_warning() -> TestResult {
     let without_symbol = with_line(&lines, "{\"symbol\"", gone);
     let expected = vec![Issue::MissingSymbol, Issue::MissingReferences];
     assert_eq!(issues(&without_symbol)?, (all, expected));
+
+    // A combined symbol cannot be a part of one, such as itself.
+    let fixture = include_str!("version_1.rsmap");
+    let nested = with_line(fixture, r#"{"symbol":{"id":4271657451,"#, |line| {
+        line.replace(r#"{"@symbol":4271657447}"#, r#"{"@symbol":4271657451}"#)
+    });
+    assert_eq!(issues(&nested)?, (all, vec![Issue::MissingReferences]));
     Ok(())
 }
 
@@ -277,20 +284,6 @@ fn reference_fields_require_their_file_kind() {
             Err(Error::Line { line: actual, .. }) if actual == line
         ));
     }
-}
-
-#[test]
-fn a_symbol_cycle_created_by_a_merge_is_refused() {
-    let fixture = include_str!("version_1.rsmap");
-    let input = with_line(fixture, r#"{"symbol":{"id":4271657451,"#, |line| {
-        line.replace(r#"{"@symbol":4271657447}"#, r#"{"@symbol":4271657451}"#)
-    });
-    assert!(matches!(
-        rsmap::read(input.as_bytes()),
-        Err(Error::Invalid(
-            omap::ValidationError::CombinedSymbolCycle { .. }
-        ))
-    ));
 }
 
 #[test]

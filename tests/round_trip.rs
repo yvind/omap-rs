@@ -7,6 +7,7 @@
 //!   [`Node::attribute`];
 //! - values computed from others in the file, by a rounding error, see
 //!   [`Node::computed`];
+//! - a combined symbol in another, which is replaced by its parts;
 //! - what says nothing or is written in several ways, see [`Node::normalize`];
 //! - `<undo>`, `<redo>` and `<print>`, which the crate ignores.
 //!
@@ -31,7 +32,7 @@ use quick_xml::{
     events::{BytesStart, Event},
 };
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Node {
     name: String,
     attributes: BTreeMap<String, String>,
@@ -124,6 +125,38 @@ impl Node {
         }
     }
 
+    /// Replaces a combined symbol in another by its parts, as reading does.
+    fn flatten_combined_symbols(&mut self) {
+        let combined: BTreeMap<String, Vec<Self>> = self
+            .children
+            .iter()
+            .filter(|symbol| symbol.attribute("type") == "16")
+            .map(|symbol| {
+                let parts = symbol.children.iter();
+                let parts = parts.filter(|child| child.name == "combined_symbol");
+                let parts = parts.flat_map(|child| child.children.clone());
+                // One that is gone is left out.
+                let parts = parts.filter(|part| part.attribute("symbol") != "-1");
+                (symbol.attribute("id").to_owned(), parts.collect())
+            })
+            .collect();
+        let symbols = self.children.iter_mut();
+        for symbol in symbols.flat_map(|symbol| &mut symbol.children) {
+            if symbol.name != "combined_symbol" {
+                continue;
+            }
+            let parts = std::mem::take(&mut symbol.children).into_iter();
+            symbol.children = parts
+                .flat_map(|part| match combined.get(part.attribute("symbol")) {
+                    Some(parts) => parts.clone(),
+                    None => vec![part],
+                })
+                .collect();
+            let count = symbol.children.len().to_string();
+            let _old = symbol.attributes.insert("parts".to_owned(), count);
+        }
+    }
+
     /// Removes what makes no difference.
     fn normalize(&mut self) {
         if !self.children.is_empty() || INDENTED.contains(&self.name.as_str()) {
@@ -178,6 +211,7 @@ impl Node {
                     self.text = format!("{before};{x} {y} 0;");
                 }
             }
+            "symbols" => self.flatten_combined_symbols(),
             // An area in a point symbol has no outline, so one that ends where it
             // starts is closed, whether its flags say so or not.
             "element" => {
@@ -418,13 +452,20 @@ fn what_is_left_out_of_a_file_is_warned_about() {
         let read = omap::xml::read(file.as_bytes()).expect("reads");
         read.warnings
     };
-    assert_eq!(warnings(file), []);
+    assert!(matches!(
+        warnings(file)[..],
+        [Warning::Symbol {
+            issue: Issue::CombinedInCombined,
+            ..
+        }]
+    ));
 
     let unknown = file.replacen("<line_symbol color=\"", "<line_symbol color=\"99", 1);
     let (before, objects) = unknown.split_once("<objects ").expect("has objects");
     let point = r#"><object type="1"><coords count="1">0 0;</coords></object>"#;
     let damaged = format!("{before}<objects {}", objects.replacen('>', point, 1));
     let [
+        _,
         Warning::Object {
             issue, count: 1, ..
         },

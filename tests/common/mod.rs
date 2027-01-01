@@ -54,7 +54,7 @@ pub fn sample_map() -> TestResult<Omap> {
 
     symbols.add(
         CombinedLineSymbol::new(Code::new(501, 0, 0), "Road")
-            .with_component(Component::Public(Some(line.into()))),
+            .with_component(Component::Public(Some(line))),
     );
     let bank_line = LineSymbol::new(Code::new(301, 1, 0), "Bank line")
         .with_color(SymbolColor::Color(brown.into()));

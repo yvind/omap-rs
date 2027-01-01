@@ -8,10 +8,9 @@ use omap::objects::{
 use omap::symbols::{
     AreaOrLineSymbol, AreaSymbol, BorderDash, BorderStyle, CapStyle, ClippingOption,
     CombinedAreaSymbol, CombinedLineSymbol, Component, DashStyle, DashSymbol, Element, FillPattern,
-    Framing, FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LinePathSymbolId,
-    LineSymbol, LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PatternKind,
-    PointSymbol, RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins,
-    TextSymbol,
+    Framing, FramingMode, GridNumbering, Irregularity, JoinStyle, LineBelow, LineSymbol,
+    LineSymbolBorder, MidSymbol, MidSymbolPlacement, OuterDashes, PatternKind, PointSymbol,
+    RectangleGrid, RectangleSymbol, ShrinkTowards, Shrinking, Symbol, TextMargins, TextSymbol,
 };
 use omap::templates::{
     Template, TemplateCommon, TemplateEntry, TemplateKind, TemplateTransform,
@@ -1290,28 +1289,46 @@ fn a_combined_symbol_is_broken_down_with_its_objects() {
     assert!(used.eq(expected.map(Some)), "{:?}", read.parts);
 }
 
-/// Each combined symbol has the one before it twice, so counting every part every
-/// time would double their number at each step.
+/// Reading gives the area the parts of the line, and writing finds the line again.
 #[test]
-fn nested_combined_symbols_are_written_once_per_different_part() {
-    let mut map = empty_map();
+fn a_border_of_several_lines_stays_one_symbol() {
+    let (mut map, black) = map();
     let symbols = &mut map.symbol_set;
-    let mut combine = |parts: Vec<Component<LinePathSymbolId, LineSymbol>>| {
-        let mut combined = CombinedLineSymbol::new(Code::new(101, 0, 0), "nested");
-        combined.components = parts;
-        symbols.add(combined)
+    let part = |width| {
+        let line = LineSymbol::new(code(), "part").with_color(black);
+        line.with_line_width(mm(width))
     };
-    let line = || Component::Private(LineSymbol::new(Code::new(1, 0, 0), "part"));
-    let mut top = combine(vec![line(), line(), line(), line()]);
-    for _ in 0..40 {
-        let part = || Component::Public(Some(top.into()));
-        top = combine(vec![part(), part()]);
+    let mut framed = CombinedLineSymbol::new(Code::new(1, 0, 0), "framed");
+    let mut lake = CombinedAreaSymbol::new(Code::new(2, 0, 0), "lake");
+    let area = AreaSymbol::new(code(), "area").with_color(black);
+    lake.components.push(Component::Private(area.into()));
+    for width in [1., 2.] {
+        framed.components.push(Component::Private(part(width)));
+        lake.components.push(Component::Private(part(width).into()));
     }
-    let path = LineString::from(vec![(0., 0.), (1., 0.)]);
-    add(&mut map, LineObject::new(Some(top.into()), path));
+    symbols.add(framed);
+    symbols.add(lake);
 
-    let (read, _) = through("ocd", &map);
-    assert_eq!(read.objects.values().count(), 4);
+    let mut file = Vec::new();
+    ocd::write(&map, &mut file).expect("writes");
+    for _ in 0..2 {
+        let read = ocd::read(file.as_slice()).expect("reads");
+        assert_warns(
+            &read
+                .warnings
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            &["copied in its place"],
+        );
+        assert_eq!(codes(&read.map), [Code::new(1, 0, 0), Code::new(2, 0, 0)]);
+        let Some(Symbol::CombinedArea(lake)) = read.map.symbol_set.values().nth(1) else {
+            panic!("not a combined area");
+        };
+        assert_eq!(lake.components.len(), 3);
+        file.clear();
+        ocd::write(&read.map, &mut file).expect("writes");
+    }
 }
 
 #[test]

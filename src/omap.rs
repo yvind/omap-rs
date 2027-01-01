@@ -259,8 +259,8 @@ impl Omap {
     /// - a missing mixed-color component is removed;
     /// - an object in a missing part is removed.
     ///
-    /// Only values that change are copied. After this, [`Self::validate`] can
-    /// only report a combined symbol that contains itself.
+    /// Only values that change are copied. After this, [`Self::validate`] reports
+    /// nothing.
     pub fn prune_dangling_references(&mut self) {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.prune(&live);
@@ -271,7 +271,7 @@ impl Omap {
 
     /// Checks that the map can be written and read back: every object is in one
     /// of the map's parts, no color, symbol or object refers into another map's
-    /// colors or symbols, and no combined symbol contains itself.
+    /// colors or symbols.
     ///
     /// A reference to a removed color or symbol passes, as does one to a symbol
     /// that changed to another kind. It is written as none. Clones count as the
@@ -281,8 +281,7 @@ impl Omap {
     /// # Errors
     ///
     /// Returns the first problem with the map location of the value holding
-    /// it. [`Omap::prune_dangling_references`] fixes every one but a combined
-    /// symbol that contains itself.
+    /// it. [`Omap::prune_dangling_references`] fixes every one.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let live = Live::of(&self.color_set, &self.symbol_set);
         for (color_index, color) in self.color_set.values().enumerate() {
@@ -300,9 +299,6 @@ impl Omap {
                 }
                 None => (),
             }
-        }
-        if let Some(symbol_index) = self.symbol_set.first_cycle() {
-            return Err(ValidationError::CombinedSymbolCycle { symbol_index });
         }
         for (object_index, placed) in self.objects.placed().enumerate() {
             if !self.parts.contains(placed.part) {

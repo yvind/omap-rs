@@ -173,7 +173,7 @@ pub(crate) fn own_symbols(value: &impl References, symbol_set: &SymbolSet) -> Ve
 /// into `symbol_set`. A component no longer in the set contributes no colors.
 pub(crate) fn colors_through(symbol: &impl References, symbol_set: &SymbolSet) -> Vec<ColorId> {
     let mut colors = own_colors(symbol);
-    for (_, symbol) in symbol_set.symbols_reached_by(symbol) {
+    for (_, symbol) in symbol_set.symbols_of(symbol) {
         colors.extend(own_colors(symbol));
     }
     colors
@@ -483,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn colors_include_private_parts_at_any_depth() {
+    fn colors_include_those_of_every_part() {
         let mut colors = ColorSet::new();
         let cmyk = Cmyk::new(0., 0., 0., 1.).expect("Valid color");
         let mut color = |name: &str| ColorId::from(colors.add(SpotColor::new(name, name, cmyk)));
@@ -497,14 +497,6 @@ mod tests {
             .add(AreaSymbol::new(Code::default(), "last").with_color(SymbolColor::Color(last)));
         let mut private_line = LineSymbol::new(Code::default(), "private");
         private_line.color = SymbolColor::Color(inner);
-        let mut inner_combined = CombinedAreaSymbol::new(Code::default(), "inner");
-        inner_combined
-            .components
-            .push(Component::Private(AreaOrLineSymbol::Line(private_line)));
-        inner_combined
-            .components
-            .push(Component::Public(Some(area.into())));
-        let inner_combined = symbol_set.add(inner_combined);
         let mut outer = CombinedAreaSymbol::new(Code::default(), "outer");
         outer
             .components
@@ -513,7 +505,8 @@ mod tests {
             )));
         outer
             .components
-            .push(Component::Public(Some(inner_combined.into())));
+            .push(Component::Private(AreaOrLineSymbol::Line(private_line)));
+        outer.components.push(Component::Public(Some(area.into())));
         outer
             .components
             .push(Component::Public(Some(last_area.into())));

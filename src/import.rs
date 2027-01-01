@@ -7,7 +7,7 @@ use crate::{
     collection::sealed::RawHandle,
     colors::{Color, ColorId, ColorKind},
     objects::ObjectId,
-    references::{References as _, Rewrite, own_colors, own_symbols},
+    references::{References as _, Rewrite, own_colors},
     symbols::{Symbol, SymbolId},
 };
 
@@ -121,47 +121,31 @@ impl Omap {
     fn import_with_what_they_use(&mut self, from: &Self, ids: Vec<SymbolId>) -> Imported {
         let mut symbols = HashSet::new();
         let mut colors = HashSet::new();
-        for (id, symbol) in from.symbol_set.with_components(ids) {
-            symbols.insert(id);
-            colors.extend(own_colors(symbol));
+        for id in ids {
+            let Some(symbol) = from.symbol_set.get(id) else {
+                continue;
+            };
+            for (id, symbol) in from.symbol_set.symbols_of(symbol).chain([(id, symbol)]) {
+                symbols.insert(id);
+                colors.extend(own_colors(symbol));
+            }
         }
         let mut imported = Imported::default();
         self.import_colors(from, colors, &mut imported);
 
         // In the order of `from`, but each after its components.
-        let mut visited = HashSet::new();
         for symbol in &from.symbol_set {
-            if symbols.contains(&symbol.id()) {
-                self.import_with_components(from, symbol.id(), &mut visited, &mut imported);
+            if !symbols.contains(&symbol.id()) {
+                continue;
+            }
+            let components = from.symbol_set.symbols_of(symbol.value());
+            for (id, symbol) in components.chain([(symbol.id(), symbol.value())]) {
+                if !imported.symbols.contains_key(&id) {
+                    self.import_one(id, symbol, &mut imported);
+                }
             }
         }
         imported
-    }
-
-    /// Imports a symbol after its components, unless it was `visited`. The
-    /// component that makes a symbol contain itself is dropped.
-    fn import_with_components(
-        &mut self,
-        from: &Self,
-        id: SymbolId,
-        visited: &mut HashSet<SymbolId>,
-        imported: &mut Imported,
-    ) {
-        // What is left to do, the last first: a symbol, and whether its components
-        // are done. There can be a long chain of them.
-        let mut pending = vec![(id, false)];
-        while let Some((id, components_are_done)) = pending.pop() {
-            let Some(symbol) = from.symbol_set.get(id) else {
-                continue;
-            };
-            if components_are_done {
-                self.import_one(id, symbol, imported);
-            } else if visited.insert(id) {
-                pending.push((id, true));
-                let components = own_symbols(symbol, &from.symbol_set).into_iter().rev();
-                pending.extend(components.map(|component| (component, false)));
-            }
-        }
     }
 
     /// Imports a symbol whose components and colors are `imported`.

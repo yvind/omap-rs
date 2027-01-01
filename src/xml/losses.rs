@@ -30,11 +30,11 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
             warnings.symbol(symbol.code(), issue);
         }
     }
-    let lines = map.symbol_set.combined_lines_when_read();
-    for (symbol, is_line) in map.symbol_set.values().zip(lines.into_iter().flatten()) {
+    for symbol in map.symbol_set.values() {
+        let is_line = || map.symbol_set.reads_as_line(symbol);
         let issue = match symbol {
-            Symbol::CombinedLine(_) if !is_line => Issue::CombinedLineReadAsArea,
-            Symbol::CombinedArea(_) if is_line => Issue::CombinedAreaReadAsLine,
+            Symbol::CombinedLine(_) if !is_line() => Issue::CombinedLineReadAsArea,
+            Symbol::CombinedArea(_) if is_line() => Issue::CombinedAreaReadAsLine,
             _ => continue,
         };
         warnings.symbol(symbol.code(), issue);

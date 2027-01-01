@@ -89,7 +89,7 @@ pub enum Error {
     /// An invalid color definition.
     #[error("Color definition error")]
     ColorError,
-    /// A combined symbol contains itself.
+    /// A combined symbol in a file contains itself.
     #[error("a combined symbol contains itself")]
     Cycle,
     /// The handle names nothing here: what it named was removed, or it is
@@ -187,12 +187,6 @@ pub enum ValidationError {
     #[error("symbol at index {symbol_index} refers to a symbol from another map")]
     ForeignSymbolReference {
         /// The index of the symbol that has the reference.
-        symbol_index: usize,
-    },
-    /// A combined symbol contains itself, directly or through its components.
-    #[error("combined symbol at index {symbol_index} contains itself")]
-    CombinedSymbolCycle {
-        /// The index of the combined symbol in its symbol set.
         symbol_index: usize,
     },
     /// An object has a symbol from another map.
