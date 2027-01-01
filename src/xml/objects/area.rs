@@ -1,10 +1,15 @@
 //! Area objects.
 
+use std::borrow::Cow;
+
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
 use super::{parse_path_object, write_path_object};
-use crate::objects::{AreaObject, BezierPolygon, PatternRotation};
+use crate::objects::{
+    AreaObject, BezierPath, BezierPolygon, BezierSegment, BezierString, PatternRotation,
+    VertexMarks, VirtualGap,
+};
 use crate::symbols::AreaPathSymbolId;
 use crate::xml::Result;
 use crate::xml::reader::{XmlReader, attr_or, coord};
@@ -35,6 +40,44 @@ impl PatternRotation {
     }
 }
 
+/// The rings of `polygon` as Mapper has them. It has no gaps, but a ring there can be
+/// open, which looks the same as one with a gap along a straight segment.
+pub(in crate::xml) fn file_rings(polygon: &BezierPolygon) -> Vec<Cow<'_, BezierPath>> {
+    let rings = polygon.rings();
+    rings
+        .map(|ring| opened_at_gap(ring).map_or(Cow::Borrowed(ring), Cow::Owned))
+        .collect()
+}
+
+/// `ring` without the segment that is its only gap, if it has one and it is straight.
+fn opened_at_gap(ring: &BezierPath) -> Option<BezierPath> {
+    let is_gap = |(_, marks): &(&BezierSegment, VertexMarks)| marks.gap != VirtualGap::NONE;
+    let gap = ring.segments().position(|segment| is_gap(&segment))?;
+    let (segment, marks) = ring.segments().nth(gap)?;
+    let is_only_gap = !ring
+        .segments()
+        .skip(gap + 1)
+        .any(|segment| is_gap(&segment));
+    if !ring.is_closed()
+        || ring.num_segments() < 2
+        || !is_only_gap
+        || marks.gap != VirtualGap::ALL
+        || segment.is_bezier_curve()
+    {
+        return None;
+    }
+    // The ring now starts after the gap, and ends before it.
+    let (BezierString(mut segments), mut marks, _) = ring.clone().into_parts();
+    segments.rotate_left(gap + 1);
+    let _gap = segments.pop();
+    // The last vertex is the first again.
+    let _seam = marks.pop();
+    marks[gap].gap = VirtualGap::NONE;
+    let count = marks.len();
+    marks.rotate_left((gap + 1) % count);
+    BezierPath::from_parts(BezierString::new(segments), marks, false).ok()
+}
+
 impl AreaObject {
     /// Writes the object. Only one in the map names its `symbol`.
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -46,7 +89,7 @@ impl AreaObject {
             writer,
             symbol,
             &self.tags,
-            self.geometry.rings(),
+            file_rings(&self.geometry).iter().map(Cow::as_ref),
             Some(&self.pattern_rotation),
         )
     }
@@ -57,18 +100,11 @@ impl AreaObject {
         symbol: Option<AreaPathSymbolId>,
     ) -> Result<Self> {
         let (tags, paths, pattern_rotation) = parse_path_object(reader)?;
-        let mut rings = paths.into_iter();
-        let geometry = rings
-            .next()
-            .map_or_else(BezierPolygon::empty, |exterior| BezierPolygon {
-                exterior,
-                interiors: rings.collect(),
-            });
         Ok(Self {
             tags,
             pattern_rotation,
             symbol,
-            geometry,
+            geometry: BezierPolygon::from_rings(paths),
         })
     }
 }
@@ -79,7 +115,10 @@ mod tests {
     use quick_xml::Writer;
 
     use super::AreaObject;
-    use crate::{NonNegativeF64, objects::VertexMarks, xml::reader::XmlReader};
+    use crate::{
+        objects::{VertexMarks, VirtualGap},
+        xml::reader::XmlReader,
+    };
 
     /// What a test returns: any error fails it.
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -114,23 +153,28 @@ mod tests {
     }
 
     #[test]
-    fn an_open_ring_is_written_open_but_filled_closed() -> TestResult {
-        let (mut reader, _) = XmlReader::open(r#"<object><coords count="6">0 0;2000 0;1000 1000 16;5 5;7 5;5 5 16;</coords></object>"#.as_bytes())?;
+    fn an_open_ring_is_closed_with_a_gap_and_written_open() -> TestResult {
+        let (mut reader, _) = XmlReader::open(r#"<object><coords count="6">0 0;2000 0;1000 1000 48;5 5;7 5;6 6 16;</coords></object>"#.as_bytes())?;
         let mut area = AreaObject::parse(&mut reader, None)?;
-        assert!(area.geometry.rings().all(|ring| !ring.is_closed()));
+        area.geometry.validate()?;
+        for ring in area.geometry.rings() {
+            let gaps: Vec<_> = ring.segments().map(|(_, marks)| marks.gap).collect();
+            assert_eq!(gaps, [VirtualGap::NONE, VirtualGap::NONE, VirtualGap::ALL]);
+        }
 
-        let filled = area.geometry.to_polygon(NonNegativeF64::one())?;
-        assert_eq!(filled.exterior().0.len(), 4);
-        assert!(filled.exterior().is_closed() && filled.interiors()[0].is_closed());
-
-        area.geometry = area.geometry.flatten(NonNegativeF64::one())?;
-        let mut writer = Writer::new(Vec::new());
-        area.write(&mut writer, None)?;
-        let output = String::from_utf8(writer.into_inner())?;
-        assert!(
-            output.contains(">0 0;2000 0;1000 1000 16;5 5;7 5;5 5 16;<"),
-            "{output}"
-        );
+        let written = |area: &AreaObject| -> TestResult<String> {
+            let mut writer = Writer::new(Vec::new());
+            area.write(&mut writer, None)?;
+            Ok(String::from_utf8(writer.into_inner())?)
+        };
+        let output = written(&area)?;
+        let coords = ">0 0;2000 0;1000 1000 48;5 5;7 5;6 6 16;<";
+        assert!(output.contains(coords), "{output}");
+        // The gap is not last then.
+        area.reverse();
+        let output = written(&area)?;
+        let coords = ">1000 1000 32;2000 0;0 0 16;6 6;7 5;5 5 16;<";
+        assert!(output.contains(coords), "{output}");
         Ok(())
     }
 }

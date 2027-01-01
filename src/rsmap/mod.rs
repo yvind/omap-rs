@@ -32,9 +32,10 @@
 //!   Coordinates are in mm of paper, as `[x, y]`.
 //! - A `path` is SVG path data in mm, with `y` up: `M` starts it, `l` and `c` go to
 //!   the next vertex by offsets from the last, `L` and `C` by coordinates, and `z` is
-//!   for a path without ends. The rings of an area follow each other, and an empty
-//!   path is `M` alone. `marks` has the vertices that are corners and dash points, and
-//!   those a gap starts at, counted from 0 through the whole `path`.
+//!   for a path without ends, as every ring of an area is. The rings of an area follow
+//!   each other, and an empty path is `M` alone. `marks` has the vertices that are
+//!   corners and dash points, and those a gap starts at, counted from 0 through the
+//!   whole `path`.
 //! - Inside a color or symbol, `{"@color": 21}` and `{"@symbol": 35}` refer to
 //!   others, and `{"@path": ...}` has a path as above. These encodings apply
 //!   only to reference and path fields of the color and symbol records.

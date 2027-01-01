@@ -11,9 +11,8 @@ use crate::{
     NonNegativeF64, Omap,
     collection::Collection,
     objects::{
-        AreaObject, BezierPath, BezierPolygon, HorizontalAlign, LineObject, MapObject,
-        PatternRotation, Placed, PointObject, RectangleObject, Tags, TextGeometry, TextObject,
-        VerticalAlign, WrapBox,
+        AreaObject, BezierPolygon, HorizontalAlign, LineObject, MapObject, PatternRotation, Placed,
+        PointObject, RectangleObject, Tags, TextGeometry, TextObject, VerticalAlign, WrapBox,
     },
     symbols::SymbolId,
     utils::is_default,
@@ -46,7 +45,7 @@ macro_rules! object_lines {
             ) -> serde_json::Result<Found> {
                 let (id, part, symbol) = (self.id, self.part, self.symbol);
                 let object = object(self).map_err(serde_json::Error::custom)?;
-                Ok(Found { id, part, symbol, object })
+                Ok(Found { id, part, symbol, object, is_open: false })
             }
         }
     )+};
@@ -212,6 +211,8 @@ pub(super) struct Found {
     symbol: Option<NonZeroU32>,
     /// Without its symbol.
     object: MapObject,
+    /// Whether it is an area that the file leaves open.
+    is_open: bool,
 }
 
 pub(super) fn point(line: Point) -> serde_json::Result<Found> {
@@ -237,9 +238,13 @@ pub(super) fn line(line: Line) -> serde_json::Result<Found> {
 }
 
 pub(super) fn area(line: Area) -> serde_json::Result<Found> {
-    line.found(|line| {
+    let mut is_open = false;
+    let found = line.found(|line| {
         let (path, marks) = (line.path, line.marks);
-        let mut rings = Paths { path, marks }.into_paths()?.into_iter();
+        let rings = Paths { path, marks }.into_paths()?;
+        is_open = rings
+            .iter()
+            .any(|ring| !ring.is_closed() && !ring.is_empty());
         Ok(MapObject::Area(AreaObject {
             tags: line.tags,
             pattern_rotation: PatternRotation {
@@ -247,12 +252,10 @@ pub(super) fn area(line: Area) -> serde_json::Result<Found> {
                 coord: coord(line.pattern_origin),
             },
             symbol: None,
-            geometry: BezierPolygon {
-                exterior: rings.next().unwrap_or_else(BezierPath::empty),
-                interiors: rings.collect(),
-            },
+            geometry: BezierPolygon::from_rings(rings),
         }))
-    })
+    })?;
+    Ok(Found { is_open, ..found })
 }
 
 pub(super) fn text(line: Text) -> serde_json::Result<Found> {
@@ -313,6 +316,9 @@ pub(super) fn add(map: &mut Omap, found: Vec<Found>, warnings: &mut Warnings) {
             if !set_symbol(map, &mut found.object, symbol) {
                 warnings.object(index, Issue::MissingSymbol);
             }
+        }
+        if found.is_open {
+            warnings.object(index, Issue::OpenArea);
         }
         let mut part = map.parts.parts.id(found.part);
         if !map.parts.contains(part) {

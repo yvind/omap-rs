@@ -175,6 +175,24 @@ impl Node {
                     self.text = format!("{before};{x} {y} 0;");
                 }
             }
+            // An area in a point symbol has no outline, so one that ends where it
+            // starts is closed, whether its flags say so or not.
+            "element" => {
+                let is_area =
+                    |child: &Self| child.name == "symbol" && child.attribute("type") == "4";
+                if self.children.iter().any(is_area) {
+                    let objects = self.children.iter_mut();
+                    for coords in objects.flat_map(|object| &mut object.children) {
+                        let text = coords.text.trim_end_matches(" 0;");
+                        let start: Vec<_> = text.split([' ', ';']).take(2).collect();
+                        if coords.name == "coords"
+                            && text.ends_with(&format!(";{}", start.join(" ")))
+                        {
+                            coords.text = format!("{text} 2;");
+                        }
+                    }
+                }
+            }
             // The line has a width, and the shadow an offset.
             "framing" => {
                 let is_line = self.attribute("mode") == "1";

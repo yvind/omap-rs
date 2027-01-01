@@ -3,6 +3,8 @@
 //! The rest of the writer approximates these or leaves them out without a word.
 //! They are reported here, in one place for the whole map.
 
+use std::borrow::Cow;
+
 use crate::colors::BlendMode;
 use crate::objects::{BezierPath, HorizontalAlign, MapObject, TextGeometry, VirtualGap};
 use crate::symbols::{
@@ -10,7 +12,7 @@ use crate::symbols::{
     PatternKind, PointSymbol, Symbol, SymbolSet, TextSymbol,
 };
 use crate::warning::{Issue, Warning, Warnings};
-use crate::xml::objects::geometry_is_empty;
+use crate::xml::objects::{file_rings, geometry_is_empty};
 use crate::{NonNegativeF64, Omap};
 
 /// What writing `map` loses.
@@ -52,7 +54,7 @@ pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
         {
             warnings.map(Issue::JustifiedText);
         }
-        for issue in object_issues(paths(object)) {
+        for issue in object_issues(paths(object).iter().map(Cow::as_ref)) {
             warnings.map(issue);
         }
     }
@@ -126,7 +128,9 @@ fn point_issues(point: &PointSymbol) -> Vec<Issue> {
             }
             Element::Area { symbol, object } => {
                 issues.extend(area_issues(symbol));
-                issues.extend(object_issues(object.geometry.rings()));
+                issues.extend(object_issues(
+                    file_rings(&object.geometry).iter().map(Cow::as_ref),
+                ));
             }
         }
     }
@@ -204,10 +208,10 @@ fn line_issues(line: &LineSymbol) -> Vec<Issue> {
 }
 
 /// The paths of a line or an area.
-fn paths(object: &MapObject) -> Vec<&BezierPath> {
+fn paths(object: &MapObject) -> Vec<Cow<'_, BezierPath>> {
     match object {
-        MapObject::Line(line) => vec![&line.geometry],
-        MapObject::Area(area) => area.geometry.rings().collect(),
+        MapObject::Line(line) => vec![Cow::Borrowed(&line.geometry)],
+        MapObject::Area(area) => file_rings(&area.geometry),
         MapObject::Point(_) | MapObject::Text(_) | MapObject::Rectangle(_) => Vec::new(),
     }
 }

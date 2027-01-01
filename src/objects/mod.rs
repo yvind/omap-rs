@@ -355,6 +355,18 @@ impl BezierPath {
         self.is_closed = true;
     }
 
+    /// As [`Self::close`], but nothing is drawn along the segment that is added.
+    #[cfg(any(feature = "serde", feature = "xml"))]
+    pub(crate) fn close_with_gap(&mut self) {
+        if !self.is_closed
+            && !ends_meet(&self.geometry)
+            && let Some(end) = self.vertex_marks.last_mut()
+        {
+            end.gap = VirtualGap::ALL;
+        }
+        self.close();
+    }
+
     /// Open a closed path. Its ends stay in the same place.
     pub fn open(&mut self) {
         self.is_closed = false;

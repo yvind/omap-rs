@@ -232,6 +232,9 @@ fn what_a_merge_leaves_behind_is_read_with_a_warning() -> TestResult {
     let twice = with_line(&lines, "{\"point\"", |line| format!("{line}\n{line}"));
     assert_eq!(issues(&twice)?, (all + 1, vec![Issue::SameObjectTwice]));
 
+    let open = with_line(&lines, "{\"area\"", |line| line.replace("-9z", "-9"));
+    assert_eq!(issues(&open)?, (all, vec![Issue::OpenArea]));
+
     let without_part = with_line(&lines, "{\"part\"", gone);
     assert_eq!(issues(&without_part)?, (all, vec![Issue::MissingPart]));
 
