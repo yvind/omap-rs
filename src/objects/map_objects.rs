@@ -299,6 +299,32 @@ impl MapObjects {
 }
 
 impl MapObjects {
+    /// Every object with its part and its number: what tells it apart in the map, in
+    /// the order of the objects.
+    #[cfg(feature = "rsmap")]
+    pub(crate) fn numbered(&self) -> impl Iterator<Item = ([u32; 2], &Placed)> {
+        let objects = self.objects.iter();
+        objects.map(|(id, placed)| ([id.sequence, id.writer], placed))
+    }
+
+    /// Adds an object to `part` with a number of [`Self::numbered`], or returns the
+    /// object if another has the number.
+    #[cfg(feature = "rsmap")]
+    pub(crate) fn add_numbered(
+        &mut self,
+        [sequence, writer]: [u32; 2],
+        part: MapPartId,
+        object: MapObject,
+    ) -> Result<(), MapObject> {
+        let id = ObjectId { sequence, writer };
+        if self.contains(id) {
+            return Err(object);
+        }
+        let object = Arc::new(object);
+        let _none = self.objects.insert(id, Placed { part, object });
+        Ok(())
+    }
+
     /// Every object with its part.
     pub(crate) fn placed(&self) -> impl Iterator<Item = &Placed> {
         self.objects.values()

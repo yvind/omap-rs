@@ -1,4 +1,6 @@
 use super::{AreaSymbol, LineSymbol};
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
@@ -45,17 +47,23 @@ pub struct PointSymbol {
     pub common: SymbolCommon,
 
     /// Whether the symbol is rotatable.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_rotatable: bool,
     /// The graphical elements that make up this symbol.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub elements: Vec<Element>,
 
     /// Inner circle colour.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub inner_color: SymbolColor,
     /// Outer ring colour.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub outer_color: SymbolColor,
     /// Inner circle radius in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub inner_radius: NonNegativeF64,
     /// Outer ring width in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub outer_width: NonNegativeF64,
 }
 

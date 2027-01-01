@@ -9,7 +9,7 @@ A library for orienteering maps. It reads and writes the files of OpenOrienteeri
 omap = { version = "0.14", features = ["geo_ref"] }
 ```
 
-Three features are off by default: `geo_ref` calculates georeferencing and converts between projections, `ocd` reads and writes OCAD files, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
+Four features are off by default: `geo_ref` calculates georeferencing and converts between projections, `ocd` reads and writes OCAD files, `rsmap` reads and writes a map as lines of JSON, and `serde` makes a map serializable. The `xml` feature is on by default, see [File formats](#file-formats).
 
 For writing new files you can either start with a completely empty map `Omap::new` or with the complete symbol set and color order of a bundled standard: `Omap::from_standard(Standard::Isom15000)`, `Standard::Isom10000` or `Standard::Issprom4000`. With the `geo_ref`-feature, `Omap::from_standard_georeferenced` also georeferences it.
 
@@ -21,6 +21,8 @@ Or you can start from an already existing file with `Omap::open`, and write with
 `Omap` is the map's domain model; a file format is one way to store it. `Omap::open` and `Omap::save` choose the format by the file's extension through `omap::format`, and `omap::format::all()` lists every format compiled in, for an application's open and save dialogs. The OpenOrienteering Mapper XML format (`.omap` and `.xmap`) is `omap::xml`, whose `read` and `write` also work on any reader or writer. It is the default `xml` feature; an application that only uses the domain model, or only serde, can turn it off, which also removes the bundled standard maps.
 
 The OCAD format (`.ocd`, versions 12 and 2018) is `omap::ocd`, behind the `ocd` feature, which is off by default. OCAD and the map model each describe things the other cannot, so `ocd::read` and `ocd::write` never fail on such a feature: they skip or approximate it and return a list of warnings beside the result. `xml::write` returns warnings too, for what Mapper lacks, as does `Omap::save` for either format. `Omap::open_with_warnings` gives those of reading.
+
+The `rsmap` feature, off by default, adds `omap::rsmap` (`.rsmap`), which belongs to no program and holds everything an `Omap` does but its view and which part is current. Each color, symbol, part, template and object is a line of JSON with an id that stays the same, so a change to one object changes one line, and version control can show it and merge it with others. `rsmap::read` warns of what does not fit together after a merge, such as an object that is there twice. Read a file with a later version of the crate, not an earlier one.
 
 ## Geo-referencing
 With the `geo_ref`-feature automatic geo-referencing with magnetic north and scale factor calculation is enabled and done with the `omap::geo_referencing::GeoRef::initialize` function. \

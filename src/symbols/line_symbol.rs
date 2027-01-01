@@ -1,4 +1,6 @@
 use super::{PointSymbol, SymbolCommon};
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
@@ -12,44 +14,60 @@ pub struct LineSymbol {
     pub common: SymbolCommon,
 
     /// Optional border styling.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub border: Option<Box<BorderStyle>>,
 
     /// Optional point symbol placed at the start of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub start_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbols placed repeatedly along the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub mid_symbol: Option<Box<MidSymbol>>,
     /// Optional point symbol placed at the end of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub end_symbol: Option<Box<PointSymbol>>,
     /// Optional point symbol placed on the dash points of the line's objects, also if
     /// the line is not dashed.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub dash_symbol: Option<Box<DashSymbol>>,
 
     /// How the point symbols along the line get smaller, if they do.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub shrinking: Option<Shrinking>,
 
     /// The line colour.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
     /// The line width in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_width: NonNegativeF64,
     /// Minimum allowed length in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minimum_length: NonNegativeF64,
     /// Offset applied at the start of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub start_offset: NonNegativeF64,
     /// Offset applied at the end of the line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub end_offset: NonNegativeF64,
 
     /// Whether the line is dashed.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_dashed: bool,
     /// The dashes. Has no effect on a line that is not dashed.
     pub dash_style: DashStyle,
     /// The distance between mid symbols in mm. Has no effect on a dashed line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub segment_length: NonNegativeF64,
     /// The distance from the line ends to the first and last mid symbol in mm.
     /// Has no effect on a dashed line.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub end_length: NonNegativeF64,
     /// The cap style for line ends.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub cap_style: CapStyle,
     /// The join style at line vertices.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub join_style: JoinStyle,
 }
 
@@ -181,10 +199,13 @@ pub struct Shrinking {
     /// Where they are smallest.
     pub towards: ShrinkTowards,
     /// The size of the smallest, as a share of their full size.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub last_size: NonNegativeF64,
     /// Whether the distance between them gets smaller too.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub shrinks_distance: bool,
     /// Whether the lines the symbols are drawn with get thinner too.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub shrinks_width: bool,
 }
 
@@ -195,18 +216,25 @@ pub struct MidSymbol {
     /// The symbol to place.
     pub symbol: PointSymbol,
     /// Optional symbol halfway between each two spots with the first.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub second: Option<PointSymbol>,
     /// Number of mid symbols per placement spot.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub symbols_per_spot: u16,
     /// Distance in mm between the symbols at a spot.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub distance: NonNegativeF64,
     /// Min number of mid symbols
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minimum_count: u16,
     /// Min number of mid symbols if the line is closed
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minimum_count_when_closed: u16,
     /// Whether to always show at least 1 mid symbol
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub show_at_least_one: bool,
     /// Where on a dashed line to place the mid symbols
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub placement: MidSymbolPlacement,
 }
 
@@ -233,8 +261,10 @@ pub struct DashSymbol {
     /// The symbol to place.
     pub symbol: PointSymbol,
     /// Whether to leave it out at the line ends.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub suppress_at_ends: bool,
     /// Whether it is scaled at corners.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub scale_at_corners: bool,
 }
 
@@ -313,12 +343,16 @@ pub enum BorderStyle {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct LineSymbolBorder {
     /// Border colour.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
     /// Border width in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub width: NonNegativeF64,
     /// Shift from the main line in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub shift: NonNegativeF64,
     /// Optional dashed pattern for the border.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub dashed: Option<BorderDash>,
 }
 
@@ -327,8 +361,10 @@ pub struct LineSymbolBorder {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct BorderDash {
     /// Length of each dash in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub dash_length: NonNegativeF64,
     /// Length of the gap between dashes in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub break_length: NonNegativeF64,
 }
 
@@ -337,12 +373,15 @@ pub struct BorderDash {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DashStyle {
     /// Length of each dash in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub dash_length: NonNegativeF64,
     /// Length of the gap between dashes, or groups of dashes, in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub break_length: NonNegativeF64,
     /// How many dashes to group together. Mapper allows up to 4.
     pub dashes_in_group: u8,
     /// Length of the gap between dashes within a group in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub in_group_break_length: NonNegativeF64,
     /// The first and last dashes of a line, or groups of dashes.
     pub outer_dashes: OuterDashes,
@@ -360,8 +399,10 @@ pub enum OuterDashes {
     /// Of a length of their own.
     Custom {
         /// Length of the dash, or of the group with the gap in it, in mm.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         length: NonNegativeF64,
         /// Length of the gap in the middle of it in mm, or 0 for a single dash.
+        #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
         break_length: NonNegativeF64,
     },
 }

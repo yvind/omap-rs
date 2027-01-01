@@ -7,7 +7,7 @@ use crate::references::{Live, Reference, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
 use crate::view::View;
-use crate::{Error, Result, ValidationError};
+use crate::{Error, PositiveF64, Result, ValidationError};
 use geo_types::Coord;
 use std::num::NonZeroU32;
 
@@ -28,6 +28,13 @@ pub struct Omap {
     pub notes: String,
     /// Georeferencing information (scale, CRS, reference points).
     pub geo_referencing: GeoRef,
+    /// The height between two contours in metres, if it is known. Only `.rsmap` files
+    /// have it. Changing it does not change the contours.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub contour_interval: Option<PositiveF64>,
     /// The ordered set of colors used by symbols.
     pub color_set: ColorSet,
     /// The set of map symbols.
@@ -48,6 +55,7 @@ impl Omap {
         Self {
             notes: Default::default(),
             geo_referencing: GeoRef::new(scale_denominator),
+            contour_interval: None,
             color_set: ColorSet::new(),
             symbol_set: SymbolSet::new("Custom"),
             parts: MapParts::new(),
@@ -251,8 +259,8 @@ impl Omap {
     /// - a missing mixed-color component is removed;
     /// - an object in a missing part is removed.
     ///
-    /// Only values that change are copied. After this, [`Self::validate`] can
-    /// only report a combined symbol that contains itself.
+    /// Only values that change are copied. After this, [`Self::validate`] reports
+    /// nothing.
     pub fn prune_dangling_references(&mut self) {
         let live = Live::of(&self.color_set, &self.symbol_set);
         self.color_set.prune(&live);
@@ -263,7 +271,7 @@ impl Omap {
 
     /// Checks that the map can be written and read back: every object is in one
     /// of the map's parts, no color, symbol or object refers into another map's
-    /// colors or symbols, and no combined symbol contains itself.
+    /// colors or symbols.
     ///
     /// A reference to a removed color or symbol passes, as does one to a symbol
     /// that changed to another kind. It is written as none. Clones count as the
@@ -273,8 +281,7 @@ impl Omap {
     /// # Errors
     ///
     /// Returns the first problem with the map location of the value holding
-    /// it. [`Omap::prune_dangling_references`] fixes every one but a combined
-    /// symbol that contains itself.
+    /// it. [`Omap::prune_dangling_references`] fixes every one.
     pub fn validate(&self) -> Result<(), ValidationError> {
         let live = Live::of(&self.color_set, &self.symbol_set);
         for (color_index, color) in self.color_set.values().enumerate() {
@@ -292,9 +299,6 @@ impl Omap {
                 }
                 None => (),
             }
-        }
-        if let Some(symbol_index) = self.symbol_set.first_cycle() {
-            return Err(ValidationError::CombinedSymbolCycle { symbol_index });
         }
         for (object_index, placed) in self.objects.placed().enumerate() {
             if !self.parts.contains(placed.part) {

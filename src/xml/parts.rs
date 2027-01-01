@@ -7,6 +7,7 @@ use crate::Collection;
 use crate::objects::{MapObject, MapObjects};
 use crate::parts::{MapPart, MapPartId, MapParts};
 use crate::symbols::SymbolSet;
+use crate::warning::{Issue, Warnings};
 use crate::xml::Result;
 use crate::xml::objects::geometry_is_empty;
 use crate::xml::reader::{XmlReader, attr_or};
@@ -44,17 +45,19 @@ impl MapParts {
             })
     }
 
-    /// Reads the parts and their objects, except those without geometry. A
-    /// missing or unreadable current part reads as the first.
+    /// Reads the parts and their objects, except those without geometry, which
+    /// are warned about. A missing or unreadable current part reads as the first.
     pub(in crate::xml) fn parse<R: std::io::BufRead>(
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         symbols: &SymbolSet,
+        warnings: &mut Warnings,
     ) -> Result<(Self, MapObjects)> {
         let mut parts = Collection::<MapPartId>::default();
         let mut objects = MapObjects::new();
         // A line of several paths is read as one object for each.
         let mut read = Vec::new();
+        let mut index = 0;
         reader.children("parts", |reader, name, element| {
             if name != "part" {
                 return Ok(());
@@ -63,11 +66,14 @@ impl MapParts {
             reader.children("part", |reader, name, element| {
                 if name == "object" {
                     MapObject::parse(reader, element, symbols, &mut read)?;
-                    for object in read.drain(..) {
-                        if !geometry_is_empty(&object) {
-                            objects.add(part, object);
-                        }
+                    read.retain(|object| !geometry_is_empty(object));
+                    if read.is_empty() {
+                        warnings.object(index, Issue::ObjectWithoutGeometry);
                     }
+                    for object in read.drain(..) {
+                        objects.add(part, object);
+                    }
+                    index += 1;
                 }
                 Ok(())
             })

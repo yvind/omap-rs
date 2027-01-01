@@ -2,6 +2,8 @@ use super::{
     AreaSymbol, CombinedAreaSymbol, CombinedLineSymbol, LineSymbol, PointSymbol, RectangleSymbol,
     SymbolKind, SymbolSet, TextSymbol,
 };
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 
 use crate::{Code, colors::ColorId};
 
@@ -10,18 +12,25 @@ use crate::{Code, colors::ColorId};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SymbolCommon {
     /// The symbol's name
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub name: String,
     /// The symbol's code, of the form A.B.C
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub code: Code,
     /// A description of the symbol
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub description: String,
     /// Do not show the symbol on the printed map
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_helper_symbol: bool,
     /// Hide the symbol in oomapper
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_hidden: bool,
     /// Protect the symbol in oomapper
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub is_protected: bool,
     /// base64 encoded symbol icon
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub custom_icon: Option<String>,
 }
 

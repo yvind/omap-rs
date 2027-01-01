@@ -7,6 +7,7 @@
 //!   [`Node::attribute`];
 //! - values computed from others in the file, by a rounding error, see
 //!   [`Node::computed`];
+//! - a combined symbol in another, which is replaced by its parts;
 //! - what says nothing or is written in several ways, see [`Node::normalize`];
 //! - `<undo>`, `<redo>` and `<print>`, which the crate ignores.
 //!
@@ -22,13 +23,16 @@ use std::{
     fmt::Write as _,
 };
 
-use omap::xml::Error;
+use omap::{
+    format::{Issue, Warning},
+    xml::Error,
+};
 use quick_xml::{
     Reader, XmlVersion,
     events::{BytesStart, Event},
 };
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Node {
     name: String,
     attributes: BTreeMap<String, String>,
@@ -121,6 +125,38 @@ impl Node {
         }
     }
 
+    /// Replaces a combined symbol in another by its parts, as reading does.
+    fn flatten_combined_symbols(&mut self) {
+        let combined: BTreeMap<String, Vec<Self>> = self
+            .children
+            .iter()
+            .filter(|symbol| symbol.attribute("type") == "16")
+            .map(|symbol| {
+                let parts = symbol.children.iter();
+                let parts = parts.filter(|child| child.name == "combined_symbol");
+                let parts = parts.flat_map(|child| child.children.clone());
+                // One that is gone is left out.
+                let parts = parts.filter(|part| part.attribute("symbol") != "-1");
+                (symbol.attribute("id").to_owned(), parts.collect())
+            })
+            .collect();
+        let symbols = self.children.iter_mut();
+        for symbol in symbols.flat_map(|symbol| &mut symbol.children) {
+            if symbol.name != "combined_symbol" {
+                continue;
+            }
+            let parts = std::mem::take(&mut symbol.children).into_iter();
+            symbol.children = parts
+                .flat_map(|part| match combined.get(part.attribute("symbol")) {
+                    Some(parts) => parts.clone(),
+                    None => vec![part],
+                })
+                .collect();
+            let count = symbol.children.len().to_string();
+            let _old = symbol.attributes.insert("parts".to_owned(), count);
+        }
+    }
+
     /// Removes what makes no difference.
     fn normalize(&mut self) {
         if !self.children.is_empty() || INDENTED.contains(&self.name.as_str()) {
@@ -173,6 +209,25 @@ impl Node {
                     self.text = format!("{before};{x} {y} {flags};");
                 } else if let [x, y] = last[..] {
                     self.text = format!("{before};{x} {y} 0;");
+                }
+            }
+            "symbols" => self.flatten_combined_symbols(),
+            // An area in a point symbol has no outline, so one that ends where it
+            // starts is closed, whether its flags say so or not.
+            "element" => {
+                let is_area =
+                    |child: &Self| child.name == "symbol" && child.attribute("type") == "4";
+                if self.children.iter().any(is_area) {
+                    let objects = self.children.iter_mut();
+                    for coords in objects.flat_map(|object| &mut object.children) {
+                        let text = coords.text.trim_end_matches(" 0;");
+                        let start: Vec<_> = text.split([' ', ';']).take(2).collect();
+                        if coords.name == "coords"
+                            && text.ends_with(&format!(";{}", start.join(" ")))
+                        {
+                            coords.text = format!("{text} 2;");
+                        }
+                    }
                 }
             }
             // The line has a width, and the shadow an offset.
@@ -306,7 +361,7 @@ fn compare(path: &str, before: &Node, after: &Node, found: &mut Differences) {
 
 /// What reading and writing `file` changes, or an empty string.
 fn changes(file: &[u8]) -> String {
-    let map = omap::xml::read(file).expect("reads");
+    let map = omap::xml::read(file).expect("reads").map;
     let mut written = Vec::new();
     let warnings = omap::xml::write(&map, &mut written).expect("writes");
     assert_eq!(warnings, [], "of writing what was read");
@@ -361,7 +416,7 @@ fn unusual_values() {
 fn writing_what_was_written_gives_the_same_bytes() {
     let write = |file: &[u8]| {
         let mut written = Vec::new();
-        let map = omap::xml::read(file).expect("reads");
+        let map = omap::xml::read(file).expect("reads").map;
         omap::xml::write(&map, &mut written).expect("writes");
         written
     };
@@ -380,14 +435,46 @@ fn writing_what_was_written_gives_the_same_bytes() {
 #[test]
 fn values_that_cannot_be_read_do_not_take_others_with_them() {
     let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
-    let before = omap::xml::read(file.as_bytes()).expect("reads");
+    let before = omap::xml::read(file.as_bytes()).expect("reads").map;
     let damaged = file.replacen(" position_x=\"", " position_x=\"x", 1);
     let damaged = damaged.replacen(" c=\"", " c=\"x", 1);
     assert_ne!(damaged, file);
-    let read = omap::xml::read(damaged.as_bytes()).expect("reads");
+    let read = omap::xml::read(damaged.as_bytes()).expect("reads").map;
     let (x, y) = read.view.view_centre.x_y();
     assert_eq!((x, y), (0., before.view.view_centre.y));
     assert_eq!(read.color_set.len(), before.color_set.len());
+}
+
+#[test]
+fn what_is_left_out_of_a_file_is_warned_about() {
+    let file = std::str::from_utf8(UNUSUAL_VALUES).expect("is UTF-8");
+    let warnings = |file: &str| {
+        let read = omap::xml::read(file.as_bytes()).expect("reads");
+        read.warnings
+    };
+    assert!(matches!(
+        warnings(file)[..],
+        [Warning::Symbol {
+            issue: Issue::CombinedInCombined,
+            ..
+        }]
+    ));
+
+    let unknown = file.replacen("<line_symbol color=\"", "<line_symbol color=\"99", 1);
+    let (before, objects) = unknown.split_once("<objects ").expect("has objects");
+    let point = r#"><object type="1"><coords count="1">0 0;</coords></object>"#;
+    let damaged = format!("{before}<objects {}", objects.replacen('>', point, 1));
+    let [
+        _,
+        Warning::Object {
+            issue, count: 1, ..
+        },
+        Warning::UnknownColor(99..),
+    ] = warnings(&damaged)[..]
+    else {
+        panic!("{:?}", warnings(&damaged));
+    };
+    assert_eq!(issue, Issue::ObjectWithoutGeometry);
 }
 
 /// Reading them as defaults would lose them when the map is written.
@@ -420,7 +507,7 @@ fn notes_templates_and_view_that_cannot_be_read_are_an_error() {
     let with_notes = |notes: &str| {
         let (before, rest) = file.split_once("<notes>").expect("has notes");
         let (_, after) = rest.split_once("</notes>").expect("has notes");
-        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|map| map.notes)
+        read(&format!("{before}<notes>{notes}</notes>{after}")).map(|read| read.map.notes)
     };
     assert_eq!(
         with_notes("a<!-- not this -->b<![CDATA[<c>]]>&amp;").expect("reads"),
@@ -441,7 +528,7 @@ fn an_indented_file_reads_as_one_that_is_not() {
     let indented = indented.replace(";</coords>", ";\n\t</coords>");
     let written = |file: &str| {
         let mut written = Vec::new();
-        let map = omap::xml::read(file.as_bytes()).expect("reads");
+        let map = omap::xml::read(file.as_bytes()).expect("reads").map;
         omap::xml::write(&map, &mut written).expect("writes");
         written
     };
@@ -539,7 +626,7 @@ fn the_view_centre_and_text_shadows_are_y_up_like_the_objects() {
     assert!(xml.contains(r#"position_y="-2000""#), "{xml}");
     assert!(xml.contains(r#"shadow_y_offset="-250""#), "{xml}");
 
-    let again = omap::xml::read(out.as_slice()).expect("reads");
+    let again = omap::xml::read(out.as_slice()).expect("reads").map;
     assert_eq!(again.view.view_centre, map.view.view_centre);
     let Some(omap::symbols::Symbol::Text(text)) = again.symbol_set.values().next() else {
         panic!("no text symbol");

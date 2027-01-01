@@ -136,6 +136,13 @@ issues! {
     LengthTooShort: "a length is shorter than the 0.01 mm precision of OCAD, so it was written as 0",
     OffsetsBesideMainLine: "OCAD only shortens and shrinks the main line, not its framing and double line",
     OpenPathClosed: "OCAD always closes paths that start and end at the same point",
+    ContourInterval: "the format has no place for the contour interval, so it was left out",
+    OpenArea: "the outline of the area is open, so it was closed with a gap",
+    CombinedInCombined: "a part was a combined symbol itself, so the parts of that were copied in its place",
+    MissingSymbol: "the symbol is not in the file or is of another kind, so the object has none",
+    MissingPart: "the map part is not in the file, so the object was put in the first part",
+    MissingReferences: "a color or symbol uses one that is not in the file, so it was left out",
+    SameObjectTwice: "the object is in the file twice, as can happen in a merge, so both were kept",
 }
 
 /// Something a file format and the map model could not exchange exactly.
@@ -195,16 +202,15 @@ fn objects(first_index: usize, count: usize) -> String {
 }
 
 /// The warnings collected while reading or writing one map, each only once.
-#[cfg(any(feature = "ocd", feature = "xml"))]
+#[cfg(any(feature = "ocd", feature = "xml", feature = "rsmap"))]
 #[derive(Debug, Default)]
 pub(crate) struct Warnings {
     warnings: indexmap::IndexSet<Warning>,
     /// How many objects have each issue. Their warnings do not count them yet.
-    #[cfg(feature = "ocd")]
     object_counts: std::collections::HashMap<Issue, usize>,
 }
 
-#[cfg(any(feature = "ocd", feature = "xml"))]
+#[cfg(any(feature = "ocd", feature = "xml", feature = "rsmap"))]
 impl Warnings {
     pub(crate) fn add(&mut self, warning: Warning) {
         self.warnings.insert(warning);
@@ -214,18 +220,11 @@ impl Warnings {
         self.add(Warning::Map(issue));
     }
 
+    #[cfg(any(feature = "ocd", feature = "xml"))]
     pub(crate) fn symbol(&mut self, code: Code, issue: Issue) {
         self.add(Warning::Symbol { code, issue });
     }
 
-    #[cfg(not(feature = "ocd"))]
-    pub(crate) fn into_vec(self) -> Vec<Warning> {
-        self.warnings.into_iter().collect()
-    }
-}
-
-#[cfg(feature = "ocd")]
-impl Warnings {
     /// Report `issue` of the object at `index`, together with that of any other
     /// object.
     pub(crate) fn object(&mut self, index: usize, issue: Issue) {

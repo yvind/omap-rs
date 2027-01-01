@@ -15,17 +15,18 @@ fn corpus() -> TestResult<Vec<(&'static str, Omap)>> {
         #[cfg(feature = "xml")]
         (
             "isom_15000",
-            omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?,
+            omap::xml::read(include_bytes!("../src/default_maps/isom_15000.omap").as_slice())?.map,
         ),
         #[cfg(feature = "xml")]
         (
             "issprom_4000",
-            omap::xml::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?,
+            omap::xml::read(include_bytes!("../src/default_maps/issprom_4000.omap").as_slice())?
+                .map,
         ),
         #[cfg(feature = "xml")]
         (
             "from_path",
-            omap::xml::read(include_bytes!("../example_data/from_path.omap").as_slice())?,
+            omap::xml::read(include_bytes!("../example_data/from_path.omap").as_slice())?.map,
         ),
     ])
 }

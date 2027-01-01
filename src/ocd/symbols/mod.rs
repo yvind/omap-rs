@@ -26,7 +26,8 @@ use crate::ocd::Result;
 use crate::ocd::colors::ColorNumbers;
 use crate::ocd::file::{IndexEntry, OcdFile};
 use crate::symbols::{
-    CapStyle, Component, JoinStyle, LinePathSymbolId, Symbol, SymbolCommon, SymbolId, SymbolSet,
+    AreaOrLineSymbol, CapStyle, Component, JoinStyle, PathSymbolId, Symbol, SymbolCommon, SymbolId,
+    SymbolSet,
 };
 use crate::warning::{Issue, Warning, Warnings};
 pub(super) use point::is_empty;
@@ -148,8 +149,14 @@ pub(super) fn read_symbols(
         }
     }
     for (id, number) in references {
-        if !resolve(&mut symbols, id, numbers.get(number)) {
+        let named = numbers.get(number);
+        if !resolve(&mut symbols, id, named) {
             reader.warnings.add(Warning::UnknownSymbol(number));
+        } else if let Some(Symbol::CombinedLine(_)) = named.and_then(|id| symbols.get(id))
+            && let Some(symbol) = symbols.get(id)
+        {
+            let code = symbol.code();
+            reader.warnings.symbol(code, Issue::CombinedInCombined);
         }
     }
     Ok((symbols, numbers))
@@ -241,17 +248,39 @@ impl LineStyle {
     }
 }
 
+/// The parts of a combined area that `id`, the symbol of its border, makes. `None` if it
+/// is not a line.
+fn border_parts(
+    symbols: &SymbolSet,
+    id: SymbolId,
+) -> Option<Vec<Component<PathSymbolId, AreaOrLineSymbol>>> {
+    match symbols.get(id)? {
+        Symbol::Line(_) => Some(vec![Component::Public(symbols.narrow(id))]),
+        Symbol::CombinedLine(combined) => {
+            let parts = combined.components.iter().map(|part| match part {
+                Component::Public(id) => Component::Public(id.map(Into::into)),
+                Component::Private(line) => Component::Private(line.clone().into()),
+            });
+            Some(parts.collect())
+        }
+        _ => None,
+    }
+}
+
 /// Point the area or text symbol `id` at its border or frame, the symbol
-/// `named`. Returns whether that is there and of the right kind.
+/// `named`. Returns whether that is there and of the right kind. A border that is a
+/// combined symbol gives the area its parts.
 fn resolve(symbols: &mut SymbolSet, id: SymbolId, named: Option<SymbolId>) -> bool {
-    let line = named.and_then(|id| symbols.narrow::<LinePathSymbolId>(id));
+    let border = named.and_then(|id| border_parts(symbols, id));
     let point = named.and_then(|id| symbols.narrow(id));
     match symbols.get_mut(id) {
         Some(Symbol::CombinedArea(combined)) => {
-            if let Some(border) = combined.components.get_mut(1) {
-                *border = Component::Public(line.map(Into::into));
-            }
-            line.is_some()
+            let Some(border) = border else {
+                return false;
+            };
+            combined.components.truncate(1);
+            combined.components.extend(border);
+            true
         }
         Some(Symbol::Text(text)) => {
             text.framing_symbol = point;

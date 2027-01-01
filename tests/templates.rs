@@ -43,7 +43,7 @@ fn transformations(entry: &mut TemplateEntry) -> &mut TemplateTransformations {
 fn round_trip(map: &Omap) -> Omap {
     let mut bytes = Vec::new();
     omap::xml::write(map, &mut bytes).expect("writes");
-    omap::xml::read(bytes.as_slice()).expect("reads back")
+    omap::xml::read(bytes.as_slice()).expect("reads back").map
 }
 
 /// The names back-to-front, with `|` for the map.

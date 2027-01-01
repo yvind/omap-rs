@@ -311,7 +311,7 @@ fn a_line_that_lost_its_symbol_is_reported() {
 fn a_combined_symbol_that_is_read_as_the_other_kind_is_reported() {
     let mut map = empty_map();
     let part = map.symbol_set.add(LineSymbol::new(code(), "part"));
-    let component = Component::Public(Some(part.into()));
+    let component = Component::Public(Some(part));
     let line = CombinedLineSymbol::new(code(), "line").with_component(component);
     let line = map.symbol_set.add(line);
     let path = LineString::from(vec![(0., 0.), (5., 0.), (5., 5.)]);

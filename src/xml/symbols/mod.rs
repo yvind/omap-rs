@@ -12,27 +12,17 @@ use quick_xml::Writer;
 use quick_xml::events::BytesStart;
 
 use crate::colors::ColorSet;
-use crate::symbols::components_first;
 use crate::symbols::{
-    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LinePathSymbolId,
-    LineSymbol, PathSymbolId, PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolKind,
-    SymbolSet, TextSymbol,
+    AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, CombinedSymbol, Component, LineSymbol,
+    PointSymbol, RectangleSymbol, Symbol, SymbolCommon, SymbolKind, SymbolSet, TextSymbol,
 };
+use crate::warning::{Issue, Warnings};
 use crate::xml::colors::FileColors;
 use crate::xml::reader::{XmlReader, attr, attr_or, bad_attribute, required};
 use crate::xml::tag::{Tag, new_line};
 use crate::xml::{Error, Result};
 use crate::{Code, Handle};
-
-/// A public component read from the file, to resolve once every symbol is
-/// parsed.
-#[derive(Debug, Clone, Copy)]
-pub(in crate::xml) struct UnresolvedComponent {
-    /// The component's place among the combined symbol's components.
-    pub(in crate::xml) position: usize,
-    /// The file index of the symbol it names.
-    pub(in crate::xml) file_index: usize,
-}
+use combined::{FilePart, FileParts};
 
 impl SymbolCommon {
     /// The properties a `<symbol>` opening tag has. The rest are elements in it.
@@ -82,27 +72,26 @@ impl Symbol {
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         color_set: &FileColors,
-    ) -> Result<(Self, Vec<UnresolvedComponent>)> {
+    ) -> Result<(Self, Vec<FilePart>)> {
         let common = SymbolCommon::parse(element);
 
-        // Components can only be resolved once every symbol is parsed.
-        let mut unresolved = Vec::new();
+        // Parts can only be resolved once every symbol is parsed.
+        let mut parts = Vec::new();
         let symbol = match required::<u8>(element, "type")? {
             1 => Self::Point(Box::new(PointSymbol::parse(reader, color_set, common)?)),
             2 => Self::Line(Box::new(LineSymbol::parse(reader, color_set, common)?)),
             4 => Self::Area(Box::new(AreaSymbol::parse(reader, color_set, common)?)),
             8 => Self::Text(Box::new(TextSymbol::parse(reader, color_set, common)?)),
             16 => {
-                // Reclassified as a line symbol later if its components say so.
-                let (symbol, components) = CombinedAreaSymbol::parse(reader, color_set, common)?;
-                unresolved = components;
-
+                // It can be a combined line symbol, which its parts tell.
+                let (symbol, read) = CombinedAreaSymbol::parse(reader, color_set, common)?;
+                parts = read;
                 Self::CombinedArea(Box::new(symbol))
             }
             unknown => return Err(bad_attribute(element, "type", unknown)),
         };
 
-        Ok((symbol, unresolved))
+        Ok((symbol, parts))
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -144,6 +133,7 @@ impl SymbolSet {
         reader: &mut XmlReader<R>,
         element: &BytesStart<'_>,
         colors: &FileColors,
+        warnings: &mut Warnings,
     ) -> Result<Self> {
         let name = attr(element, "id")?.unwrap_or_else(|| "Custom".to_owned());
 
@@ -162,35 +152,110 @@ impl SymbolSet {
         if let Some((position, _)) = read.keys().enumerate().find(|(i, id)| i != *id) {
             return Err(Error::UnknownSymbol(position));
         }
-        let (symbols, components): (Vec<_>, Vec<_>) = read.into_values().unzip();
-
-        let named: Vec<Vec<usize>> = components
-            .iter()
-            .map(|components| components.iter().map(|c| c.file_index).collect())
-            .collect();
-        let highest = named.iter().flatten().max();
-        if let Some(&unknown) = highest.filter(|&&index| index >= symbols.len()) {
+        let (mut symbols, parts): (Vec<_>, Vec<_>) = read.into_values().unzip();
+        let named = parts.iter().flatten().filter_map(|part| match part {
+            Component::Public(index) => *index,
+            Component::Private(_) => None,
+        });
+        if let Some(unknown) = named.max().filter(|&index| index >= symbols.len()) {
             return Err(Error::UnknownSymbol(unknown));
         }
 
-        let all: Vec<&Symbol> = symbols.iter().collect();
-        let lines = combined_lines(&all, &named).ok_or(crate::Error::Cycle)?;
-        let mut symbol_set = Self::new(name);
-        for (symbol, is_line) in symbols.into_iter().zip(lines) {
-            let _id = symbol_set.add(match symbol {
-                Symbol::CombinedArea(combined) if is_line => combined.into_line().into(),
-                symbol => symbol,
-            });
+        let mut file_parts = FileParts::new(&symbols, &parts);
+        let mut flat = Vec::new();
+        for (index, symbol) in symbols.iter().enumerate() {
+            if matches!(symbol, Symbol::CombinedArea(_)) {
+                if file_parts.is_nested(index) {
+                    warnings.symbol(symbol.code(), Issue::CombinedInCombined);
+                }
+                flat.push((index, file_parts.flat(index)?));
+            }
         }
-        symbol_set.resolve_components(components)?;
+        // Mapper has one type for both kinds. It is a line if it has one and no area.
+        let is_line = |part: &FilePart| match part {
+            Component::Public(index) => {
+                index.map(|index| matches!(symbols[index], Symbol::Line(_)))
+            }
+            Component::Private(part) => Some(matches!(part, AreaOrLineSymbol::Line(_))),
+        };
+        let lines: Vec<usize> = flat
+            .iter()
+            .filter(|(_, parts)| are_all_lines(parts.iter().filter_map(is_line)))
+            .map(|(index, _)| *index)
+            .collect();
+        for index in lines {
+            symbols[index] = Symbol::CombinedLine(Box::new(CombinedSymbol {
+                common: symbols[index].common().clone(),
+                components: Vec::new(),
+            }));
+        }
+
+        let mut symbol_set = Self::new(name);
+        for symbol in symbols {
+            let _id = symbol_set.add(symbol);
+        }
+        for (index, parts) in flat {
+            // The names of the parts can only be given now that all symbols have one.
+            let mut symbol = symbol_set.at(index).map(|symbol| symbol.value().clone());
+            match &mut symbol {
+                Some(Symbol::CombinedArea(combined)) => {
+                    combined.components = symbol_set.components(parts, Some)?;
+                }
+                Some(Symbol::CombinedLine(combined)) => {
+                    combined.components = symbol_set.components(parts, |part| match part {
+                        AreaOrLineSymbol::Line(line) => Some(line),
+                        AreaOrLineSymbol::Area(_) => None,
+                    })?;
+                }
+                _ => (),
+            }
+            if let (Some(place), Some(symbol)) = (symbol_set.at_mut(index), symbol) {
+                *place = symbol;
+            }
+        }
         Ok(symbol_set)
     }
 
-    /// Which symbols are combined line symbols once they are written and read back,
-    /// or `None` if one contains itself.
-    pub(in crate::xml) fn combined_lines_when_read(&self) -> Option<Vec<bool>> {
-        let symbols: Vec<_> = self.values().collect();
-        combined_lines(&symbols, &self.component_positions())
+    /// The components that `parts` of a file are. `private` gives those of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a part is of a kind the symbol may not contain.
+    fn components<Id: Handle<Item = Symbol>, Private>(
+        &self,
+        parts: Vec<FilePart>,
+        private: impl Fn(AreaOrLineSymbol) -> Option<Private>,
+    ) -> Result<Vec<Component<Id, Private>>> {
+        let parts = parts.into_iter().filter_map(|part| match part {
+            Component::Public(None) => Some(Ok(Component::Public(None))),
+            Component::Public(Some(index)) => self.at(index).map(|symbol| {
+                let id = symbol.narrow();
+                let id = id.ok_or_else(|| Error::ComponentKind(symbol.kind()))?;
+                Ok(Component::Public(Some(id)))
+            }),
+            Component::Private(part) => private(part).map(|part| Ok(Component::Private(part))),
+        });
+        parts.collect()
+    }
+
+    /// Whether `symbol`, a combined symbol, is a combined line symbol once it is
+    /// written and read back.
+    pub(in crate::xml) fn reads_as_line(&self, symbol: &Symbol) -> bool {
+        let public = self
+            .symbols_of(symbol)
+            .map(|(_, part)| matches!(part, Symbol::Line(_)));
+        match symbol {
+            Symbol::CombinedArea(combined) => {
+                let private = combined.private_components();
+                are_all_lines(
+                    public.chain(private.map(|part| matches!(part, AreaOrLineSymbol::Line(_)))),
+                )
+            }
+            Symbol::CombinedLine(combined) => {
+                are_all_lines(public.chain(combined.private_components().map(|_| true)))
+            }
+            _ => false,
+        }
     }
 
     pub(in crate::xml) fn write<W: std::io::Write>(
@@ -209,40 +274,6 @@ impl SymbolSet {
                 }
                 Ok(())
             })
-    }
-
-    /// Points each public component read from the file at the symbol it names.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a component names no symbol or one its combined
-    /// symbol may not contain.
-    fn resolve_components(&mut self, components: Vec<Vec<UnresolvedComponent>>) -> Result<()> {
-        for (index, components) in components.into_iter().enumerate() {
-            for UnresolvedComponent {
-                position,
-                file_index,
-            } in components
-            {
-                let component = self
-                    .at(file_index)
-                    .ok_or(Error::UnknownSymbol(file_index))?;
-                let kind = component.kind();
-                let path = component.narrow::<PathSymbolId>();
-                let line = component.narrow::<LinePathSymbolId>();
-                match self.at_mut(index) {
-                    Some(Symbol::CombinedArea(combined)) => {
-                        set_public(combined, position, path.ok_or(Error::ComponentKind(kind))?);
-                    }
-                    Some(Symbol::CombinedLine(combined)) => {
-                        set_public(combined, position, line.ok_or(Error::ComponentKind(kind))?);
-                    }
-                    // No other symbol has components.
-                    _ => (),
-                }
-            }
-        }
-        Ok(())
     }
 }
 
@@ -270,76 +301,8 @@ fn outline(rectangle: &RectangleSymbol) -> LineSymbol {
     line
 }
 
-/// Points the public component at `position` at `id`. Does nothing if there is
-/// no public component there.
-fn set_public<Id, S>(combined: &mut CombinedSymbol<Id, S>, position: usize, id: Id) {
-    if let Some(Component::Public(slot)) = combined.components.get_mut(position) {
-        *slot = Some(id);
-    }
-}
-
-/// What a symbol is, or reaches through its components at any depth.
-#[derive(Clone, Copy, Default)]
-struct Reaches {
-    line: bool,
-    /// Anything but a line.
-    other: bool,
-}
-
-/// Which of the combined symbols in a file are combined line symbols, or `None` if
-/// one contains itself.
-///
-/// The format has one combined symbol type, so what `symbols` has them as does not
-/// count. One is a line symbol if it reaches a line and no area. If it reaches
-/// neither there is nothing to tell by: it is an area, unless a line symbol names
-/// it, which can only name lines. `components` has the indices of each symbol's
-/// public components.
-fn combined_lines(symbols: &[&Symbol], components: &[Vec<usize>]) -> Option<Vec<bool>> {
-    let order = components_first(components)?;
-    let mut reaches = vec![Reaches::default(); symbols.len()];
-    for &index in &order {
-        let mut reached = match symbols[index] {
-            Symbol::Line(_) => Reaches {
-                line: true,
-                other: false,
-            },
-            Symbol::CombinedArea(combined) => Reaches {
-                line: combined
-                    .private_components()
-                    .any(|component| matches!(component, AreaOrLineSymbol::Line(_))),
-                other: combined.has_private_area(),
-            },
-            Symbol::CombinedLine(combined) => Reaches {
-                line: combined.private_components().next().is_some(),
-                other: false,
-            },
-            _ => Reaches {
-                line: false,
-                other: true,
-            },
-        };
-        for &component in &components[index] {
-            let part = reaches[component];
-            reached.line |= part.line;
-            reached.other |= part.other;
-        }
-        reaches[index] = reached;
-    }
-    let is_combined = |index: usize| {
-        matches!(
-            symbols[index],
-            Symbol::CombinedArea(_) | Symbol::CombinedLine(_)
-        )
-    };
-    let mut lines: Vec<bool> = (0..symbols.len())
-        .map(|index| is_combined(index) && reaches[index].line && !reaches[index].other)
-        .collect();
-    for &index in order.iter().rev().filter(|&&index| is_combined(index)) {
-        if lines[index] {
-            for &component in &components[index] {
-                lines[component] |= is_combined(component);
-            }
-        }
-    }
-    Some(lines)
+/// Whether there is a part, and each `is_line`.
+fn are_all_lines(is_line: impl IntoIterator<Item = bool>) -> bool {
+    let mut parts = is_line.into_iter().peekable();
+    parts.peek().is_some() && parts.all(|is_line| is_line)
 }

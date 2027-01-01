@@ -1,6 +1,7 @@
 //! The `<colors>` section: the color set in priority order.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 
 use quick_xml::Writer;
 use quick_xml::events::BytesStart;
@@ -19,12 +20,26 @@ use crate::xml::units::rounded;
 /// The colors read from a file, in the order of the file. Symbols refer to a
 /// color by its place there, whatever its priority.
 #[derive(Debug, Default)]
-pub(in crate::xml) struct FileColors(Vec<Option<ColorId>>);
+pub(in crate::xml) struct FileColors {
+    colors: Vec<Option<ColorId>>,
+    /// The places that were asked for and have no color.
+    unknown: RefCell<BTreeSet<i32>>,
+}
 
 impl FileColors {
     /// The color at `index` in the file.
     pub(in crate::xml) fn get(&self, index: i32) -> Option<ColorId> {
-        *self.0.get(usize::try_from(index).ok()?)?
+        let place = usize::try_from(index).ok()?;
+        let color = self.colors.get(place).copied().flatten();
+        if color.is_none() {
+            self.unknown.borrow_mut().insert(index);
+        }
+        color
+    }
+
+    /// The places that symbols refer to and have no color.
+    pub(in crate::xml) fn unknown(self) -> BTreeSet<i32> {
+        self.unknown.into_inner()
     }
 }
 
@@ -44,13 +59,16 @@ impl ColorSet {
         read.sort_by_key(|(_, (priority, ..))| *priority);
 
         let mut color_set = Self::new();
-        let mut file_colors = FileColors(vec![None; read.len()]);
+        let mut file_colors = FileColors {
+            colors: vec![None; read.len()],
+            unknown: RefCell::default(),
+        };
         // Unlike a symbol, a mixed color refers to its components by priority.
         let mut by_priority = HashMap::new();
         let mut unresolved = Vec::new();
         for (index, (priority, color, components)) in read {
             let id = color_set.add(color);
-            file_colors.0[index] = Some(id);
+            file_colors.colors[index] = Some(id);
             by_priority.entry(priority).or_insert(id);
             unresolved.push((id, components));
         }

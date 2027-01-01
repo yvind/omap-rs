@@ -169,9 +169,7 @@ fn objects_come_with_their_symbols() {
         .expect("ISOM has a spot color")
         .id();
     let part = from.symbol_set.add(line("part", black));
-    combined
-        .components
-        .push(Component::Public(Some(part.into())));
+    combined.components.push(Component::Public(Some(part)));
     let combined = from.symbol_set.add(combined);
     let path = LineString::from(vec![(0., 0.), (1., 1.)]);
     let removed = from.add_object(PointObject::new(None, Point::new(0., 0.)));
@@ -211,54 +209,6 @@ fn a_symbol_of_the_other_map_that_is_gone_is_not_imported() {
 
     assert_eq!(map.import_symbols(&from, [gone])[0], None);
     assert!(map.symbol_set.is_empty());
-}
-
-#[test]
-fn importing_a_symbol_that_contains_itself_ends() {
-    let mut from = empty();
-    let combined = from
-        .symbol_set
-        .add(CombinedLineSymbol::new(Code::default(), "loop"));
-    from.symbol_set
-        .get_mut(combined)
-        .expect("was added")
-        .components
-        .push(Component::Public(Some(combined.into())));
-    let mut map = empty();
-
-    let _here = map.import_symbols(&from, [combined])[0].expect("it is there");
-
-    map.validate().expect("the component was dropped");
-}
-
-/// Each symbol is a part of the one before it, so all of them are begun before
-/// the first is done.
-#[test]
-fn a_long_chain_of_symbols_is_imported() {
-    const LENGTH: usize = 5_000;
-    let mut from = empty();
-    let mut last = from
-        .symbol_set
-        .add(CombinedLineSymbol::new(Code::default(), "0"));
-    for i in 1..LENGTH {
-        let next = CombinedLineSymbol::new(Code::default(), i.to_string());
-        let next = next.with_component(Component::Public(Some(last.into())));
-        last = from.symbol_set.add(next);
-    }
-    let len = from.symbol_set.len();
-    for i in 0..len / 2 {
-        from.symbol_set.swap(i, len - 1 - i).expect("in range");
-    }
-
-    // With little stack, to not need a longer chain.
-    let import = move || {
-        let mut map = empty();
-        assert!(map.import_symbols(&from, [last])[0].is_some());
-        assert_eq!(map.symbol_set.len(), LENGTH);
-    };
-    let thread = std::thread::Builder::new().stack_size(256 * 1024);
-    let thread = thread.spawn(import).expect("starts");
-    thread.join().expect("imports");
 }
 
 #[test]

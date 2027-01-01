@@ -299,7 +299,7 @@ impl From<MixedColor> for Color {
 }
 
 /// A color reference used by symbols: a regular color, registration black, or no color.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SymbolColor {
     /// A reference to a map color.
@@ -307,6 +307,7 @@ pub enum SymbolColor {
     /// Registration black (prints on all separations).
     RegistrationBlack,
     /// No color (transparent).
+    #[default]
     NoColor,
 }
 

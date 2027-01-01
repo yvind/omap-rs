@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use super::Symbol;
 use crate::references::{Live, References, own_symbols};
 use crate::{Changes, Code, Collection, Entry, Handle, Iter, Kind, Result, symbols::SymbolId};
@@ -212,103 +210,16 @@ impl SymbolSet {
     }
 }
 
-/// An order of the symbols in which each comes after its own components, or
-/// `None` if a symbol contains itself. `components` has the indices of those of each
-/// symbol.
-pub(crate) fn components_first(components: &[Vec<usize>]) -> Option<Vec<usize>> {
-    let mut named_by = vec![Vec::new(); components.len()];
-    let mut missing = vec![0; components.len()];
-    for (index, component) in components.iter().enumerate() {
-        for &component in component {
-            named_by[component].push(index);
-            missing[index] += 1;
-        }
-    }
-    let mut order: Vec<usize> = (0..missing.len()).filter(|&i| missing[i] == 0).collect();
-    let mut next = 0;
-    while let Some(&index) = order.get(next) {
-        for &combined in &named_by[index] {
-            missing[combined] -= 1;
-            if missing[combined] == 0 {
-                order.push(combined);
-            }
-        }
-        next += 1;
-    }
-    (order.len() == components.len()).then_some(order)
-}
-
-/// The symbols a value reaches through public combined-symbol components, at
-/// any depth.
-///
-/// Each symbol comes once, however many paths lead to it, so the walk ends
-/// even if the components form a cycle. Components come in order, each before
-/// its own components. One that was removed, or changed to a kind that cannot be
-/// used there, is skipped.
-pub(crate) struct Reached<'a> {
-    symbol_set: &'a SymbolSet,
-    pending: Vec<SymbolId>,
-    visited: HashSet<SymbolId>,
-}
-
-impl<'a> Iterator for Reached<'a> {
-    type Item = (SymbolId, &'a Symbol);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while let Some(id) = self.pending.pop() {
-            if !self.visited.insert(id) {
-                continue;
-            }
-            let Some(symbol) = self.symbol_set.get(id) else {
-                continue;
-            };
-            let components = own_symbols(symbol, self.symbol_set);
-            self.pending.extend(components.into_iter().rev());
-            return Some((id, symbol));
-        }
-        None
-    }
-}
-
 impl SymbolSet {
-    /// The symbols `value` reaches through public combined-symbol components,
-    /// at any depth. See [`Reached`].
-    pub(crate) fn symbols_reached_by(&self, value: &impl References) -> Reached<'_> {
-        self.with_components(own_symbols(value, self))
-    }
-
-    /// The symbols `ids` name and those they are made of, at any depth, each once.
-    /// See [`Reached`].
-    pub(crate) fn with_components(&self, ids: Vec<SymbolId>) -> Reached<'_> {
-        let mut pending = ids;
-        pending.reverse();
-        Reached {
-            symbol_set: self,
-            pending,
-            visited: HashSet::new(),
-        }
-    }
-
-    /// The positions of the public components of each symbol.
-    pub(crate) fn component_positions(&self) -> Vec<Vec<usize>> {
-        self.values()
-            .map(|symbol| {
-                let components = own_symbols(symbol, self).into_iter();
-                components.filter_map(|id| self.position(id)).collect()
-            })
-            .collect()
-    }
-
-    /// The position of the first combined symbol that contains itself.
-    pub(crate) fn first_cycle(&self) -> Option<usize> {
-        // Without a cycle this takes no longer for a long chain of symbols.
-        if components_first(&self.component_positions()).is_some() {
-            return None;
-        }
-        self.iter().position(|symbol| {
-            self.symbols_reached_by(symbol.value())
-                .any(|(id, _)| id == symbol.id())
-        })
+    /// The symbols `value` refers to: the public components of a combined symbol, and
+    /// the framing symbol of a text. They refer to none themselves. One that was
+    /// removed, or changed to a kind that cannot be used there, is skipped.
+    pub(crate) fn symbols_of(
+        &self,
+        value: &impl References,
+    ) -> impl Iterator<Item = (SymbolId, &Symbol)> {
+        let ids = own_symbols(value, self).into_iter();
+        ids.filter_map(|id| Some((id, self.get(id)?)))
     }
 
     /// Removes references to missing colors and symbols.
@@ -332,115 +243,9 @@ impl<'a> IntoIterator for &'a SymbolSet {
 mod tests {
     use super::SymbolSet;
     use crate::{
-        Code, NonNegativeF64,
-        symbols::{
-            AreaOrLineSymbol, AreaSymbol, CombinedAreaSymbol, LinePathSymbolId, LineSymbol,
-            PointSymbol, PointSymbolId, SymbolId,
-        },
+        Code,
+        symbols::{LinePathSymbolId, LineSymbol, PointSymbol, PointSymbolId, Symbol, SymbolId},
     };
-
-    use crate::symbols::{CombinedLineSymbol, CombinedLineSymbolId, Component, Symbol};
-
-    /// A combined line symbol named `name` made of `components`.
-    fn combined(name: &str, components: &[LinePathSymbolId]) -> CombinedLineSymbol {
-        components.iter().fold(
-            CombinedLineSymbol::new(Code::default(), name),
-            |symbol, &id| symbol.with_component(Component::Public(Some(id))),
-        )
-    }
-
-    /// `a` contains `b`, and `b` was changed to contain `a`.
-    fn cycle() -> (SymbolSet, CombinedLineSymbolId) {
-        let mut set = SymbolSet::new("cycle");
-        let line = set.add(line_of_length(2.));
-        let b = set.add(combined("b", &[line.into()]));
-        let a = set.add(combined("a", &[b.into()]));
-        set.get_mut(b)
-            .expect("resolves")
-            .components
-            .push(Component::Public(Some(a.into())));
-        (set, a)
-    }
-
-    /// A line symbol with this minimum length.
-    fn line_of_length(length: f64) -> LineSymbol {
-        let mut line = LineSymbol::new(Code::default(), "line");
-        line.minimum_length = NonNegativeF64::try_from(length).expect("non-negative");
-        line
-    }
-
-    #[test]
-    fn walking_a_cycle_ends_with_the_right_answers() {
-        let (mut set, a) = cycle();
-        // A symbol outside the cycle, so the search walks all of it.
-        let elsewhere = SymbolId::from(set.add(LineSymbol::new(Code::default(), "elsewhere")));
-        let symbol = set.get(a).expect("resolves");
-
-        assert!(!symbol.contains_symbol(&set, elsewhere));
-        assert!(
-            symbol.contains_symbol(&set, SymbolId::from(a)),
-            "a reaches itself"
-        );
-        assert!((symbol.minimum_length(&set) - 2.).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn the_minimum_length_is_the_smallest_reached_at_any_depth() {
-        let mut set = SymbolSet::new("nested");
-        let short = set.add(line_of_length(2.));
-        let long = set.add(line_of_length(5.));
-        let inner = set.add(combined("inner", &[short.into()]));
-        let mut outer = combined("outer", &[long.into(), inner.into()]);
-        outer
-            .components
-            .push(Component::Private(line_of_length(3.)));
-        let outer = set.add(outer);
-
-        let length = set.get(outer).expect("resolves").minimum_length(&set);
-
-        assert!((length - 2.).abs() < f64::EPSILON, "{length}");
-    }
-
-    #[test]
-    fn the_minimum_area_is_the_smallest_reached_at_any_depth() {
-        let area_of = |area: f64| {
-            AreaSymbol::new(Code::default(), "area")
-                .with_minimum_area(NonNegativeF64::try_from(area).expect("non-negative"))
-        };
-        let mut set = SymbolSet::new("nested");
-        let large = set.add(area_of(9.));
-        let small = set.add(area_of(4.));
-        let line = set.add(line_of_length(1.));
-        let inner = set.add(
-            CombinedAreaSymbol::new(Code::default(), "inner")
-                .with_component(Component::Public(Some(small.into())))
-                .with_component(Component::Public(Some(line.into()))),
-        );
-        let outer = set.add(
-            CombinedAreaSymbol::new(Code::default(), "outer")
-                .with_component(Component::Public(Some(large.into())))
-                .with_component(Component::Public(Some(inner.into())))
-                .with_component(Component::Private(AreaOrLineSymbol::Area(area_of(6.)))),
-        );
-
-        let area = set.get(outer).expect("resolves").minimum_area(&set);
-
-        assert!((area - 4.).abs() < f64::EPSILON, "{area}");
-    }
-
-    #[test]
-    fn reaching_a_symbol_by_two_paths_is_no_cycle() {
-        let mut set = SymbolSet::new("diamond");
-        let line = set.add(line_of_length(4.));
-        let shared = set.add(combined("shared", &[line.into()]));
-        let left = set.add(combined("left", &[shared.into()]));
-        let right = set.add(combined("right", &[shared.into()]));
-        let top = set.add(combined("top", &[left.into(), right.into()]));
-        let symbol = set.get(top).expect("resolves");
-
-        assert!(symbol.contains_symbol(&set, SymbolId::from(line)));
-        assert!((symbol.minimum_length(&set) - 4.).abs() < f64::EPSILON);
-    }
 
     fn set() -> (SymbolSet, crate::symbols::LineSymbolId, PointSymbolId) {
         let mut symbol_set = SymbolSet::new("test");

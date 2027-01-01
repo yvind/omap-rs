@@ -25,6 +25,7 @@ proj-wkt = { version = "0.11.0", optional = true }
 proj-core = { version = "0.11.0", features = ["geo-types"], optional = true }
 chrono = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
+serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 world_magnetic_model = { version = "0.4.0", optional = true }
 
 [dev-dependencies]
@@ -39,6 +40,9 @@ xml = ["dep:quick-xml"]
 
 # The OCAD format (`.ocd`), versions 12 and 2018.
 ocd = ["dep:binrw", "dep:base64", "dep:png"]
+
+# A map as lines of JSON (`.rsmap`), which holds all but the view and suits version control.
+rsmap = ["serde", "dep:serde_json"]
 
 geo_ref = [
     "dep:proj-core",

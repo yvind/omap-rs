@@ -1,4 +1,6 @@
 use super::{JoinStyle, SymbolCommon};
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use crate::{
     Code, NonNegativeF64,
     colors::{ColorId, SymbolColor},
@@ -9,10 +11,13 @@ use crate::{
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RectangleGrid {
     /// The width of a cell in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub cell_width: NonNegativeF64,
     /// The height of a cell in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub cell_height: NonNegativeF64,
     /// The numbers in the cells, if they have any.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub numbering: Option<GridNumbering>,
 }
 
@@ -21,12 +26,16 @@ pub struct RectangleGrid {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GridNumbering {
     /// Whether they start in the bottom row, instead of the top one.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub from_bottom: bool,
     /// How many cells at the end have no number.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub unnumbered_cells: u16,
     /// What is written in those instead.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub unnumbered_text: String,
     /// The font size in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub font_size: NonNegativeF64,
 }
 
@@ -38,14 +47,19 @@ pub struct RectangleSymbol {
     /// Common symbol properties.
     pub common: SymbolCommon,
     /// The color of the lines.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub color: SymbolColor,
     /// The width of the lines in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub line_width: NonNegativeF64,
     /// How the lines join at the corners.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub join_style: JoinStyle,
     /// The radius the corners are rounded with in mm.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub corner_radius: NonNegativeF64,
     /// The grid in the rectangle, if it has one.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub grid: Option<RectangleGrid>,
 }
 

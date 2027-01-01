@@ -4,15 +4,27 @@ use geo_types::Coord;
 
 use crate::{Error, Result};
 
+/// Whether serde leaves out a field with this value.
+///
+/// A field that can be left out has the default of its type, not that of the struct it
+/// is in, when it is read. So saved maps change if the default of a type does.
+#[cfg(feature = "serde")]
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// A symbol code of the form `A.B.C`, where `C` and `B` can be left out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Code {
     /// Major version / code component.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub major: u16,
     /// Minor version / code component.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub minor: u16,
     /// Patch version / code component.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub patch: u16,
 }
 

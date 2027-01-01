@@ -176,7 +176,7 @@ impl SymbolTraits {
     fn of(symbol: &Symbol, symbols: &SymbolSet) -> Self {
         let mut lines = Vec::new();
         let mut areas = Vec::new();
-        let reached = symbols.symbols_reached_by(symbol).map(|(_, part)| part);
+        let reached = symbols.symbols_of(symbol).map(|(_, part)| part);
         for symbol in std::iter::once(symbol).chain(reached) {
             match symbol {
                 Symbol::Line(line) => lines.push(&**line),
@@ -217,14 +217,10 @@ impl SymbolTraits {
 fn becomes_closed(object: &MapObject) -> bool {
     match object {
         MapObject::Line(line) => closes(&line.geometry),
-        MapObject::Area(area) => area
-            .geometry
-            .rings()
-            .any(|ring| !ring.is_empty() && !ring.is_closed()),
         MapObject::Text(text) => {
             matches!(&text.geometry, TextGeometry::Path(path) if closes(path))
         }
-        MapObject::Point(_) | MapObject::Rectangle(_) => false,
+        MapObject::Point(_) | MapObject::Area(_) | MapObject::Rectangle(_) => false,
     }
 }
 

@@ -102,7 +102,7 @@ fn through_ocad(map: &omap::Omap) -> omap::Omap {
 #[test]
 fn a_map_through_ocad_once_comes_through_again_unchanged() {
     for (name, bytes) in BUNDLED {
-        let map = omap::xml::read(bytes).expect("the bundled map reads");
+        let map = omap::xml::read(bytes).expect("the bundled map reads").map;
         let once = through_ocad(&map);
         assert!(once.validate().is_ok(), "{name}");
         assert!(once.color_set.len() >= map.color_set.len(), "{name}");

@@ -1,21 +1,27 @@
+#[cfg(feature = "serde")]
+use crate::utils::is_default;
 use geo_types::{Coord, Polygon};
 
+#[cfg(doc)]
+use super::VirtualGap;
 use super::{BezierPath, Tags};
 use crate::{
-    NonNegativeF64, Result, Transformable, symbols::AreaPathSymbolId, utils::LocalTransform,
+    Error, NonNegativeF64, Result, Transformable, symbols::AreaPathSymbolId, utils::LocalTransform,
 };
 
 /// A polygon whose exterior and interior rings retain straight and cubic
 /// Bézier segments and the marks of their vertices.
 ///
-/// A ring in a file can be open. The area is filled as if it was closed, but
-/// the outline of a combined symbol is not drawn between its ends.
+/// Every ring is closed. One that is open in a file is closed with a straight
+/// segment that is a [`VirtualGap`], so that the outline of a combined symbol is still
+/// not drawn between its ends.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BezierPolygon {
     /// The polygon's exterior ring.
     pub(crate) exterior: BezierPath,
     /// The polygon's interior rings.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub(crate) interiors: Vec<BezierPath>,
 }
 
@@ -37,6 +43,20 @@ impl BezierPolygon {
             exterior,
             interiors,
         })
+    }
+
+    /// The polygon with `rings`, the exterior first. Open ones are closed with a gap,
+    /// and empty interior ones left out.
+    #[cfg(any(feature = "serde", feature = "xml"))]
+    pub(crate) fn from_rings(rings: impl IntoIterator<Item = BezierPath>) -> Self {
+        let mut rings = rings.into_iter().map(|mut ring| {
+            ring.close_with_gap();
+            ring
+        });
+        Self {
+            exterior: rings.next().unwrap_or_else(BezierPath::empty),
+            interiors: rings.filter(|ring| !ring.is_empty()).collect(),
+        }
     }
 
     /// Construct an empty polygon.
@@ -86,12 +106,12 @@ impl BezierPolygon {
         &self.interiors
     }
 
-    /// Get mutable access to the exterior ring.
+    /// Get mutable access to the exterior ring. It must stay closed.
     pub fn exterior_mut(&mut self) -> &mut BezierPath {
         &mut self.exterior
     }
 
-    /// Get mutable access to the interior rings.
+    /// Get mutable access to the interior rings. They must stay closed.
     pub fn interiors_mut(&mut self) -> &mut [BezierPath] {
         &mut self.interiors
     }
@@ -107,7 +127,7 @@ impl BezierPolygon {
     }
 
     /// The polygon with its curves replaced by straight segments, at most
-    /// `allowed_error` from them. Marks are kept, and open rings stay open.
+    /// `allowed_error` from them. Marks are kept.
     ///
     /// # Errors
     ///
@@ -121,7 +141,7 @@ impl BezierPolygon {
     }
 
     /// The area that is filled, with its curves replaced by straight segments,
-    /// at most `allowed_error` from them. Open rings are closed.
+    /// at most `allowed_error` from them.
     ///
     /// # Errors
     ///
@@ -148,13 +168,34 @@ impl BezierPolygon {
         std::iter::once(&self.exterior).chain(&self.interiors)
     }
 
-    /// Validate the metadata of every ring.
+    /// Validate the metadata of every ring, and that it is closed.
     ///
     /// # Errors
     ///
-    /// Returns an error when a path is invalid.
+    /// Returns an error when a path is invalid, or open and not empty.
     pub fn validate(&self) -> Result<()> {
-        self.rings().try_for_each(BezierPath::validate)
+        self.rings().try_for_each(|ring| {
+            if !ring.is_closed() && !ring.is_empty() {
+                return Err(Error::InvalidBezierPath);
+            }
+            ring.validate()
+        })
+    }
+}
+
+/// Open rings are closed with a gap.
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for BezierPolygon {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Fields {
+            exterior: BezierPath,
+            #[serde(default)]
+            interiors: Vec<BezierPath>,
+        }
+        let rings = Fields::deserialize(deserializer)?;
+        let exterior = std::iter::once(rings.exterior);
+        Ok(Self::from_rings(exterior.chain(rings.interiors)))
     }
 }
 
@@ -206,6 +247,7 @@ pub struct AreaObject {
     /// The tags of the object.
     pub tags: Tags,
     /// The fill-pattern rotation and origin.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_default"))]
     pub pattern_rotation: PatternRotation,
     /// The area or combined-area symbol used to render this object.
     pub symbol: Option<AreaPathSymbolId>,

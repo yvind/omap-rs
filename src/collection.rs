@@ -52,6 +52,19 @@ pub struct Key {
     item: NonZeroU32,
 }
 
+#[cfg(feature = "rsmap")]
+impl Key {
+    /// A handle to an item whose collection and item numbers are known.
+    pub(crate) fn from_numbers(origin: NonZeroU32, item: NonZeroU32) -> Self {
+        Self { origin, item }
+    }
+
+    /// The item number if this key is from the given collection.
+    pub(crate) fn number_in(self, origin: NonZeroU32) -> Option<NonZeroU32> {
+        (self.origin == origin).then_some(self.item)
+    }
+}
+
 /// The traits behind [`Handle`] and [`Kind`]. They are public so they can
 /// appear in public signatures, but other crates cannot name them, so cannot
 /// implement them or call their methods.
@@ -417,6 +430,35 @@ impl<Id: Handle> Collection<Id> {
     /// still be shared.
     fn items_mut(&mut self) -> &mut Items<Id::Item> {
         Arc::make_mut(&mut self.items)
+    }
+
+    /// The number this collection has in its handles.
+    #[cfg(feature = "rsmap")]
+    pub fn origin(&self) -> NonZeroU32 {
+        self.origin
+    }
+
+    /// The number `id` has in its collection.
+    #[cfg(feature = "rsmap")]
+    pub fn number(id: Id) -> NonZeroU32 {
+        id.key().item
+    }
+
+    /// The handle to the item with this number, which need not be here.
+    #[cfg(feature = "rsmap")]
+    pub fn id(&self, number: NonZeroU32) -> Id {
+        Id::from_key(Key::from_numbers(self.origin, number))
+    }
+
+    /// Adds `item` at the end with this number. Returns whether no other has it;
+    /// if one does, nothing is added.
+    #[cfg(feature = "rsmap")]
+    pub fn push_numbered(&mut self, number: NonZeroU32, item: Id::Item) -> bool {
+        let is_new = !self.items.contains_key(&number);
+        if is_new {
+            let _none = self.items_mut().insert(number, Arc::new(item));
+        }
+        is_new
     }
 
     /// Adds `value` at the end and returns its typed handle.

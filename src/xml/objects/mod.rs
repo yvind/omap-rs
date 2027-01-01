@@ -1,6 +1,7 @@
 //! Map objects: their coordinates, flags and tags.
 
 mod area;
+pub(in crate::xml) use area::file_rings;
 mod line;
 mod map_object;
 mod point;

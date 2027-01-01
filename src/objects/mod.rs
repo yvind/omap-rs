@@ -22,6 +22,8 @@ pub use text_object::{HorizontalAlign, TextGeometry, TextObject, VerticalAlign, 
 
 pub use ids::ObjectKind;
 pub use map_object::MapObject;
+#[cfg(feature = "rsmap")]
+pub(crate) use map_objects::Placed;
 pub use map_objects::{MapObjects, ObjectId};
 
 use super::{Error, Result};
@@ -351,6 +353,18 @@ impl BezierPath {
         }
         join_seam(&mut self.vertex_marks);
         self.is_closed = true;
+    }
+
+    /// As [`Self::close`], but nothing is drawn along the segment that is added.
+    #[cfg(any(feature = "serde", feature = "xml"))]
+    pub(crate) fn close_with_gap(&mut self) {
+        if !self.is_closed
+            && !ends_meet(&self.geometry)
+            && let Some(end) = self.vertex_marks.last_mut()
+        {
+            end.gap = VirtualGap::ALL;
+        }
+        self.close();
     }
 
     /// Open a closed path. Its ends stay in the same place.

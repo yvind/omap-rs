@@ -1,5 +1,7 @@
 //! A Rust library for orienteering maps. It reads and writes the files of
 //! `OpenOrienteering` Mapper (`.omap`) and, with the `ocd` feature, OCAD (`.ocd`).
+//! With the `rsmap` feature it also has a format of its own, which holds all of a
+//! map.
 //!
 //! All map coordinates are given in millimetres on paper, relative to the
 //! reference point, with the positive y-axis pointing towards magnetic north.
@@ -23,6 +25,8 @@ pub mod parts;
 #[cfg(any(feature = "xml", feature = "ocd"))]
 mod path_builder;
 mod references;
+#[cfg(feature = "rsmap")]
+pub mod rsmap;
 pub mod symbols;
 /// Background-template support (images, tracks, GDAL/OGR layers).
 pub mod templates;
@@ -85,7 +89,7 @@ pub enum Error {
     /// An invalid color definition.
     #[error("Color definition error")]
     ColorError,
-    /// A combined symbol contains itself.
+    /// A combined symbol in a file contains itself.
     #[error("a combined symbol contains itself")]
     Cycle,
     /// The handle names nothing here: what it named was removed, or it is
@@ -183,12 +187,6 @@ pub enum ValidationError {
     #[error("symbol at index {symbol_index} refers to a symbol from another map")]
     ForeignSymbolReference {
         /// The index of the symbol that has the reference.
-        symbol_index: usize,
-    },
-    /// A combined symbol contains itself, directly or through its components.
-    #[error("combined symbol at index {symbol_index} contains itself")]
-    CombinedSymbolCycle {
-        /// The index of the combined symbol in its symbol set.
         symbol_index: usize,
     },
     /// An object has a symbol from another map.

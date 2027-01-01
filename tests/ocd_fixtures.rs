@@ -106,6 +106,7 @@ mod against_the_omap {
     fn exported_from() -> Omap {
         omap::xml::read(include_bytes!("../example_data/from_path.omap").as_slice())
             .expect("the omap reads")
+            .map
     }
 
     /// The map as Mapper exported it to OCAD, and as this crate does.

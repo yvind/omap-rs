@@ -146,7 +146,7 @@ fn a_file_without_parts_reads_as_one_empty_part() {
         &text[end..]
     );
 
-    let mut map = omap::xml::read(without.as_bytes()).expect("reads");
+    let mut map = omap::xml::read(without.as_bytes()).expect("reads").map;
 
     assert_eq!(map.parts.len(), 1);
     assert!(map.objects.is_empty());
@@ -174,7 +174,7 @@ fn objects_are_written_in_their_parts_and_read_back_there() {
 
     let mut bytes = Vec::new();
     omap::xml::write(&map, &mut bytes).expect("writes");
-    let read = omap::xml::read(bytes.as_slice()).expect("reads");
+    let read = omap::xml::read(bytes.as_slice()).expect("reads").map;
 
     let names: Vec<_> = read.parts.values().map(|part| part.name.as_str()).collect();
     assert_eq!(names, ["Map", "Second"]);
@@ -270,7 +270,7 @@ fn the_current_part_is_written_and_read_back() {
         String::from_utf8_lossy(&bytes).contains(r#"current="2""#),
         "written as its position"
     );
-    let read = omap::xml::read(bytes.as_slice()).expect("reads");
+    let read = omap::xml::read(bytes.as_slice()).expect("reads").map;
 
     assert_eq!(read.parts.position(read.parts.current()), Some(2));
 }
@@ -285,7 +285,7 @@ fn a_current_part_past_the_end_reads_as_the_first() {
         .expect("utf-8")
         .replace(r#"current="0""#, r#"current="7""#);
 
-    let read = omap::xml::read(text.as_bytes()).expect("reads");
+    let read = omap::xml::read(text.as_bytes()).expect("reads").map;
 
     assert_eq!(read.parts.current(), read.parts.first().id());
 }
@@ -324,7 +324,7 @@ fn parts_after_an_unknown_element_are_read() {
         &text[first_part..]
     );
 
-    let read = omap::xml::read(text.as_bytes()).expect("reads");
+    let read = omap::xml::read(text.as_bytes()).expect("reads").map;
 
     assert_eq!(read.parts.len(), 2);
 }
