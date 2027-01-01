@@ -16,6 +16,9 @@ use crate::{NonNegativeF64, Omap};
 /// What writing `map` loses.
 pub(in crate::xml) fn of(map: &Omap) -> Vec<Warning> {
     let mut warnings = Warnings::default();
+    if map.contour_interval.is_some() {
+        warnings.map(Issue::ContourInterval);
+    }
     let mut colors = map.color_set.values();
     if colors.any(|color| color.blend_mode() == BlendMode::Multiply) {
         warnings.map(Issue::MultipliedColors);

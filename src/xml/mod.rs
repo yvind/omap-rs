@@ -113,6 +113,7 @@ pub fn read(reader: impl Read) -> Result<Omap> {
     Ok(Omap {
         notes,
         geo_referencing: georef.ok_or(Error::MissingElement("georeferencing"))?,
+        contour_interval: None,
         color_set: colors.ok_or(Error::MissingElement("colors"))?.0,
         symbol_set: symbols.ok_or(Error::MissingElement("symbols"))?,
         parts,

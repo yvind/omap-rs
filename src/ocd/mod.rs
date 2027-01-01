@@ -125,6 +125,9 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<Vec<Warning>> {
     let map = &map;
 
     let mut warnings = Warnings::default();
+    if map.contour_interval.is_some() {
+        warnings.map(Issue::ContourInterval);
+    }
     let colors = ColorWriter::new(&map.color_set, &map.symbol_set)?;
     let written_symbols = symbols::write_symbols(map, &colors, &mut warnings)?;
     let (objects, layers) = objects::write_objects(map, &written_symbols, &mut warnings)?;

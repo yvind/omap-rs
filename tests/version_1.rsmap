@@ -1,4 +1,4 @@
-{"map":{"version":1,"symbol_set":"Custom","notes":"Two\nlines"}}
+{"map":{"version":1,"symbol_set":"Custom","contour_interval":2.5,"notes":"Two\nlines"}}
 {"geo_referencing":{"auxiliary_scale_factor":1.0,"convergence_deg":0.0,"crs_type":"Local","declination_deg":0.0,"geographic_ref_point_deg":{"x":0.0,"y":0.0},"grid_scale_factor":1.0,"map_ref_point":{"x":0.0,"y":0.0},"projected_ref_point":{"x":0.0,"y":0.0},"scale_denominator":15000}}
 {"template_defaults":{"dpi":0.0,"meters_per_pixel":0.0,"scale":0,"use_meters_per_pixel":true}}
 {"color":{"id":4271657445,"is":{"Spot":{"blend_mode":"Normal","knockout":false,"name":"Brown","opacity":1.0,"screen_angle_deg":0.0,"screen_frequency":0.0,"spotcolor_name":"BROWN","values":{"RgbFromCmyk":{"cmyk":{"c":0.0,"k":0.2,"m":0.5,"y":1.0}}}}}}}

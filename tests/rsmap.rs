@@ -48,6 +48,7 @@ fn path() -> TestResult<BezierPath> {
 fn full_map() -> TestResult<Omap> {
     let mut map = sample_map()?;
     map.notes = "Two\nlines".to_owned();
+    map.contour_interval = Some(2.5.try_into()?);
     let mut knoll = PointSymbol::new(Code::new(110, 0, 0), "Elongated knoll");
     let line = map.symbol_set.iter_of::<LineSymbol>().next();
     knoll.elements.push(Element::Line {

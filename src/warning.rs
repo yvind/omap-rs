@@ -136,6 +136,7 @@ issues! {
     LengthTooShort: "a length is shorter than the 0.01 mm precision of OCAD, so it was written as 0",
     OffsetsBesideMainLine: "OCAD only shortens and shrinks the main line, not its framing and double line",
     OpenPathClosed: "OCAD always closes paths that start and end at the same point",
+    ContourInterval: "the format has no place for the contour interval, so it was left out",
     MissingSymbol: "the symbol is not in the file or is of another kind, so the object has none",
     MissingPart: "the map part is not in the file, so the object was put in the first part",
     MissingReferences: "a color or symbol uses one that is not in the file, so it was left out",

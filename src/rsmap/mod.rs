@@ -14,7 +14,7 @@
 //! Each line is an object with one key, which says what the line is:
 //!
 //! ```json
-//! {"map":{"version":1,"symbol_set":"ISOM 2017-2"}}
+//! {"map":{"version":1,"symbol_set":"ISOM 2017-2","contour_interval":5.0}}
 //! {"geo_referencing":{"scale_denominator":15000,"...":"..."}}
 //! {"color":{"id":21,"is":{"...":"..."}}}
 //! {"symbol":{"id":35,"is":{"...":"..."}}}
@@ -24,6 +24,7 @@
 //!
 //! - `map` comes first and has the version of the format. `geo_referencing` is
 //!   required. `template_defaults` can be left out.
+//! - `contour_interval` is in metres, and left out if it is not known.
 //! - Colors, symbols, parts and objects refer to each other by `id`, which stays
 //!   the same when the map is read and written again. That of an object is two
 //!   numbers. Objects are in the order of them.
@@ -58,7 +59,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
-    Omap,
+    Omap, PositiveF64,
     collection::Collection,
     colors::ColorSet,
     format,
@@ -122,6 +123,8 @@ struct Header {
     version: u32,
     #[serde(default)]
     symbol_set: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    contour_interval: Option<PositiveF64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     notes: String,
 }
@@ -171,6 +174,7 @@ pub fn write(map: &Omap, mut writer: impl Write) -> Result<()> {
     put(Record::Map(Header {
         version: VERSION,
         symbol_set: map.symbol_set.name.clone(),
+        contour_interval: map.contour_interval,
         notes: map.notes.clone(),
     }))?;
     put(Record::GeoReferencing(
@@ -290,6 +294,7 @@ pub fn read(mut reader: impl Read) -> Result<Reading> {
     let mut map = Omap {
         notes: header.notes,
         geo_referencing: geo_referencing.ok_or(Error::NoGeoReferencing)?,
+        contour_interval: header.contour_interval,
         color_set,
         symbol_set,
         parts: MapParts::restored(parts),

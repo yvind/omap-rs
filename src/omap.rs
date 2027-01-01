@@ -7,7 +7,7 @@ use crate::references::{Live, Reference, References as _};
 use crate::symbols::SymbolSet;
 use crate::templates::Templates;
 use crate::view::View;
-use crate::{Error, Result, ValidationError};
+use crate::{Error, PositiveF64, Result, ValidationError};
 use geo_types::Coord;
 use std::num::NonZeroU32;
 
@@ -28,6 +28,13 @@ pub struct Omap {
     pub notes: String,
     /// Georeferencing information (scale, CRS, reference points).
     pub geo_referencing: GeoRef,
+    /// The height between two contours in metres, if it is known. Only `.rsmap` files
+    /// have it. Changing it does not change the contours.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub contour_interval: Option<PositiveF64>,
     /// The ordered set of colors used by symbols.
     pub color_set: ColorSet,
     /// The set of map symbols.
@@ -48,6 +55,7 @@ impl Omap {
         Self {
             notes: Default::default(),
             geo_referencing: GeoRef::new(scale_denominator),
+            contour_interval: None,
             color_set: ColorSet::new(),
             symbol_set: SymbolSet::new("Custom"),
             parts: MapParts::new(),
